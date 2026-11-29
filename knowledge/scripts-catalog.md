@@ -2,6 +2,7 @@
 
 > 这份文件替代原来的「脚本散在目录里、靠注释互相解释」。**`scripts/` 本身不能整体删除**：其中 8 个文件被 `board.toml`/`configs`/`unixnu.local.toml` 直接引用（见 §1），删掉会让构建配置悬空。
 > 用途：知道某个脚本该不该跑、被谁调用、要什么输入。跑之前的完整流程见 `_work/knowledge/build-pipeline.md`。
+> **整目录清除的可行性、代价与三个选项**见 [`scripts-removal-plan.md`](scripts-removal-plan.md)；优化后的全套副本在 `_work/archive/scripts-20261130/`。
 
 ## 1. 构建链必需（被配置直接引用，不要删/改名）
 

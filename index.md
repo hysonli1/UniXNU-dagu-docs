@@ -34,6 +34,7 @@
 | `knowledge/ufs-facts.md` | living | 父 | 存储细节增补 |
 | `knowledge/build-pipeline.md` | living | 父 | 构建链变化 |
 | `knowledge/scripts-catalog.md` | living | 父 | `scripts/` 增删或被引用关系变化 |
+| `knowledge/scripts-removal-plan.md` | living | 父 | `scripts/` 去留决策变化 |
 | `archive/` | 只读 | 父 | 历史原文与证据链（不更新） |
 | `knowledge/project-mechanics.md` | living | 父 | 构建机制/验证最小集变化 |
 | `knowledge/repo-placement.md` | living | 父 | 落点/禁止清单/提交规范变化 |

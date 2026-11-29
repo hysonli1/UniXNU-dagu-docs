@@ -60,6 +60,7 @@
 | `gpu-re/01-*` ~ `04-*` | 厂商二进制/内核源/固件三方对照与 diff |
 | `gpu-re/A650-GMU-*` | GMU 冷启动寄存器图与 trace |
 | `ref-adreno740/` | `UniXNU/drivers/Adreno740` 的上游副本（A7xx 参考实现，76 文件） |
+| `scripts-20261130/` | 2026-11-30 优化后的 37 个设备脚本完整副本（300 KB）；是否从设备仓删除见 `knowledge/scripts-removal-plan.md` |
 
 ## 3. 使用规则
 
