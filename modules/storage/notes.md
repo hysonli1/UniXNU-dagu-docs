@@ -40,9 +40,9 @@
 - 认证已由 VerifiedRoot/Owner Root Trust 解决，存储链到 `bsd_init: done` + launchd — 已实测（历史环境） — UFS-DEBUG-SUMMARY.md:5 "`bsd_init: done`，launchd 加载"
 - 我们链进内核的 IOBlockStorageDevice 基类是 190 槽 — 已实测（历史环境） — UFS-DEBUG-SUMMARY.md:86 "190/190 槽 PASS"
 - macOS TargetConditionals 会得到 194 槽，`reportMediaState` 179→181，调用错位到 `reportLockability` — 已实测（历史环境） — UFS-DEBUG-SUMMARY.md:82
-- `audit-storage-interface.py` 现在断言 `EXPECTED_SLOTS = 194`（对照公开 Darwin 23 源 + DWARF），不是 190 — 已读取 — scripts/audit-storage-interface.py:102,:110
-- 该脚本还锁 IOStorageFamily 提交 e45fbe30…，不符即退出 — 已读取 — scripts/audit-storage-interface.py:17-18
-- 冲突待查：文档写「audit expects 190 … produces 194」，与当前脚本 194 相反，该段可能已过时 — 待验证 — UFS-INVENTORY.md:388 对 scripts/audit-storage-interface.py:102
+- （历史）`audit-storage-interface.py` 曾断言 `EXPECTED_SLOTS = 194`，与真机 190 相反；**该脚本已于 2026-11-30 删除**（QEMU 路线废弃，由 `scripts/abi-scripts/verify-abi.py` 取代） — 已读取 — 原文见 git 历史
+- （历史）它还锁 IOStorageFamily 提交 e45fbe30…，不符即退出 — 已读取 — 同上
+- 该冲突随脚本删除而关闭：现在唯一 ABI 门禁是 `verify-abi.py`（190/190 PASS） — 已处理 — `_work/knowledge/scripts-catalog.md` §3/§5
 - 最终解法是自己编 `IOBlockStorageDevice`，vtable 归我方，不再要求匹配内核地址 — 已读取 — UFS-INVENTORY.md:392-395
 - 驱动以类 `NativeUfs` 链入 `kernel.macho`，102 个符号 — 已实测（历史环境） — UFS-INVENTORY.md:850 "102 `NativeUfs` symbols"
 - 早期驱动打印不出东西 = 无人实例化；修法 `native_source_storage_start()` 钩子 — 已读取 — UFS-DEBUG-SUMMARY.md:106 "`native_source_storage_start()` 钩子"

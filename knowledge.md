@@ -38,10 +38,6 @@
 - `_work/archive/PROJECT-GUIDE.md` §六（AMFI 阻塞）停在 2026-11-17，晚于它的 `_work/archive/DISPLAY-STATUS.md:10` 已是 131 进程 284 s ⇒ 以较新的实测文档为准 — 已读取 — 两处对照
 - `boot_a/boot_b` 槽位切换：`_work/archive/` 全量检索无 `--set-active`/`current-slot`/从 boot_b 启动的实测记录，只有容量与哈希对比 — 已实测 — `grep -rn` 无命中；详见 `modules/dualsys/status.md`
 
-## 悬空引用（文件已不存在，引用前先核）
+## 已确认丢失的旧文件（不要去找）
 
-- 原 `docs/research/`（旧仓库目录，`PLAN-BASE-DRIVERS.md`、`GPU-KERNEL-NOTES.md` 多处引用）**从未入库/已不存在**；归档里仍留引用 — 已实测 — `ls` → No such；2026-11-30
-- 原 `docs/SPRINGBOARD-TRAP-STATUS.md`（SpringBoard 结案文档，`_work/archive/DISPLAY-STATUS.md:116` 引用）**本仓从未有过** — 已实测 — `ls` → No such file
-- `plans/PROJECT-STATUS.md`（`_work/archive/DISPLAY-STATUS.md:118` 引用）— 已实测 — 仓库内无 `plans/` 目录
-- 原 `docs/STOCK-FDT-ANALYSIS.md`（`uefi-dagu/README-PORT.md:20` 引用）**本仓从未有过** — 已实测 — `ls` → No such file
-- `UniXNU-私有设备仓库迁移方案.md`（`AGENTS.md:321` 证据索引引用）— 已实测 — `find` → 无；实际是 `_work/archive/MIGRATION.md`
+- 原 `docs/research/`、`docs/SPRINGBOARD-TRAP-STATUS.md`、`docs/STOCK-FDT-ANALYSIS.md`、`UniXNU-私有设备仓库迁移方案.md` 在本仓/本机从未存在或已不存在；归档原文里仍留引用。对应可用信息见 `_work/modules/*/notes.md` 与 `_work/archive/MIGRATION.md` — 已实测 — 2026-11-30 全盘检索

@@ -2,6 +2,10 @@
 > 来源：`_work/archive/BUILD-GUIDE-20261121.md`（2026-11-20 旧机器实测；本机未验证）。状态见 `_work/modules/env/status.md`。
 > 历史环境一句：旧流程跑在「Mac VM(`/Users/mymac`) + Windows 双机」，2026-11-30 起作废，改本机单机。
 
+### 脚本速查
+
+每个 `scripts/*` 的用途、被谁引用、该不该跑，见 `_work/knowledge/scripts-catalog.md`（**其中 8 个被 `board.toml` 直接引用，不能删/改名**）。
+
 ## 0. 先决条件（本机缺什么）
 `R=/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu`
 

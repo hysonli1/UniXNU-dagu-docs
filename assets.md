@@ -41,15 +41,15 @@
 | Magisk patched boot | 134,217,728 B | `/Users/lihaisong/Desktop/data/miui/magisk_patched-31000_uyrtq.img` | 用于 root 读分区/FDT |
 | 旧环境 `inputs/`（stock.fdt、boot_a.img…） | — | **本机缺失** | 旧 Windows/VM 侧资产；重建构建链时按 `storage/notes.md` 清单重新取 |
 
-## 4. 自研工具（`UniXNU-dagu/scripts/`，2026-11-30 目录快照）
+## 4. 自研工具（`UniXNU-dagu/scripts/`）
 
-| 类别 | 脚本 |
-|---|---|
-| 构建入口 | `build-all.sh`、`dagu_build.py`、`package.sh`、`build-boot.sh`、`build-userdata.sh` |
-| 驱动构建 | `build-sheng-ufs-dagu.py`、`build-native-ufs-dagu.py`、`build-arm-driver.py`（同名覆盖）、`build-gop-display-dagu.py`、`build-platform-power-dagu.py`、`build-dagu-a650-gmu.py`、`build-owner-systemos-policy.py` |
-| 双系统 | `dual_sys/{gpt.py,partition.py,restore.sh,restore_gpt.py,write_gpt.sh,f2fs-shrink.c,twrp.sh,test_dual_sys.py}` |
-| 取证/审计 | `audit-storage-interface.py`、`verify-boot-artifacts.py`、`config-freshness.py`、`parse_fdt.py`、`fdt_inventory.py`、`dump-data-store.py`、`inject-menu-ui.py`、`seed-data-dagu-prefs.py`、`make-sparse.py`、`rebuild-data-image.py`、`prepare-dagu-firmware.py` |
-| 取证工具 | `scripts/abi-scripts/*.py`（vtable/ABI 校验）、`scripts/bootlog-tools/*`（msgbuf 抓取/解析） |
+清单与「被谁引用/该不该跑/输入输出」统一在 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md)。要点：
+
+- **构建必需（8 个，配置直接引用）**：`build-{arm-driver,native-ufs-dagu,dagu-a650-gmu,platform-power-dagu,gop-display-dagu}.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh` —— **删/改名会让 `board.toml`/`configs` 悬空**。
+- 辅助入口：`build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`verify-boot-artifacts.py`、`inject-menu-ui.py`、`make-sparse.py`。
+- 取证：`abi-scripts/`（190 槽）、`bootlog-tools/`、`fdt_inventory.py`、`dump-data-store.py`、`rebuild-data-image.py`。
+- 双系统：`dual_sys/`。
+- 2026-11-30 已删除：`dagu_build.py`、`parse_fdt.py`、`audit-storage-interface.py`、`pull-bootlog.ps1`（理由见 catalog §5）。
 
 ## 5. 官方资料
 

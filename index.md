@@ -33,10 +33,10 @@
 | `knowledge/hardware.md` | living | 父 | 硬件事实增补 |
 | `knowledge/ufs-facts.md` | living | 父 | 存储细节增补 |
 | `knowledge/build-pipeline.md` | living | 父 | 构建链变化 |
+| `knowledge/scripts-catalog.md` | living | 父 | `scripts/` 增删或被引用关系变化 |
 | `archive/` | 只读 | 父 | 历史原文与证据链（不更新） |
 | `knowledge/project-mechanics.md` | living | 父 | 构建机制/验证最小集变化 |
 | `knowledge/repo-placement.md` | living | 父 | 落点/禁止清单/提交规范变化 |
-| `AGENTS-review.md` | living | 父 | `AGENTS.md` 复核项增删 |
 | `modules/<模块>/status.md` | living | 父 | 每次收工 |
 | `modules/<模块>/notes.md` | 只追加 | 父 | 有新结论/新排除 |
 | `modules/<模块>/log/<日期>.md` | 只追加 | 父 | 当天有实际动作 |

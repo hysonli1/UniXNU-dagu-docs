@@ -45,7 +45,13 @@
 | `UFS-DEBUG-SUMMARY.md` | UFS 调试流水 | `UFS-INVENTORY.md`、`knowledge/ufs-facts.md` |
 | `GPU-BRINGUP-CHECKPOINT-20261120.md` | 2026-11-20 中途检查点（结论已被推翻/推进） | `gpu-re/05-FINDINGS-20261124.md` |
 
-### 2.3 证据链与参考源码（原样保留）
+### 2.3 本次清理过程的记录
+
+| 文件 | 内容 |
+|---|---|
+| `AGENTS-review-20261130.md` | 对旧 26 KB `AGENTS.md` 的逐条复核（11 项）与处理结果；结论已落地，留作历史 |
+
+### 2.4 证据链与参考源码（原样保留）
 
 | 路径 | 内容 |
 |---|---|
