@@ -41,6 +41,7 @@
 ## 悬空引用（文件已不存在，引用前先核）
 
 - `docs/research/`（`PLAN-BASE-DRIVERS.md`、`GPU-KERNEL-NOTES.md` 多处引用）— 已实测 — `ls docs/research` → NO；2026-11-30
-- `docs/SPRINGBOARD-TRAP-STATUS.md`（`DISPLAY-STATUS.md:118` 引用，SpringBoard 结案文档）— 已实测 — `ls` → No such file
+- `docs/SPRINGBOARD-TRAP-STATUS.md`（`docs/DISPLAY-STATUS.md:116` 引用，SpringBoard 结案文档）— 已实测 — `ls` → No such file
+- `plans/PROJECT-STATUS.md`（`docs/DISPLAY-STATUS.md:118` 引用）— 已实测 — 仓库内无 `plans/` 目录
 - `docs/STOCK-FDT-ANALYSIS.md`（`uefi-dagu/README-PORT.md:20` 引用）— 已实测 — `ls` → No such file
 - `UniXNU-私有设备仓库迁移方案.md`（`AGENTS.md:321` 证据索引引用）— 已实测 — `find` → 无；实际是 `docs/MIGRATION.md`

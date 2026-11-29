@@ -27,4 +27,4 @@
 
 ## 悬空引用（本模块相关）
 
-- `docs/DISPLAY-STATUS.md:118` 指向的 `docs/SPRINGBOARD-TRAP-STATUS.md` **不存在**（SpringBoard 崩溃 20+ 轮调查的结案文档缺失）；`docs/` 目前只有 25 个条目 — 已实测 — `ls docs/SPRINGBOARD-TRAP-STATUS.md` → No such file（2026-11-30）
+- `docs/DISPLAY-STATUS.md:116` 指向的 `docs/SPRINGBOARD-TRAP-STATUS.md` **不存在**（SpringBoard 崩溃 20+ 轮调查的结案文档缺失）；同表 `:118` 指向的 `plans/PROJECT-STATUS.md` 也不存在（仓库无 `plans/`）；`docs/` 目前只有 25 个条目 — 已实测 — `ls docs/SPRINGBOARD-TRAP-STATUS.md` / `ls plans` → 均 No such（2026-11-30）
