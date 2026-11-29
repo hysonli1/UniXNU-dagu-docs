@@ -13,3 +13,11 @@
 - 三仓工作区状态：`UniXNU` 干净、`UniXNU-dagu` 干净、`uefi-dagu` 仅 1 个未跟踪 `.DS_Store` — 已实测 — `git status --short @ 02:49`
 - 官方 `UniXNU-dagu`（`wayyoungboy/UniXNU-dagu`）在官方 docs 里是 planned 骨架，**不是本仓库进度**；本项目进度以本仓 `docs/` 与本 `_work` 为准 — 已读取 — `UniXNU/docs/devices/dagu.md:3`
 - 原 `docs/research/`（`PLAN-BASE-DRIVERS.md` 多处引用的交叉复核报告目录）**本仓从未有过** ⇒ 那些引用已悬空 — 已实测 — `ls docs/research @ 02:52` → `NO docs/research`
+
+## 待修：代码里硬编码的旧机器路径（2026-11-30 发现，重构轮处理）
+
+- `scripts/fdt_inventory.py:12`、`scripts/parse_fdt.py:2` — 硬编码 `/Users/mymac/.../inputs/stock.fdt`（旧机绝对路径）— 已实测 `grep` — 应改为 `UNIXNU_STOCK_FDT` 环境变量 + 默认 `inputs/stock.fdt`
+- `scripts/dagu_build.py:41` — `DEFAULT_REPO = "/Users/mymac/.../UniXNU-dagu"` — 应改为相对当前文件推导
+- `scripts/abi-scripts/{trace,wide,verify,compare,find-callsite7}-*.py` — 硬编码 `/Users/mymac/.../UniXNU` 与 `UniXNU/out/...`；现在产物在设备仓 `out/`，需改为 env/相对路径
+- `scripts/bootlog-tools/pull-bootlog.py:17-18` — 硬编码 `D:\...\TWRP\boot.img` 与 Windows 侧 decoder 路径；`read-sheng-log.py` 已在本目录可用
+- `scripts/bootlog-tools/pull-bootlog.ps1` — 纯 Windows 脚本，单机后已无用途（保留待定）
