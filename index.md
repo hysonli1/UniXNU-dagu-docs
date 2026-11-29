@@ -11,8 +11,7 @@
 | 手上有哪些仓库 / 工具 / 外部输入 | `assets.md` |
 | 跨模块知识（启动链、190 槽 ABI、通用坑） | `knowledge.md` |
 | 官方 UniXNU 流程（配置→构建→打包→记录） | `knowledge/unixnu-official-flow.md` |
-| 现状/事实参考（当前文档） | `../docs/`（PROJECT-GUIDE、BUILD-GUIDE、HW/UFS/显示/GPU） |
-| 历史文档（只查证，不更新） | `../docs/archive/`（2026-11-30 归档；行号引用仍有效） |
+| 历史原文与证据链（只查证、不更新） | `_work/archive/`（2026-11-30 从 `docs/` 整体迁入；行号引用有效） |
 
 ## 当前一句话事实（截至 2026-11-25 最后一次实测；历史环境，本机尚未复现）
 
@@ -31,6 +30,10 @@
 | `assets.md` | living | 父 | 新增参考仓库 / 工具 / 外部输入 |
 | `knowledge.md` | living | 父 | 出现跨 ≥2 模块复用的结论 |
 | `knowledge/unixnu-official-flow.md` | living | 父 | 官方流程变更 |
+| `knowledge/hardware.md` | living | 父 | 硬件事实增补 |
+| `knowledge/ufs-facts.md` | living | 父 | 存储细节增补 |
+| `knowledge/build-pipeline.md` | living | 父 | 构建链变化 |
+| `archive/` | 只读 | 父 | 历史原文与证据链（不更新） |
 | `knowledge/project-mechanics.md` | living | 父 | 构建机制/验证最小集变化 |
 | `knowledge/repo-placement.md` | living | 父 | 落点/禁止清单/提交规范变化 |
 | `AGENTS-review.md` | living | 父 | `AGENTS.md` 复核项增删 |
@@ -46,6 +49,6 @@
 
 ## 重建说明
 
-- 本 `_work` 于 2026-11-30 从 `docs/` 约 1.3 万行旧输出重建。规则：**`docs/` 原文保留，不改、不删、不移动**；`_work` 只放「状态 + 索引 + 带来源的结论」，细节一律指回 `docs/`。
+- 本 `_work` 于 2026-11-30 从 `docs/` 约 1.3 万行旧输出重建。**`docs/` 已于同日后半段撤销**（D-011）：可用知识提炼进 `knowledge/` 与各模块 `notes.md`，历史原文整体搬进 `_work/archive/`。规则：现行知识只写 `_work`；历史只查证、不更新。
 - 旧文档里的 `/Users/mymac/Desktop/work/unixnu-dagu-3`、`D:\...`、Windows/VMware 双机流程属**历史环境**（见 `decisions.md` D-002），不要照抄路径。
 - 每轮开工只读本页焦点 + 目标模块 `status.md`；冷文件（`log/`、`notes.md`、`park.md`）先 grep 再读窗口。

@@ -8,7 +8,7 @@
 | 路径 | 职责 | 能改吗 |
 |---|---|---|
 | `UniXNU/`（官方） | 构建系统 `scripts/unixnu/`、组件目录 `components.toml`、OS profile、通用 UEFI 包、平台补丁 | ❌ **零修改**；需要改就提上游 PR，不在工作区落改动 |
-| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/`（DaguPkg / NativeUfs-dagu / A650 / 显示 glue）、`docs/`、`_work/` | ✅ 主修改区 |
+| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/`（DaguPkg / NativeUfs-dagu / A650 / 显示 glue）、`_work/`（唯一知识入口） | ✅ 主修改区 |
 | `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、固件 DTB、SEC 入口交接 | ✅ 可改 |
 | 仓库外 `inputs/` | IPSW、原厂 FDT、交叉工具链 | ⚠️ 只读；**本机目前不存在** |
 | 仓库外 `refs/` | 参考实现（sm8250-common、小米内核、其他机型移植） | ❌ 只读 |
@@ -19,7 +19,7 @@
 | 要改的东西 | 落点 |
 |---|---|
 | 板级开关 / 组件 / archives / ADT / 存储几何 / 内核参数 | `board.toml`、`configs/dagu_defconfig` |
-| 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，证据在 `docs/archive/PORTING-LOG.md`） |
+| 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，证据在 `_work/archive/PORTING-LOG.md`） |
 | XNU 板级补丁 | `patches/xnu/*.patch` + 登记进 `patches/xnu/series` |
 | 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/build-gop-display-dagu.py` 的 `BOARD_PATCHES` 应用，不走 series） |
 | 板级内核/驱动构建脚本 | `scripts/`（含 `dual_sys/`） |
@@ -29,7 +29,7 @@
 | 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`、`DaguDebugLib`）、`package/BootLog.cpp` |
 | 双系统分区工具 | `scripts/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
-| 文档 | `docs/`（**现状与事实参考**）、`docs/archive/`（历史，只查证不更新） |
+| 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/`（状态）、`_work/archive/`（历史原文，只读） |
 | 工作记录/状态 | `_work/`（独立 git；状态唯一来源） |
 
 ## 3. 同名覆盖（技术债，需登记）

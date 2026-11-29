@@ -12,4 +12,4 @@
 - 三仓 HEAD：`UniXNU` = `4765758`（2026-11-29）、`UniXNU-dagu` = `ac4c9bc`（2026-11-25）、`uefi-dagu` = `0e90a69`（2026-11-25）— 已实测 — `git -C <repo> log -1 @ 02:49`
 - 三仓工作区状态：`UniXNU` 干净、`UniXNU-dagu` 干净、`uefi-dagu` 仅 1 个未跟踪 `.DS_Store` — 已实测 — `git status --short @ 02:49`
 - 官方 `UniXNU-dagu`（`wayyoungboy/UniXNU-dagu`）在官方 docs 里是 planned 骨架，**不是本仓库进度**；本项目进度以本仓 `docs/` 与本 `_work` 为准 — 已读取 — `UniXNU/docs/devices/dagu.md:3`
-- `docs/research/`（`PLAN-BASE-DRIVERS.md` 多处引用的交叉复核报告目录）**在本机不存在** ⇒ 那些引用已悬空 — 已实测 — `ls docs/research @ 02:52` → `NO docs/research`
+- 原 `docs/research/`（`PLAN-BASE-DRIVERS.md` 多处引用的交叉复核报告目录）**本仓从未有过** ⇒ 那些引用已悬空 — 已实测 — `ls docs/research @ 02:52` → `NO docs/research`

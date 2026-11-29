@@ -1,6 +1,6 @@
 # storage 状态
 
-更新：2026-11-30（从 docs/ 旧输出重建；最后实测 2026-11-2x，历史环境）
+更新：2026-11-30（从 _work/archive 原稿重建；最后实测 2026-11-2x，历史环境）
 
 阶段：存储链已贯通——UFS 控制器 → SCSI → GPT → IOMedia → APFS 根卷 → `bsd_init: done` → launchd 加载；之后挡路的是 AMFI 签名，已不属 storage（UFS-DEBUG-SUMMARY.md:5）。
 目标：NativeUfs/ShengUfs 直读 UFS、按 4096 B 块发布 IOMedia，挂上 iPadOS 21H461 的 APFS 根卷并过 VerifiedRoot；根分区用双系统切出的 `unixnu`(sda35, 48 GiB)。

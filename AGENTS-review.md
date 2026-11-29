@@ -29,8 +29,8 @@
 ### A-3 · 证据索引指向不存在的文件（M）
 
 - 位置：`:321`（「迁移事故复盘（14 文件）| `UniXNU-私有设备仓库迁移方案.md`」）、`:104`（「按迁移方案 Q3 六步清单」）。
-- 实测：仓库根 `find . -maxdepth 2 -name "*迁移*"` → 无；实际存在的是 `docs/archive/MIGRATION.md`（迁移记录）。
-- 建议：把这两处指向 `docs/archive/MIGRATION.md`；若「Q3 六步清单」只存在于已丢失的旧文件里，就把六步补进 `docs/archive/MIGRATION.md` 或删除该引用。
+- 实测：仓库根 `find . -maxdepth 2 -name "*迁移*"` → 无；实际存在的是 `_work/archive/MIGRATION.md`（迁移记录）。
+- 建议：把这两处指向 `_work/archive/MIGRATION.md`；若「Q3 六步清单」只存在于已丢失的旧文件里，就把六步补进 `_work/archive/MIGRATION.md` 或删除该引用。
 
 ---
 
@@ -39,7 +39,7 @@
 ### A-4 · 落点速查表缺当前主战场（M）
 
 - 位置：§1.1（`:30-42`）。
-- 缺：`package/NativeUfs-dagu/`（UFS 驱动本体）、`package/A650/`（GMU/GPU 移植与诊断）、`package/DaguDisplayGlue.cpp`、`package/DaguGpuStubs.cpp`、`docs/gpu-re/`（GPU 逆向证据）、`_work/`（工作记录）。
+- 缺：`package/NativeUfs-dagu/`（UFS 驱动本体）、`package/A650/`（GMU/GPU 移植与诊断）、`package/DaguDisplayGlue.cpp`、`package/DaguGpuStubs.cpp`、`_work/archive/gpu-re/`（GPU 逆向证据）、`_work/`（工作记录）。
 - 影响：新人/AI 不知道当前代码在哪、状态在哪读。Git 最近 20 个提交几乎全落在 A650/显示/日志，而 §1.1 一处未提。
 - 建议：补 4 行；并且**在 §0 加一行指针**：「开工先读 `_work/index.md`，工作方式见 `work-rules.md`」。
 
@@ -47,7 +47,7 @@
 
 - 实测：`board-bak.toml`（4,121 B，76 行）、`board-bak-2.toml`（22,454 B）都被 git 跟踪（`git ls-files | grep board-bak` → 2）。
 - 问题：与 §4.3 末「禁止保留 `series.orig` 之类备份文件混进仓库」的精神冲突；新人无法判断哪份是权威（权威是 `board.toml`）。长期会让「哪份配置生效」变成考古题。
-- 建议：移到 `docs/archive/` 或删除（git 里历史仍在）。**删/移属于仓库清理，需你点头。**
+- 建议：移到 `_work/archive/` 或删除（git 里历史仍在）。**删/移属于仓库清理，需你点头。**
 
 ### A-6 · 26 KB 单文件，全量注入成本高（M）
 
@@ -63,7 +63,7 @@
 - **A-8 · 提交前缀示例与实际不符**：§3.1 说 `<area>` 用模块名（kernel/ufs/payload…），但实际历史里是 `gpu:`、`a650:`、`display:`、`build(scripts):`、`docs(gpu-re):`。建议把 `<area>` 例子换成实际用过的；或者干脆规定「用 `docs/`/`scripts/` 下的目录名」。
 - **A-9 · `uefi-dagu` 有未跟踪 `.DS_Store`**（实测 `git status --short`）。建议加入 `.gitignore` 并清掉，避免每次收工都看到脏行。
 - **A-10 · §3.3 第 7 条要求「`unixnu status` revision 与实际 checkout 一致」但没给判定方法**。建议补：`python3 ./unixnu status -D ../UniXNU-dagu --json | python3 -m json.tool | head`，以及「lock 里每个 source 的 commit 与对应 checkout 的 `git rev-parse HEAD` 对照」。
-- **A-11 · `docs/archive/PROJECT-GUIDE.md` 同类过时**（不属于 AGENTS.md，但同批）：§一「主机/工作方式」、§二「每次开新 shell 必设」的 `/Users/mymac` 路径、SSH `192.168.8.34`。建议在 A-1 一起改。
+- **A-11 · `_work/archive/PROJECT-GUIDE.md` 同类过时**（不属于 AGENTS.md，但同批）：§一「主机/工作方式」、§二「每次开新 shell 必设」的 `/Users/mymac` 路径、SSH `192.168.8.34`。建议在 A-1 一起改。
 
 ---
 
@@ -82,9 +82,9 @@
 
 | 编号 | 处理 |
 |---|---|
-| A-1 | 已改：`AGENTS.md` 全量重写，改单机工作区；旧双主机口径随旧 `PROJECT-GUIDE.md` 归档（`docs/archive/PROJECT-GUIDE.md`） |
+| A-1 | 已改：`AGENTS.md` 全量重写，改单机工作区；旧双主机口径随旧 `PROJECT-GUIDE.md` 归档（`_work/archive/PROJECT-GUIDE.md`） |
 | A-2 | 已改：落点改为 `package/NativeUfs-dagu/`（vendored）；删掉 `drivers/ShengUfs`、`patches/shengufs-dagu.patch` 条目；详见 `_work/knowledge/repo-placement.md` |
-| A-3 | 已修：迁移记录改指 `docs/archive/MIGRATION.md` |
+| A-3 | 已修：迁移记录改指 `_work/archive/MIGRATION.md` |
 | A-4 | 已改：新落点表含 `package/{DaguPkg,NativeUfs-dagu,A650}`、显示 glue、`docs/archive`、`_work`；`AGENTS.md` §2 加开工顺序 |
 | A-5 | **暂不处理**：`board-bak*.toml` 是用户备份，已写入 `AGENTS.md` §6 禁止项，等用户决定 |
 | A-6 | 已拆：`AGENTS.md` 321 行 → ~120 行入口；机制/落点抽到 `_work/knowledge/{project-mechanics,repo-placement}.md`；另新增 `knowledge/unixnu-official-flow.md` |
@@ -92,6 +92,6 @@
 | A-8 | 已改：`<area>` 示例换成实际用过的（ufs/display/a650/payload/scripts/docs） |
 | A-9 | 未动：属 `uefi-dagu` 仓库卫生（未跟踪 `.DS_Store`），本轮只清理本仓 md |
 | A-10 | 已并入：`project-mechanics.md`「验证最小集」第 4 条（revision/lock 一致性） |
-| A-11 | 已改：`docs/PROJECT-GUIDE.md` 重写；旧版归档 |
+| A-11 | 已改：`_work/archive/PROJECT-GUIDE-20261130.md` 重写；旧版归档 |
 
 > 处理原则：能落进 `_work` 模块知识的不留在 `AGENTS.md`；只在归档里保留历史口径。

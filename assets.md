@@ -49,7 +49,7 @@
 | 驱动构建 | `build-sheng-ufs-dagu.py`、`build-native-ufs-dagu.py`、`build-arm-driver.py`（同名覆盖）、`build-gop-display-dagu.py`、`build-platform-power-dagu.py`、`build-dagu-a650-gmu.py`、`build-owner-systemos-policy.py` |
 | 双系统 | `dual_sys/{gpt.py,partition.py,restore.sh,restore_gpt.py,write_gpt.sh,f2fs-shrink.c,twrp.sh,test_dual_sys.py}` |
 | 取证/审计 | `audit-storage-interface.py`、`verify-boot-artifacts.py`、`config-freshness.py`、`parse_fdt.py`、`fdt_inventory.py`、`dump-data-store.py`、`inject-menu-ui.py`、`seed-data-dagu-prefs.py`、`make-sparse.py`、`rebuild-data-image.py`、`prepare-dagu-firmware.py` |
-| 文档侧工具 | `docs/abi-scripts/*.py`（vtable/ABI 校验）、`docs/bootlog-tools/*`（msgbuf 抓取/解析） |
+| 取证工具 | `scripts/abi-scripts/*.py`（vtable/ABI 校验）、`scripts/bootlog-tools/*`（msgbuf 抓取/解析） |
 
 ## 5. 官方资料
 

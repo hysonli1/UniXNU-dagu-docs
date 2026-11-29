@@ -1,6 +1,6 @@
 # UniXNU 官方流程一页纸（开工对照用）
 
-> 来源：官方仓库 `UniXNU/` 的**英文** docs（快照 2026-11-30）。`docs/zh/` 有同名中文译本，行号不同，**以英文为准**；本文引用行号一律指英文版。
+> 来源：官方仓库 `UniXNU/` 的**英文** docs（快照 2026-11-30）。`UniXNU/docs/zh/` 有同名中文译本，行号不同，**以英文为准**；本文引用行号一律指英文版。
 > 引用简写约定：`device-repository.md:` / `steps.md:` / `records.md:` / `dual-system-partition.md:` / `cli.md:` 分别指 `UniXNU/docs/porting/` 与 `UniXNU/docs/reference/` 下的同名文件；`userdata.md:` 指 `UniXNU/docs/concepts/userdata.md`。
 > 用法：开工前扫一遍第 2、4、6 节；细节仍需回原文（每节都给了 `文件:行`）。
 
