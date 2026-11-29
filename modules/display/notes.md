@@ -5,7 +5,7 @@
 
 - 固件帧缓冲为 `0x9c000000`、1600×2560、stride 6400、32bpp，由 UEFI 交接给内核 — 已实测 — `docs/DISPLAY-STATUS.md:14`「`0x9c000000 1600×2560 stride 6400 depth 32`」
 - `GopFramebuffer` 经 `[kernel] embedded_components` + `build-gop-display-dagu.py` 链进内核；180 个 `IOMobileFramebufferLegacy` 方法靠 vtable 重定位绑定（无符号表） — 已实测 — `docs/DISPLAY-STATUS.md:15`「180 个 `IOMobileFramebufferLegacy` 方法靠 vtable 重定位绑定」
-- 槽位数口径：真机 vtable 358 项全非空、绑定表 338 条、抽象槽 9 个 — 已实测 — `docs/DISPLAY-PORT-NOTES.md:63`「vtable 358 项**全非空**」+ `:79`「abstract slots: [211, 213, 245, 246, 306, 307, 337, 338, 345]」
+- 槽位数口径：真机 vtable 358 项全非空、绑定表 338 条、抽象槽 9 个 — 已实测 — `docs/archive/DISPLAY-PORT-NOTES.md:63`「vtable 358 项**全非空**」+ `:79`「abstract slots: [211, 213, 245, 246, 306, 307, 337, 338, 345]」
 - 「190 槽」是 `build-arm-driver.py` 的通用驱动 ABI 口径，与显示侧 180 方法/358 槽不是同一计数，引用前需对齐 — 待验证 — 口径差异源于 `docs/DISPLAY-STATUS.md:15` 与 358 vtable 描述的并存
 - 类大小/元类地址正确：`metaclass 0xfffffff006b35940`、`classSize 0x18a0` 与真机精确匹配 — 已实测 — `docs/DISPLAY-STATUS.md:16`「`classSize 0x18a0` **精确匹配**」
 - 显示已发布到 IOKit：`stage=10`、`registration_observed` registryID 非 0；presenter `attached=1 started=1` — 已实测 — `docs/DISPLAY-STATUS.md:18`「`stage=10`（已发布）」、`:19`「`attached=1 started=1`」
@@ -20,11 +20,11 @@
 - 当前卡点：`accepted=4`、transfer 在跑但画面停在苹果 logo，对应参考板 e5「有 swap 无 copy」的早期态（e5 可见 UI 需 32 次真实 copy） — 已实测 — `docs/DISPLAY-STATUS.md:242`「我们当前 `accepted=4`、`transfer` 在跑但画面停在 logo」
 - 桌面合成在 e5/alioth 成功、dagu 不出；驱动链路（发布→presenter→surface→校验→copy→retire→walk）已逐项对齐 — 已读取 — `docs/DISPLAY-STATUS.md:294`「驱动链路…与 e5/alioth 逐项对齐，全部完成」
 - 未决问题：21H461 桌面是否需要 GPU——e5 出桌面证据出自 `gpu-r390-evidence.json`，可能是 GPU 合成而非纯 CPU — 待验证 — `docs/DISPLAY-STATUS.md:298`「本线的桌面是否需要 GPU」、`:303`「很可能是 GPU 合成出来的」
-- SpringBoard/mediaserverd 的 `sig=5` 落在 `FrontBoardServices +0xf744` 的 `brk #0`，非内核注入/jetsam；断言原文与 selector 未取到 — 已读取 — `docs/DISPLAY-PORT-NOTES.md:1443`「崩溃点定位完成：FrontBoardServices + 0xf744」
+- SpringBoard/mediaserverd 的 `sig=5` 落在 `FrontBoardServices +0xf744` 的 `brk #0`，非内核注入/jetsam；断言原文与 selector 未取到 — 已读取 — `docs/archive/DISPLAY-PORT-NOTES.md:1443`「崩溃点定位完成：FrontBoardServices + 0xf744」
 - 进 SpringBoard 需 `--skip-setup`（写 `SetupDone=true`）+ `skip_setup_args=["--no-auto-dim"]`（否则约 30 秒熄屏睡眠）+ `lite=2`（无 GPU 时禁 icon services） — 已读取 — `docs/DISPLAY-STATUS.md:82`「`unixnu build payload --skip-setup`」、`:83`「`skip_setup_args = ["--no-auto-dim"]`」
-- presenter 之前有硬阻塞：`native_legacy_prepare_scanout` 必须返回 `true`，否则直接放弃该帧 — 已实测 — `docs/DISPLAY-PORT-NOTES.md:1055`「由 `false` 改成 **`true`**。这是硬阻塞」
+- presenter 之前有硬阻塞：`native_legacy_prepare_scanout` 必须返回 `true`，否则直接放弃该帧 — 已实测 — `docs/archive/DISPLAY-PORT-NOTES.md:1055`「由 `false` 改成 **`true`**。这是硬阻塞」
 - 背光（KTZ8866 @ I2C 0x11）未开始，面板走默认亮度 — 已读取 — `docs/DISPLAY-STATUS.md:24`「背光（KTZ8866） | ❌ 未开始 | 面板走默认亮度」
 - 触控（Himax SPI）未开始，进桌面后必需 — 已读取 — `docs/DISPLAY-STATUS.md:25`「触控（Himax SPI） | ❌ 未开始 | 进桌面后必需」
 - 启动菜单自身按 1600×2560 portrait、scale 5 排版；与 iOS 侧 `display-scale=2` 是两个独立标度，勿混用 — 已读取 — `docs/MENU-LAYOUT.md:3`「1600 x 2560 portrait, scale 5」
 - 菜单四条目时第四张卡（Tools）不绘制（源码即如此），属菜单/显示交界的既知现象 — 已读取 — `docs/MENU-LAYOUT.md:22-23`「four menu entries, the fourth card (Tools) is not drawn」
-- 旧文档路径为 Mac 历史工作区 `/Users/mymac/Desktop/work/unixnu-dagu-3/`，本次重建的路径在 `/Users/lihaisong/...`，行号引用需按当前仓库重核 — 已读取 — `docs/DISPLAY-PORT-NOTES.md:4`「所有路径相对 Mac 工作区 `/Users/mymac/Desktop/work/unixnu-dagu-3/`」
+- 旧文档路径为 Mac 历史工作区 `/Users/mymac/Desktop/work/unixnu-dagu-3/`，本次重建的路径在 `/Users/lihaisong/...`，行号引用需按当前仓库重核 — 已读取 — `docs/archive/DISPLAY-PORT-NOTES.md:4`「所有路径相对 Mac 工作区 `/Users/mymac/Desktop/work/unixnu-dagu-3/`」

@@ -10,8 +10,8 @@
 
 下一步：
 1) 在 docs/ 里定位 2026-11-17 → 11-20 之间「AMFI/launchd 怎么通」的记录（trust cache？VerifiedRoot？boot-arg？），补进 `userland/notes.md`。
-2) 本机重建内核，核对 `kernel.macho` sha256 与旧产物是否可比（旧产物 sha 见 `docs/PORTING-LOG.md` 的 Artifacts 节）。
+2) 本机重建内核，核对 `kernel.macho` sha256 与旧产物是否可比（旧产物 sha 见 `docs/archive/PORTING-LOG.md` 的 Artifacts 节）。
 3) 把 BootLog 取日志流程（`docs/bootlog-tools/pull-bootlog.py`）在本机跑通一次，证明「内核日志可取证」这条链在本机成立。
 
-最近验证：2026-11-20 131 进程 / 284 s / 零崩溃（`docs/DISPLAY-STATUS.md:10`，历史环境）；2026-11-17 `bsd_init: done`（`docs/PROJECT-GUIDE.md:465`）。
+最近验证：2026-11-20 131 进程 / 284 s / 零崩溃（`docs/DISPLAY-STATUS.md:10`，历史环境）；2026-11-17 `bsd_init: done`（`docs/archive/PROJECT-GUIDE.md:465`）。
 已排除（试过并被推翻）：194 槽解释（真因是 macOS SDK 多插 4 个 OSX-only 方法，真机 190 槽）；QEMU `gdb-stop.json` + `audit-storage-interface.py` 路线；「补齐 194 槽符号绑定」；8 MiB 日志缓冲（内核起不来）；UFS DTS 加 `interrupts`（冻死）。详见 `notes.md`。

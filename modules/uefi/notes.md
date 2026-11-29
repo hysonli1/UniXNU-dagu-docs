@@ -12,9 +12,9 @@
 
 ## 启动链（已实测的一段）
 
-- 验证过的链：`ABL（读 boot.img header v1）→ BootShim（拷 FD 到 0x9FC00000，保留 x0=DT 指针）→ SEC（存 x0、建 entry-argument HOB、映射内存、跳 DXE）→ DXE（UniXNURamDiskDxe 发布 initrd 为 BlockIo）→ FAT 驱动挂 payload 卷 → UniXNU 应用显示菜单` — 已实测（历史环境） — `docs/MILESTONE-2026-11-14-MENU.md:17-25`
-- 板上实测值：DT 指针 x0 `0xA3DFE000`、DT 大小 `0xE5902`、payload `0xA3FFF000-0xAFFFF000`（192 MiB）、UEFI FD `0x9FC00000`/`0x300000`、DXE heap `0x92F00000`/`0x8D00000`（141 MiB）、log buffer `0x9E400000`/`0x100000` — 已实测（历史环境） — `docs/MILESTONE-2026-11-14-MENU.md:27-36`
-- 菜单：UniXNU 0.1.0，条目 `UniXNU / Restart / Power off`，配置从 `\EFI\UniXNU\unixnu.toml` 读 — 已实测（历史环境） — `docs/MILESTONE-2026-11-14-MENU.md:8-9`
+- 验证过的链：`ABL（读 boot.img header v1）→ BootShim（拷 FD 到 0x9FC00000，保留 x0=DT 指针）→ SEC（存 x0、建 entry-argument HOB、映射内存、跳 DXE）→ DXE（UniXNURamDiskDxe 发布 initrd 为 BlockIo）→ FAT 驱动挂 payload 卷 → UniXNU 应用显示菜单` — 已实测（历史环境） — `docs/archive/MILESTONE-2026-11-14-MENU.md:17-25`
+- 板上实测值：DT 指针 x0 `0xA3DFE000`、DT 大小 `0xE5902`、payload `0xA3FFF000-0xAFFFF000`（192 MiB）、UEFI FD `0x9FC00000`/`0x300000`、DXE heap `0x92F00000`/`0x8D00000`（141 MiB）、log buffer `0x9E400000`/`0x100000` — 已实测（历史环境） — `docs/archive/MILESTONE-2026-11-14-MENU.md:27-36`
+- 菜单：UniXNU 0.1.0，条目 `UniXNU / Restart / Power off`，配置从 `\EFI\UniXNU\unixnu.toml` 读 — 已实测（历史环境） — `docs/archive/MILESTONE-2026-11-14-MENU.md:8-9`
 
 ## 两处必须保留的 fork 改动
 
@@ -23,9 +23,9 @@
 
 ## 坑（12 条，全在菜单里程碑里）
 
-- 典型：`ENABLE_SECUREBOOT` 空值 → 预处理错误（必须 `"0"`）；DXE heap 太小 → TzDxe `ASSERT Out of Resources`；DEBUG 构建 → DxeCore `Page.c(1803)` 断言，改 RELEASE；RELEASE 无日志 → `DEBUG()` 被 `MDEPKG_NDEBUG` 编译掉，需 DebugLib 覆写把 DEBUG 路由到 DebugPrint；ABL 往同一分区写自己的 UEFILOG 会破坏我们的 FAT 链 → 读取器回退到连续簇，通道仍不可靠 — 已实测（历史环境） — `docs/MILESTONE-2026-11-14-MENU.md:38-52`
-- SEC 里直接读 DT 会同步异常：SEC 跑在 ABL 映射上，`0xA3DFE000` 在那没映射；FDT 解析移到 DXE，并映射 `0xA0000000+0x1B000000` — 已实测（历史环境） — `docs/MILESTONE-2026-11-14-MENU.md` 第 9 条
-- 板级日志组件：`package/DaguPkg/Library/DaguDebugLib`（控制台 + 1 MiB RAM log buffer，不过滤等级）、`package/DaguPkg/Driver/DaguLogDxe`（解析启动 FDT、屏幕留一行摘要、把 buffer 写到 FAT 分区） — 已读取 — `docs/MILESTONE-2026-11-14-MENU.md:62-64`
+- 典型：`ENABLE_SECUREBOOT` 空值 → 预处理错误（必须 `"0"`）；DXE heap 太小 → TzDxe `ASSERT Out of Resources`；DEBUG 构建 → DxeCore `Page.c(1803)` 断言，改 RELEASE；RELEASE 无日志 → `DEBUG()` 被 `MDEPKG_NDEBUG` 编译掉，需 DebugLib 覆写把 DEBUG 路由到 DebugPrint；ABL 往同一分区写自己的 UEFILOG 会破坏我们的 FAT 链 → 读取器回退到连续簇，通道仍不可靠 — 已实测（历史环境） — `docs/archive/MILESTONE-2026-11-14-MENU.md:38-52`
+- SEC 里直接读 DT 会同步异常：SEC 跑在 ABL 映射上，`0xA3DFE000` 在那没映射；FDT 解析移到 DXE，并映射 `0xA0000000+0x1B000000` — 已实测（历史环境） — `docs/archive/MILESTONE-2026-11-14-MENU.md` 第 9 条
+- 板级日志组件：`package/DaguPkg/Library/DaguDebugLib`（控制台 + 1 MiB RAM log buffer，不过滤等级）、`package/DaguPkg/Driver/DaguLogDxe`（解析启动 FDT、屏幕留一行摘要、把 buffer 写到 FAT 分区） — 已读取 — `docs/archive/MILESTONE-2026-11-14-MENU.md:62-64`
 
 ## 配置落点（`board.toml`）
 

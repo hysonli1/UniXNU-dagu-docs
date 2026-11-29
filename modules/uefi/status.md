@@ -17,5 +17,5 @@
 2) 从线刷固件包/设备提取 dagu 自己的 QcomPkg DXE 驱动，替换 pipa 借用（需先在设备上确认可读）。
 3) 复核菜单行为与 `[payload] size_mib`（当前 160）是否仍匹配，并确认 `boot.img` 头部描述 shim+FD（见 notes 的 BootShim 改动）。
 
-最近验证：2026-11-14 菜单里程碑——`boot-release3.img` 203,370,496 B，sha256 `f5fceffc…20de`，`fastboot boot` 起菜单（`docs/MILESTONE-2026-11-14-MENU.md:9-11`，历史环境）。
+最近验证：2026-11-14 菜单里程碑——`boot-release3.img` 203,370,496 B，sha256 `f5fceffc…20de`，`fastboot boot` 起菜单（`docs/archive/MILESTONE-2026-11-14-MENU.md:9-11`，历史环境）。
 已排除：`ENABLE_SECUREBOOT` 留空（空值是预处理错误，必须 `"0"`）；BootShim 只写 `FD_SIZE`（bootimg 报「header does not describe the shim plus the firmware volume」）；DXE heap 51 MiB（TzDxe `ASSERT Out of Resources`，改 141 MiB）；DEBUG 构建（DxeCore `Page.c(1803)` 断言）；上游 SEC 不保存 x0（payload 卷不发布，菜单空）。

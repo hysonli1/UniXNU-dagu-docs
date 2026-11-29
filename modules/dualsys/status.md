@@ -17,5 +17,5 @@
   2) 查清槽位：`fastboot getvar current-slot`、`slot-count`、两槽 boot 分区 sha256，判断 iPadOS 是否真的走 boot_b，结论回填本模块。
   3) 给刷写加护栏：脚本断言目标分区名 = unixnu、镜像 ≤ 48 GiB，拒绝 `flash userdata`。
 
-最近验证：2026-11-16 05:00 双系统切分——userdata 62,997,397,504 B（58.67 GiB）Android 正常启动；unixnu 51,539,607,552 B（48 GiB）；两 GPT 区读回与计划镜像字节一致；根镜像刷入 unixnu、前缀哈希通过（docs/MILESTONE-2026-11-16-UFS-DUALBOOT.md:23-26、docs/UFS-INVENTORY.md:1342-1346）。
+最近验证：2026-11-16 05:00 双系统切分——userdata 62,997,397,504 B（58.67 GiB）Android 正常启动；unixnu 51,539,607,552 B（48 GiB）；两 GPT 区读回与计划镜像字节一致；根镜像刷入 unixnu、前缀哈希通过（docs/archive/MILESTONE-2026-11-16-UFS-DUALBOOT.md:23-26、docs/UFS-INVENTORY.md:1342-1346）。
 已排除：F2FS 内核在线缩容 + 写表这条路线（`F2FS_IOC_RESIZE_FS` errno=11 留下 Android 拒挂载的文件系统）；「还原 GPT 就能让 Android 启动」也不成立——单变量测试还原 GPT 后 Android 仍不启动。

@@ -11,7 +11,8 @@
 | 手上有哪些仓库 / 工具 / 外部输入 | `assets.md` |
 | 跨模块知识（启动链、190 槽 ABI、通用坑） | `knowledge.md` |
 | 官方 UniXNU 流程（配置→构建→打包→记录） | `knowledge/unixnu-official-flow.md` |
-| 旧细节原文（**权威，未搬动**） | `../docs/`（本 `_work` 只索引，不复制） |
+| 现状/事实参考（当前文档） | `../docs/`（PROJECT-GUIDE、BUILD-GUIDE、HW/UFS/显示/GPU） |
+| 历史文档（只查证，不更新） | `../docs/archive/`（2026-11-30 归档；行号引用仍有效） |
 
 ## 当前一句话事实（截至 2026-11-25 最后一次实测；历史环境，本机尚未复现）
 
@@ -30,6 +31,8 @@
 | `assets.md` | living | 父 | 新增参考仓库 / 工具 / 外部输入 |
 | `knowledge.md` | living | 父 | 出现跨 ≥2 模块复用的结论 |
 | `knowledge/unixnu-official-flow.md` | living | 父 | 官方流程变更 |
+| `knowledge/project-mechanics.md` | living | 父 | 构建机制/验证最小集变化 |
+| `knowledge/repo-placement.md` | living | 父 | 落点/禁止清单/提交规范变化 |
 | `AGENTS-review.md` | living | 父 | `AGENTS.md` 复核项增删 |
 | `modules/<模块>/status.md` | living | 父 | 每次收工 |
 | `modules/<模块>/notes.md` | 只追加 | 父 | 有新结论/新排除 |
