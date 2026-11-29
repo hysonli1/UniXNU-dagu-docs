@@ -14,3 +14,5 @@
 - **D-010 · 2026-11-30 · `_work/archive/` 是只读历史区** · 归档文档「只查证、不更新」；任何新结论写进 `_work/modules/*/notes.md` 或 `_work/knowledge/`（docs/ 已于 D-011 撤销） · 防止历史文档继续生长、再次制造「入口互相矛盾」。
 - **D-011 · 2026-11-30 · `docs/` 整体撤销；`_work/` 成为唯一知识入口** · 用户要求「有用的提炼进 _work、不要冗余；整理完把 docs 归档或删除」 · 原文全部搬入 `_work/archive/`（不删证据、行号引用仍有效）；`abi-scripts`/`bootlog-tools` 移入仓内 `scripts/`；`docs/gpu-re`、`_work/archive/ref-adreno740` 移入 archive。新知识只写 `_work/knowledge|modules`。
 - **D-012 · 2026-11-30 · `_work/archive/` 永久只读** · 与 D-010 一致，且现在承担原 `docs/` 的全部历史证据职责 · 任何新结论只落 `_work/knowledge` / `modules/*/notes.md`；要删归档内容须单独决策。
+- **D-013 · 2026-11-30 · uefi-dagu 子模块改钉可达 revision** · 上游 gitlink（Binaries `d92339e`、Silicium-ACPI `b6f2e3a`）已被 force-push 删除，`submodule update` 无法初始化 · Binaries→`f878f991`（main，pipa 齐全）、Silicium-ACPI→`57a0268`；两处已本地 commit，未 push。
+- **D-014 · 2026-11-30 · 本机 `out/`（feeds 1.1G+、ipsw 21H461、tree、kernel/package/firmware）继续保留在 `.gitignore` 内** · 构建缓存/产物，不入库 · 清理时注意 owner 密钥不可重建，`tree/build/verified-root-host/keys/` 需单独备份。

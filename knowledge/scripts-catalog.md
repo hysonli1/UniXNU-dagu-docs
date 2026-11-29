@@ -4,6 +4,10 @@
 > 用途：知道某个脚本该不该跑、被谁调用、要什么输入。跑之前的完整流程见 `_work/knowledge/build-pipeline.md`。
 > **整目录清除的可行性、代价与三个选项**见 [`scripts-removal-plan.md`](scripts-removal-plan.md)；优化后的全套副本在 `_work/archive/scripts-20261130/`。
 
+## 0. 实测状态（2026-11-30）
+
+整条链在本机实跑到 firmware 成功；这 8 个脚本全部实际执行过，调用点与产物见 `build-chain-2026-11-30.md` §5。
+
 ## 1. 构建链必需（被配置直接引用，不要删/改名）
 
 | 文件 | 作用 | 被谁引用 |

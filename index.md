@@ -2,7 +2,7 @@
 
 更新：2026-11-30
 项目是什么：用开源项目 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）裸机上；与 Android 双系统共存——目标形态是 Android 走 `boot_a`、iPadOS 走 `boot_b`（**注意：旧 docs 无槽位切换实测记录，见 `modules/dualsys/status.md`，当前只是目标**），把 Android `userdata` 缩容、切 **48 GiB** 作 iPadOS 的 `unixnu` 系统分区（这部分已实测落地）。
-焦点：① 在本机（MacBookPro x86_64 / macOS 15.8.3）重建并验证构建链；② 从「苹果 logo + 131 进程」推进到 SpringBoard 桌面（显示会话 / 触控 / 背光）；③ 复核双系统槽位与分区现状；④ GPU 已冻结在安全侧，暂不再攻。
+焦点：① 构建链已在本机实测跑通到 firmware（kernel/package/firmware ✅；payload/bootimg 卡安装态资产，见 `knowledge/build-chain-2026-11-30.md`）；② 下一步补齐 Data seed/trust bundle 后出 payload+bootimg；③ 设备只读复核槽位与分区；④ 最终清理 `scripts/`（先把知识定稿）。
 
 | 想知道 | 去哪 |
 |---|---|
@@ -34,6 +34,7 @@
 | `knowledge/ufs-facts.md` | living | 父 | 存储细节增补 |
 | `knowledge/build-pipeline.md` | living | 父 | 构建链变化 |
 | `knowledge/scripts-catalog.md` | living | 父 | `scripts/` 增删或被引用关系变化 |
+| `knowledge/build-chain-2026-11-30.md` | living | 父 | 构建链实测结果变化 |
 | `knowledge/scripts-removal-plan.md` | living | 父 | `scripts/` 去留决策变化 |
 | `archive/` | 只读 | 父 | 历史原文与证据链（不更新） |
 | `knowledge/project-mechanics.md` | living | 父 | 构建机制/验证最小集变化 |
