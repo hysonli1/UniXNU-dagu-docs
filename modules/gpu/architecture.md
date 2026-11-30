@@ -1,6 +1,8 @@
 # GPU 架构（重写版）
 
 更新：2026-11-30 23:59
+目录：`package/Gpu/` 已按模块拆分（`include/ core/ board/a650/ power/ smmu/ memory/ gmu/ service/ diag/ tests/`），类关系见 `package/Gpu/ARCHITECTURE.md`。
+
 状态：**M0 已完成，M1 骨架已开始**（`package/Gpu/` 接口、`GpuContext` 阶段机、真实 `A650Power` 适配器、平台数据加载骨架，host 测试通过；未接入内核构建）。旧实现（`DaguA650Platform.cpp`、`DaguGpuStubs.cpp`、`package/Adreno650/*` 空壳）在 M4 达到功能对等后删除。
 
 ## 参考实现映射
