@@ -1,6 +1,6 @@
 # gpu 状态（A650 / GMU）
 
-更新：2026-12-01 03:55
+更新：2026-12-01 06:45
 范围：A650 GMU cold start、GPU 服务发布（`Adreno650GpuService`）、SMMU 上下文。**不含** AGX/Metal 用户态驱动（后续独立模块）。
 
 ## 新增（2026-12-01）：P3 输入已用 host 测试验证
@@ -31,6 +31,15 @@ PASS
 gpu M0 host tests: ok      # 含 M1: trace/bootargs/io 用例
 A650GmuBuildStartup -> 0 ... PASS
 ```
+
+## 规范件落地（2026-12-01）
+
+- `package/types.h`：公共基础类型（UINT8..UINT64、UINTN/BYTES/ADDRESS、BIT/MASK、对齐/单位）；
+- `package/gpu/DebugUtil.{h,cpp}`：已编进 `libDaguA650Gmu.a` → `libShengUfs.a`，内核符号已确认
+  （`DebugUtil::Enable/SetLevel/GetLevel/SetAll/spin/level/name/spins`）；
+- `package/Gpu` 的 18 个头/源文件已改用规范类型；host 测试通过；
+- 内核 glue（`DaguGpuStubs.cpp`）因 IOKit/XNU 自带 `UInt32` 等命名冲突，暂保留 `uint*_t`；
+- 用法见 `package/gpu/README.md`。
 
 ## 结论
 
