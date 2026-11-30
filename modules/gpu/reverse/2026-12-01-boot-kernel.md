@@ -233,3 +233,32 @@ P3 还需要 **`xo.lvl`、`vrm.soc`**（HFI 启动消息/时钟用），解析�
 1. 把 `A650GpuCommandDbParse` 扩展出 `xo.lvl`、`vrm.soc`；
 2. 用 cmd-db dump 结果（`dagu-cmddb-dump=1` 镜像）确认这些键的值；
 3. 对照 `a6xx_hfi.c` 的 HFI 消息 10 结构，生成 `A650GmuBuildStartup` 的输入。
+
+
+## 用 codegraph CLI 对照开源 kernel（2026-12-01）
+
+codegraph 索引：`/usr/local/bin/codegraph`，项目 `refs/dagu/Xiaomi_Kernel_OpenSource`（48,930 文件 / 1,657,637 节点）。
+
+```bash
+codegraph query -p <kernel> "a6xx_gmu_start"
+codegraph query -p <kernel> "a6xx_gmu_fw_start"
+codegraph node  -p <kernel> -f drivers/gpu/msm/adreno_a6xx_gmu.c a6xx_gmu_start
+```
+
+设备 kernel 走的是 **`drivers/gpu/msm`（Qualcomm kgsl）** 路径（不是 `drivers/gpu/drm/msm`），
+以下引用均来自 kgsl：
+
+| 事实 | 出处（kgsl） |
+|---|---|
+| `a6xx_gmu_start`：清 `A6XX_GBIF_HALT`，写 `A6XX_GPU_GMU_CX_GMU_PWR_COL_CP_RESP`，`CM3_SYSRESET=0`，轮询 `CM3_FW_INIT_RESULT == 0x100`（mask `0x1FF`） | `drivers/gpu/msm/adreno_a6xx_gmu.c:363` |
+| `a6xx_gmu_hfi_start`：`GMU_HFI_CTRL_INIT=1`，轮询 `HFI_CTRL_STATUS` bit0 | `drivers/gpu/msm/adreno_a6xx_gmu.c:414` |
+| `a6xx_rpmh_power_on_gpu`：检查 `GPU_CC_GX_DOMAIN_MISC` GMEM CLAMP；`RSCC_CONTROL_REQ=BIT(1)`，轮询 `RSCC_CONTROL_ACK BIT(1)`，再等 `RSCC_SEQ_BUSY_DRV0=0` | `drivers/gpu/msm/adreno_a6xx_gmu.c:432` |
+| `a6xx_gmu_fw_start`（kgsl 版） | `drivers/gpu/msm/adreno_a6xx_gmu.c:1048` |
+
+上游 DRM 参考（同样可查）：`a6xx_gmu_rpmh_init` 的 RSC/PDC 序列值
+（`RSCC_SEQ_MEM` = `a7a506a0/a1e6a6e7/a2e081e1/e9a982e2/0020e8a8`，
+`PDC_GPU_SEQ_MEM` = `febea1e1/a5a4a3a2/8382a6e0/bce3e284/002081fc`）
+见 `drivers/gpu/drm/msm/adreno/a6xx_gmu.c:361`，与设备内核反编译的 HFI/RPMh 写入值一致。
+
+结论：boot.img 的 GMU 启动序列现在有两个独立来源（设备反汇编 + kgsl 源码），
+P2/P3 的寄存器/时序可以逐条引用，不再靠猜。
