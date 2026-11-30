@@ -42,6 +42,10 @@
   - 之后（161–200 s）无新帧，但系统仍活着（`ustate: caching container path` 持续），说明不是 panic，而是 UI 停在某个静态画面/等待输入。
 - 时间线：Data mount 68.2 s（`disk2s1 volume Data`，uuid `31F4E510…`）→ SpringBoard[27] 122.2 s → frameinfo 127.8 s → 首帧 158.6 s。
 
+## 第四次（日常镜像）
+- `board.toml` 默认加入 `kdp_match_name=disabled`（本板无串口，serial KDP 会吞真 fault）→ 重打 `gen/img/boot-normal-20261130-1400.img`（sha `407d6af5…`，29 args，verify OK）。
+- 顺带修 `build-boot.sh` 在 bash 3.2 + `set -u` 下空数组展开报 unbound 的 bug。
+
 ## 下一步
 1. **需要真机观察**：屏幕现在显示什么（苹果 logo / Hello / 语言选择 / 锁屏 / 桌面）？是否响应触摸/按键？
 2. 若画面静态且无输入设备：确认触摸驱动是否缺失（`IOHIDFamily` 已加载，但没有触摸 controller 的组件日志），需要补触摸或先用串口/USB 键盘。
