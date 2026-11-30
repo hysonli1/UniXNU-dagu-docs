@@ -19,6 +19,19 @@ PASS
 
 结论：HFI 启动表可以在 Mac 上完整生成，P3 不再缺输入；剩余是 GMU 真固件 cold start 本身。
 
+## M1 第一步（host 部分，2026-12-01）
+
+已实现并通过 host 测试：
+
+- `diag/DaguTrace`：阶段上报、诊断/断点自旋（spin 由注入 hook 提供，产品用 NullTrace）；
+- `board/a650/A650BootArgs`：`dagu-a650`/`stub`/`bp`/`cmddb-dump`/`gpu-diag` 解析与钳位；
+- `board/a650/A650Io`：8 窗口映射 + 边界检查的 `GpuIo` 实现（映射函数由平台注入）。
+
+```
+gpu M0 host tests: ok      # 含 M1: trace/bootargs/io 用例
+A650GmuBuildStartup -> 0 ... PASS
+```
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
