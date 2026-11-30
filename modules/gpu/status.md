@@ -1,7 +1,23 @@
 # gpu 状态（A650 / GMU）
 
-更新：2026-11-30 23:45
+更新：2026-12-01 03:55
 范围：A650 GMU cold start、GPU 服务发布（`Adreno650GpuService`）、SMMU 上下文。**不含** AGX/Metal 用户态驱动（后续独立模块）。
+
+## 新增（2026-12-01）：P3 输入已用 host 测试验证
+
+`A650GmuBuildStartup()`（kit）已用**真机 cmd-db 值**在 host 上跑通：
+
+```
+A650GmuBuildStartup -> 0
+gpu_count=8 gmu_count=2 bandwidth_count=1 ddr_count=3 cnoc_count=1
+gpu[1] 305MHz votes=0x400202 ... gpu[7] 670MHz votes=0x1400608
+gmu[1] 200MHz votes=0x400202
+ddr: mc0=0x50000 sh0=0x50004 acv=0x5007c
+cnoc: cn0=0x50074
+PASS
+```
+
+结论：HFI 启动表可以在 Mac 上完整生成，P3 不再缺输入；剩余是 GMU 真固件 cold start 本身。
 
 ## 结论
 
