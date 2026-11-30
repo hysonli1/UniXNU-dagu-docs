@@ -198,3 +198,38 @@ void sym.a6xx_gmu_sptprac_enable(int64_t arg1)
 
 - kgsl 不是模块：`/proc/modules` 无 `msm_kgsl`，`/vendor/lib/modules` 只有 46 个音频等模块；
   符号在 `vmlinux.elf` 内，可直接反编译。
+
+
+## a6xx_gmu_hfi_start_msg @ 0xffffff80087d9d08（已反编译）
+
+- 入口先 `hfi_send_req(gmu->pdev, 10)`：**HFI 启动消息 ID = 10**；
+- 之后用 `cmd_db_read_addr()` 读取 AOP command DB 的键（从 vmlinux rodata 解析出的字符串）：
+
+| 内核中字符串地址 | 内容 | 用途 |
+|---|---|---|
+| `0xffffff800a8c08a3` | `xo.lvl` | GMU/XO 时钟等级 |
+| `0xffffff800a8fa80e` | `cx.lvl` | CX 电源等级 |
+| `0xffffff800a8fa815` | `mx.lvl` | MX 电源等级 |
+| `0xffffff800a8fa806` | `vrm.soc` | SoC VRM 配置 |
+| 其他 | `gfx.lvl`（HFI 表）/ `SH0`/`MC0`/`ACV`/`CN0` | OPP 与带宽表 |
+
+**重要**：kit 现在的 `A650GpuCommandDbParse` 只取 `gfx/mx/cx/gmxc` + BCM 地址，
+P3 还需要 **`xo.lvl`、`vrm.soc`**（HFI 启动消息/时钟用），解析器要扩。
+
+- HFI 表里出现 `0xeaaae5a0/e1a1ebab/...` 这类常量（HFI 表版本/魔数），
+  需要与 `a6xx_hfi.c` 的宏对齐后再写入 `A650GmuBuildStartup`。
+
+## a6xx_gmu_rpmh_gpu_pwrctrl @ 0xffffff80087d9d68（已反编译）
+
+- 先写 GMU 寄存器：`0x1f8f0 = 1`、`0x1f9cc = 1`；
+- 调 `a6xx_rpmh_power_on_gpu()`（GX/CX RPMh 投票）；
+- 通过 `gmu_core_blkwrite(0x1b400, ...)` 批量写 RSC/PDC 序列表；
+- 重复读取 `cmd_db` 的 `vrm.soc`/`xo.lvl`/`cx.lvl`/`mx.lvl`；
+- 收尾写 `0x23b11 = 0x80a008a0`、`iVar7-0x167 = 0x4052` 等（与 `CM3_CFG` 同族），
+  再用 `gmu_core_regwrite` 写回时钟/电源控制。
+
+## 下一步（P3 前）
+
+1. 把 `A650GpuCommandDbParse` 扩展出 `xo.lvl`、`vrm.soc`；
+2. 用 cmd-db dump 结果（`dagu-cmddb-dump=1` 镜像）确认这些键的值；
+3. 对照 `a6xx_hfi.c` 的 HFI 消息 10 结构，生成 `A650GmuBuildStartup` 的输入。
