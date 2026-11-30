@@ -36,3 +36,35 @@
 
 - `rizin aa; axt` 对 TZ 的字符串 xref 为空（stripped、无 section、可能经重定位/字面量池），因此改用 **Ghidra/REA** 做自动分析与 xref。
 - `readelf -l` 可给出 TZ 的 23 个 LOAD 段；字符串文件偏移 `0x126889` 对应段内 vaddr `0x1c124889`（按 LOAD `0x11d000 → 0x1c11b000` 计算），后续在 Ghidra 里按此基址查找。
+
+
+## 5. GPU SMMU 运行时读回（2026-12-01，`boot-smmudump-...-0505.img`）
+
+在 UFS 启动时、我们自己的 GPU 驱动动手之前读到（`DAGU-SMMU`）：
+
+```
+SCR0=0x00260406  ID0=0x4c017e06  ID1=0x20000005  ID2=0x00005511  GFSR=0x0
+SMR[0..6]=0x00000000，S2CR[0..6] 的 TYPE 均为 FAULT(2)，CBNDX=0xff
+SMR[7]=0x84000003  S2CR[7]=0x3bd06b05
+```
+
+按 `drivers/iommu/arm-smmu-regs.h` 解码：
+
+- `SMR[7]`：VALID=1，SID=**3**，MASK=0x400；
+- `S2CR[7]`：CBNDX=**5**，TYPE=**TRANS**，SHCFG=NSH，PRIVCFG=PRIV；
+- `S2CR[0..6]`：TYPE=**FAULT**、CBNDX=0xff —— 这是“未匹配流一律 fault”的默认态；
+- `SCR0`：CLIENTPD=0（使能），GFRE/GFIE=1，USFCFG=1（未匹配流 fault）。
+
+### 结论（待 CB5 属性确认）
+
+1. GPU SMMU 在进入我们驱动前**已经被编程**：默认 fault + 一条**翻译流 SID 3 → CB5**；
+2. SID 3 **不在**非安全 DTS 的 GPU 流列表里（gfx3d_user=SID0、gfx3d_secure=SID2、gmu_user=SID4、gmu_kernel=SID5）；
+   它很可能是 **TZ 自己的 GPU secure stream**；
+3. 因此我们 M3 必须：**不覆盖 SMR[7]/S2CR[7]/CB5**，只为 NS 流（0/2/4/5）建立自己的 SMR/S2CR/CB；
+4. `S2CR[0..6]` 的 CBNDX=0xff 是无效索引，不是“已配置到 CB255”。
+
+### 未决
+
+- CB5 的 `CBAR/CBA2R/SCTLR/TTBR0/TCR/MAIR` 是否可读、是否呈 secure CB 形态；
+- 需要第二次读回（`boot-smmudump2-smp0-20261201-0520.img`，sha `50f5bfe6…`）确认；
+- `ID0` 低字节 `0x06` 与 XBL 打印的 `idr0=4C017E57` 不一致，但 XBL 那条很可能是另一个 SMMU（APPS），不能直接比较。
