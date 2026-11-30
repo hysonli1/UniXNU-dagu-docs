@@ -1,0 +1,136 @@
+# GPU 架构（重写版）
+
+更新：2026-11-30 23:59
+状态：**M0 已完成**（`package/Gpu/` 接口、`GpuContext` 阶段机、host 测试通过；未接入构建）；旧实现（`DaguA650Platform.cpp`、`DaguGpuStubs.cpp`、`package/Adreno650/*` 空壳）在 M4 达到功能对等后删除。
+
+## 0. 为什么重写
+
+旧实现的问题不是“某个函数写错”，而是**没有唯一所有者**：
+
+- GPU 入口借 `NativeUfs` 的 weak import 触发（`DaguGpuStubs.cpp`），生命周期与 UFS 耦合；
+- 两个 service 类并存（`DaguAdrenoService` 在 3018 行单体里，`Adreno650GpuService` 在 `package/Adreno650`），谁拥有设备不明确；
+- 窗口映射、电源、SMMU、内存、诊断全部塞在一个文件，全局单例 `PeerRead32/Write32`，无法测试、无法被 AGX 复用；
+- 两套阶段词汇（kit phase vs 9 个 service stage），stage 4 仍是 shell；
+- 诊断开关（stub/fault/bypass/bp）直接编进产品路径，`bp` 会 spin 挂机。
+
+## 1. 设计原则
+
+1. **唯一所有者**：`Adreno650GpuService` 是 GPU 的唯一 IOService；所有硬件动作由它持有的 `GpuContext` 完成。
+2. **显式上下文**：禁止全局单例；所有 layer 接收 `GpuContext&`（或接口指针）。
+3. **kit 不动**：`package/A650`（GMU 算法 + host 测试）原样复用，只通过适配器调用。
+4. **可测试**：硬件访问全部走 `GpuIo` 接口；host 测试用 mock/record-replay，不依赖真机。
+5. **诊断隔离**：`GpuTrace` 只在 `DAGU_GPU_DIAG` 编译开关或显式 boot arg 下降级/启用；产品路径不 spin。
+6. **生命周期完整**：start/stop、GX/GMU 下电、poison 后复位重试，从第一天就定义接口。
+7. **阶段唯一**：一套 `GpuStage` 枚举（map/power → smmu → memory → gmu → hfi → gx → publish → cp/ring/irq/submit），kit phase 只作为该阶段的内部实现细节。
+
+## 2. 分层
+
+```
+Adreno650GpuService (IOService: probe/start/stop/newUserClient)
+  └─ GpuContext (owned, no globals)
+       ├─ GpuPlatformData   基址、OPP/BCM 表、固件 blob、boot args
+       ├─ GpuIo             寄存器读写/屏障/延时（可 mock）
+       ├─ GpuTrace          阶段、断点、stub/fault 注入（diag only）
+       ├─ GpuPower          GPUCC 时钟、CX/GX GDSC、RSC/RSCC、AOP votes
+       ├─ GpuSmmu           context bank、SMR/S2CR、IOVA map/unmap、TBU
+       ├─ GpuMemory         icache/dummy/log/hfi + IOVA allocator
+       ├─ Gmu               A650 kit 适配：firmware、HFI、cold start、GX
+       └─ (later) Cp/Ring/Irq/Submit/Agx
+```
+
+依赖方向：`Service → Context → 各 layer → GpuIo`。layer 之间只通过 `GpuContext` 暴露的接口互相引用，不直接 `#include` 彼此实现。
+
+## 3. 关键接口（M0 落地）
+
+```c++
+struct GpuPlatformData {           // 只读：来自 DTS / cmd-db / boot args
+    uintptr_t core, rscc, pdc, gpu, smmu, gpucc, gcc;
+    size_t    core_bytes, rscc_bytes, ...;
+    struct { uint32_t freq_khz, rpmh_level; } opp[MAX_OPP];  // gfx/mx/cx
+    uint32_t bcm[4];               // mc0/sh0/acv/cn0
+    const uint8_t *gmu_fw; size_t gmu_fw_bytes;
+    const uint8_t *sqe_fw; size_t sqe_fw_bytes;
+};
+
+class GpuIo {                      // 可 mock / record-replay
+public:
+    virtual uint32_t read(Window, uint32_t byte_off) = 0;
+    virtual void     write(Window, uint32_t byte_off, uint32_t) = 0;
+    virtual void     barrier() = 0;
+    virtual void     delay_us(unsigned) = 0;
+};
+
+class GpuPower {
+public:
+    virtual bool cx_on();                    // CX GDSC
+    virtual bool gpucc_clocks();             // AHB/RBC/GPLL0...
+    virtual bool rsc_init();                 // RSC/RSCC wake
+    virtual bool gx_on(unsigned perf_index); // GX_BW_PERF_VOTE + SPTPRAC 检查
+    virtual void gx_off();
+};
+
+class GpuSmmu {
+public:
+    virtual bool init_context();             // SCR0/SMR/S2CR
+    virtual bool map(uint64_t iova, uint64_t pa, size_t len);
+    virtual bool unmap(uint64_t iova, size_t len);
+};
+
+class Gmu {
+public:
+    virtual bool load_and_start_hfi();       // kit: A650GmuLoadAndStartHfi
+    virtual bool cold_start();               // kit: A650GmuColdStart（需要 OPP）
+    virtual bool power_gx(unsigned perf);    // kit: A650GmuPowerGx
+};
+```
+
+`GpuContext` 持有上述唯一实例，并提供 `diag()`/`trace()`；`Adreno650GpuService::start` 按 `GpuStage` 顺序调用，任一步失败即 `stop` 回滚。
+
+## 4. 启动流程（目标）
+
+```
+platform init (显式调用，不再借 UFS weak hook)
+  → dagu_gpu_bootstrap()              // 只创建 service 或注册
+  → Adreno650GpuService::start(provider)
+      1 GpuPlatformData::load()       // boot args + DTS/cmd-db
+      2 GpuIo::map(windows)           // 失败即退出
+      3 GpuPower::cx_on()
+      4 GpuPower::gpucc_clocks()
+      5 GpuPower::rsc_init()
+      6 GpuSmmu::init_context()
+      7 GpuMemory::allocate()         // icache/dummy/log/hfi
+      8 Gmu::load_and_start_hfi()     // kit phase 1..7
+      9 Gmu::cold_start()             // HFI 表 + 协议
+     10 Gmu::power_gx(perf)           // GX 上电
+     11 publish()
+```
+
+`stop()` 逆序：GX off → GMU reset → SMMU unmap → memory free → clocks/CX off → unmap windows。
+
+## 5. 迁移里程碑
+
+| 阶段 | 内容 | 对等验收 | 旧代码处置 |
+|---|---|---|---|
+| **M0** | 新目录 `package/Gpu/`、接口与上下文、host mock、`GpuStage`/`GpuTrace` | `tests/` 在 host 上通过；头文件可独立编译 | 旧路径继续可启动，不接入构建 |
+| **M1** | 窗口映射 + 寄存器只读 + 阶段日志 | 日志与现有 `M2/M3/D1` 读数一致 | 并行运行，`dagu-gpu-legacy=1` 可切回 |
+| **M2** | 电源/时钟（CX on、GPUCC、RSC） | 读回 `cx_gdscr/gmu_clk` 与旧日志一致 | 同上 |
+| **M3** | SMMU + 四块区域 | 地址/大小/SMMU 寄存器与旧日志一致 | 同上 |
+| **M4** | GMU 真固件冷启动 + HFI + ColdStart + GX + publish | `fw_init=0x100`、`hfi_ready=1`、`started=1`、`gx_on=1` | **删除**旧 `DaguA650Platform.cpp`、`DaguGpuStubs.cpp`、`package/Adreno650` 空壳 |
+| **M5** | CP/SQE、ring、IRQ、submit | CP 初始化成功、可提交 fence | 新代码独占 |
+| **M6** | AGX/Metal 后端 | Metal device 可创建 | 独立项目 |
+
+## 6. 与 GMU 计划的关系
+
+- 本架构的 M4 = `modules/gpu/plan.md` 的 P0–P4；
+- P0/P1（真固件基线/断点取证）**可以先用旧路径做**，不阻塞架构迁移；M4 用新架构复跑同一组寄存器断言；
+- 旧路径只保留到 M4 对等，之后一个提交删除，避免两套代码长期并存。
+
+## 7. 风险
+
+| 风险 | 规避 |
+|---|---|
+| 重写期间无法启动 | 新模块 M0–M3 不接入产品构建；旧路径保留，boot arg 切换 |
+| 接口设计过度抽象 | 接口只覆盖当前 layer 的最小操作，M5/M6 再扩 |
+| kit 适配层引入回归 | kit 不改；host 测试用真实 kit + mock IO 覆盖 phase 序列 |
+| boot 入口归属 | 若没有可匹配的 provider，先在平台初始化里显式调用；后续 DT 节点就绪再改为 IOService 匹配 |
+| 删除旧代码过早 | 以 M4 的日志断言为门禁，未过不动旧代码 |
