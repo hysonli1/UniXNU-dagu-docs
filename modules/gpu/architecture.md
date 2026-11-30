@@ -1,7 +1,30 @@
 # GPU 架构（重写版）
 
 更新：2026-11-30 23:59
-状态：**M0 已完成**（`package/Gpu/` 接口、`GpuContext` 阶段机、host 测试通过；未接入构建）；旧实现（`DaguA650Platform.cpp`、`DaguGpuStubs.cpp`、`package/Adreno650/*` 空壳）在 M4 达到功能对等后删除。
+状态：**M0 已完成，M1 骨架已开始**（`package/Gpu/` 接口、`GpuContext` 阶段机、真实 `A650Power` 适配器、平台数据加载骨架，host 测试通过；未接入内核构建）。旧实现（`DaguA650Platform.cpp`、`DaguGpuStubs.cpp`、`package/Adreno650/*` 空壳）在 M4 达到功能对等后删除。
+
+## 参考实现映射
+
+底层 kit（`refs/dagu/UniXNU-sm8250-common/kits/Sm8250Platform`）：
+
+| 参考文件 | 新框架落点 | 状态 |
+|---|---|---|
+| `A650GmuPower.{c,h}`（CX/GCC/GPUCC/AOP cmd-db） | `A650Power.h/.cpp` | **已接入**（CxOn/ClocksOn 调 kit，host 测试验证失败路径） |
+| `A650Gmu.{c,h}`（RSC、固件、HFI、cold start、GX） | `A650GmuAdapter.h/.cpp` | 接口已定，M4 实现 |
+| `A650GmuRegions.{c,h}`（固件区域表） | `A650Memory.h/.cpp` | 接口已定，M3 实现 |
+| `A650Gmu*Tests.c` | `tests/` + 复用 kit 的 host 测试 | 已用 |
+
+官方 `UniXNU/drivers/Adreno740` 提供结构参照（不复制代码）：
+
+| 官方类 | 新框架落点 |
+|---|---|
+| `NativeAdrenoBoard` | `GpuPlatformData` + `A650PlatformData`（M1） |
+| `NativeAdrenoGmuPlatform` / `NativeAdrenoPwrup` | `GpuPower` + `A650Power` |
+| `NativeAdrenoGmuContext` | `Gmu` + `A650GmuAdapter` |
+| `NativeAdrenoGmuMemory` | `GpuMemory` + `A650Memory` |
+| `NativeAdrenoSmmuMemory` | `GpuSmmu` + `A650Smmu` |
+| `NativeAdrenoGmuService` / `NativeAdrenoService` | `Adreno650GpuService`（service/，M4 接入） |
+
 
 ## 0. 为什么重写
 
