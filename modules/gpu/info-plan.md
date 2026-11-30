@@ -89,6 +89,22 @@ index 放到独立进程/空闲时再做。
 - 设备 kernel 的 **运行时寄存器快照**：TWRP 下用 `/dev/mem` 读 GPU/GMU 寄存器（如果 TWRP 内核允许）；
 - Android 正常启动的 `dmesg`（可先在 Android 侧抓一份），用于对照 vendor 的 GPU 初始化顺序。
 
+## 1.6 仍缺的信息（截至 2026-12-01）
+
+| # | 缺口 | 影响 | 获取方式 |
+|---|---|---|---|
+| 1 | TZ 对 GPU SMMU 的 HSR/S2CR bypass 实际写入值 | M3 不能假设 SMMU 初始状态 | Ghidra 反编译 TZ；运行时读回 |
+| 2 | XBL/ABL 是否读写 GPU_CC / GPU_GMU_CX_BLK | 早期时钟/电源状态未知 | XBL 反编译 + 对照内存映射表 |
+| 3 | hyp/devcfg 的 `hyp_gpu_prr_*` 配置 | GPU PRR 访问权限/值 | devcfg 配置表 + hyp 反编译 |
+| 4 | SMMU 上下文属性（SCTLR/TCR/MAIR/CBAR）与 stream ID | M3 建 context bank | 开源 kgsl `arm-smmu` 代码 + 运行时读回 |
+| 5 | GPUCC/GCC 时钟父源与频率（GPLL0 分频、各 branch） | M2 时钟投票 | codegraph 查 `gpucc-kona.c`/`gcc-kona.c` + 读回 |
+| 6 | regulator `vddcx`/`vdd` 的 RPMh 电压等级/投票 | M2 电源 | cmd-db/RPMh 读回 |
+| 7 | reset/headswitch/retention 线序 | M2/M4 | kgsl 源码 + 反编译 |
+| 8 | speed bin / isense / thermal 对 OPP 的影响 | 频率表 | nvmem 读回 + kgsl 源码 |
+| 9 | CP/SQE/ZAP 的加载与认证路径 | M5 | kgsl `a6xx_gpu.c` + TZ/ZAP 反编译 |
+| 10 | AGX/IOGPU 的 IOService 匹配名、userclient ABI、fence/共享内存 | M6 Metal | 逆向 Apple AGX kext |
+| 11 | GMU 真固件启动的 HFI 表版本/消息 ID 结构 | P3 | 开源 `a6xx_hfi.c` + 固件反汇编 |
+
 ## 2. 反编译/逆向计划
 
 1. **开源 kernel 为主**：在 `refs/dagu/Xiaomi_Kernel_OpenSource` 中用 grep/find 定位每个事实，记录 `文件:函数:行`；后续 codegraph 空闲时再索引加速。
