@@ -3,6 +3,12 @@
 base：设备仓 `534343f`（display/GPU 调试改动均未提交）
 原因：display 内核链路已验证，卡点转到 GPU/Metal；按 work-rules §11.5 暂停。
 
+**已 stash（2026-12-01 02:30）**：`git stash push -u -m "display-wip-20261201-0230" --`
+`package/DaguDisplayGlue.cpp`、`scripts/build-gop-display-dagu.py`、`patches/xnu/series`、
+`patches/xnu/dagu-debug-trace.patch`、`dagu-stackshot-probe.patch`、`dagu-ca-no-accel.patch`、
+`patches/dagu-display-defaultfb.patch` → `stash@{0}`。
+恢复：`git stash pop`；丢弃：`git stash drop`。
+
 ## 未提交改动（设备仓）
 
 | 文件 | 归属 | 作用 | 恢复/提交策略 |
@@ -13,7 +19,8 @@ base：设备仓 `534343f`（display/GPU 调试改动均未提交）
 | `patches/xnu/dagu-debug-trace.patch`、`dagu-stackshot-probe.patch`、`dagu-ca-no-accel.patch`（untracked） | 调试 | trap/stackshot/CA 注入 | 仅保留 stackshot 取证结论，补丁不提交 |
 | `patches/xnu/series` | 调试 | 登记上述 xnu 补丁 | 随补丁一起处理 |
 | `scripts/build-gop-display-dagu.py` | 调试 | 174/242 槽声明 | 随补丁整理 |
-| `package/A650/firmware/FIRMWARE.md` | 文档 | 设备导出 hash 核对 | 可单独提交（需用户确认） |
+| `package/A650/firmware/FIRMWARE.md` | 文档/GPU | 设备导出 hash 核对 | 随 GPU 文档一起提交 |
+| `board.toml`（剩余） | 调试（共享） | `kdp_match_name=disabled` 等；GPU 调试同样需要 | 暂不 stash，GPU 阶段继续用 |
 | `package/Gpu/`（untracked） | 新架构 | GPU 重写骨架 | 不随 display 提交 |
 
 ## 用户自己的文件（不要动）
