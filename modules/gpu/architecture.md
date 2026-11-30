@@ -150,7 +150,76 @@ platform init (显式调用，不再借 UFS weak hook)
 - P0/P1（真固件基线/断点取证）**可以先用旧路径做**，不阻塞架构迁移；M4 用新架构复跑同一组寄存器断言；
 - 旧路径只保留到 M4 对等，之后一个提交删除，避免两套代码长期并存。
 
-## 7. 风险
+## 7. 设计理论（为什么这样分层）
+
+这是 **端口—适配器（ports & adapters）+ 组合根** 的结构：
+
+- `include/` 是端口：只用纯 C++ 抽象描述“需要什么能力”（读寄存器、开电源、建 SMMU、跑 GMU）；
+- `board/a650/` 等是适配器：把端口绑定到具体 SoC 的 DTS/时钟/固件；
+- `GpuDevice` 是组合根：唯一负责 new/delete 与生命周期；
+- `GpuContext` 是编排器：只负责“按阶段调用 + 失败回滚”，不拥有对象、不碰硬件细节；
+- `package/A650` kit 是纯算法库：只接收 `A650GmuIo/Services` 回调，不假设寄存器如何映射，因此可以在 host 上跑测试；
+- `GpuTrace` 把诊断从业务里剥离，产品构建用 `NullTrace`。
+
+依赖方向永远是“外层 → 内层接口”，所以换 SoC 只加一个 `board/<soc>/`，换 trace 只换实现，测 GMU 不需要真机。
+
+## 8. 基本工作流程图
+
+### 8.1 启动（内核态）
+
+```
+platform init
+  └─ Adreno650GpuService::start(provider)        [M4]
+       └─ GpuDevice::Start()
+            ├─ board.Load(&data)                   DTS/args/firmware，不碰硬件
+            ├─ board.MakeIo/Power/Smmu/Memory/Gmu   依赖注入
+            └─ GpuContext::BringUp(data)
+                 ├─ MapWindows         → GpuIo::Map
+                 ├─ PowerCx            → GpuPower::CxOn        (kit A650GpuBringup mode 3)
+                 ├─ Clocks             → GpuPower::ClocksOn    (kit A650GmuClocksEnable mode 6)
+                 ├─ Rsc                → GpuPower::RscInit     (kit 内部)
+                 ├─ SmmuContext        → GpuSmmu::InitContext
+                 ├─ Memory             → GpuMemory::Allocate
+                 ├─ GmuLoadHfi         → Gmu::LoadAndStartHfi  (A650GmuLoadAndStartHfi)
+                 ├─ GmuColdStart       → Gmu::ColdStart        (A650GmuColdStart + OPP)
+                 ├─ GxPower            → Gmu::PowerGx          (A650GmuPowerGx)
+                 └─ Publish            → service 注册/属性
+```
+
+### 8.2 运行时（GPU 提交，M5/M6）
+
+```
+用户态 Metal / IOKit 客户端
+   │  IOUserClient external methods（共享内存、命令缓冲、fence）
+   ▼
+Adreno650GpuService::newUserClient
+   └─ AGX/Submit 层（M5）
+        ├─ Ring / fence / IRQ
+        ├─ CP（SQE 微码、CP_THREAD_CONTROL/ME_INIT）
+        └─ Gmu（HFI 投票、频率/带宽）
+   ▼
+GPU 硬件（GMU/CP/SMMU） → IOMFB scanout → 屏幕
+```
+
+### 8.3 失败/回滚
+
+```
+任一 Stage 返回非 Ok
+  → GpuContext::ShutDown（逆序）
+  → gmu.Reset → power.GxOff → smmu.Reset → memory.Free → power.CxOff → io.Unmap
+  → 服务不 publish（避免用户态打开一个不能提交的设备）
+```
+
+## 9. kits 与 HAL 的关系
+
+`UniXNU/kits` **不是** HAL，也不是内核↔用户态桥：
+
+- 它们是**内核源码级复用库**（纯 C/C++，编进内核或组件），只做算法/寄存器表/协议（例如 A650 GMU、HFI、区域表）；
+- 它们不跨地址空间、不定义 ioctl/ABI，也不直接面对用户态；
+- 真正的“桥”是 **IOKit**：`IOService` + `IOUserClient` + external methods + 共享内存/通知；Metal 用户态通过 IOKit 访问 AGX/GPU 服务；
+- 类比：kits ≈ Linux 内核里可复用的驱动公共代码；IOKit userclient ≈ 内核↔用户态 ABI（更像 HAL 的边界，但机制不同）。
+
+## 10. 风险
 
 | 风险 | 规避 |
 |---|---|
