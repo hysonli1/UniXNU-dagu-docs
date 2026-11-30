@@ -46,6 +46,13 @@
 - `board.toml` 默认加入 `kdp_match_name=disabled`（本板无串口，serial KDP 会吞真 fault）→ 重打 `gen/img/boot-normal-20261130-1400.img`（sha `407d6af5…`，29 args，verify OK）。
 - 顺带修 `build-boot.sh` 在 bash 3.2 + `set -u` 下空数组展开报 unbound 的 bug。
 
+## 第五次（显示判定实验）
+- 现象：`boot-nokdp` 日志里 `DAGU-VIDEO: console released to the compositor`（159.8 s，内核控制台已让出），6 帧 `copy/transfer/retire` 全部成功，但**屏幕仍停在苹果 logo**。
+- 判定：可能是「我们写的 framebuffer 不是面板扫描的地址」，也可能是「DPU 已停扫、面板自刷新保留旧图」。
+- 已准备 `gen/img/boot-fb-paint-20261130-1400.img`（sha `4e7f6bc4…`，kernel `952f79e3…`）：`dagu-paint=2` 会在**每次 transfer 后**把 4 条色带（红/绿/蓝/白）写进 `gBootVirtual` 并记录 3 点 readback。
+  - 屏幕变成 4 色带 → 扫描映射正确，问题在 UI 帧的源/格式；
+  - 屏幕仍是 logo → 面板扫描的不是这个地址（或 DPU 已停扫），需查 DPU/DSI 实际扫描地址与 vsync。
+
 ## 下一步
 1. **需要真机观察**：屏幕现在显示什么（苹果 logo / Hello / 语言选择 / 锁屏 / 桌面）？是否响应触摸/按键？
 2. 若画面静态且无输入设备：确认触摸驱动是否缺失（`IOHIDFamily` 已加载，但没有触摸 controller 的组件日志），需要补触摸或先用串口/USB 键盘。
