@@ -2,7 +2,7 @@
 
 更新：2026-11-30
 项目是什么：用开源项目 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）裸机上；与 Android 双系统共存——目标形态是 Android 走 `boot_a`、iPadOS 走 `boot_b`（**注意：旧 docs 无槽位切换实测记录，见 `modules/dualsys/status.md`，当前只是目标**），把 Android `userdata` 缩容、切 **48 GiB** 作 iPadOS 的 `unixnu` 系统分区（这部分已实测落地）。
-焦点：① **本机全链已跑通**（kernel/package/firmware/payload/bootimg/userdata，`build-all.sh all` 一键复现，verify OK）；② 下一步设备侧只读复核（槽位/分区）与刷机验证；③ 构建链知识已定稿，可以进入 `scripts/` 清理/重构；④ 首次安装资产（Data seed/trust bundle）在 device `.cache/firmware/`，必须保留。
+焦点：① **本机全链已跑通**（kernel/package/firmware/payload/bootimg/userdata，`build-all.sh all` 一键复现，verify OK）；② 下一步设备侧只读复核（槽位/分区）与刷机验证；③ `scripts/` 已瘦身到 9 个代码绑定脚本，封装/工具迁入 `_work/tools/`（见 tools/README.md）；④ 产物已归档到工作区 `gen/img`、owner 密钥备份到 `gen/key`；⑤ 首次安装资产（Data seed/trust bundle）在 device `.cache/firmware/`，必须保留。
 
 | 想知道 | 去哪 |
 |---|---|
@@ -35,6 +35,7 @@
 | `knowledge/build-pipeline.md` | living | 父 | 构建链变化 |
 | `knowledge/scripts-catalog.md` | living | 父 | `scripts/` 增删或被引用关系变化 |
 | `knowledge/build-chain-2026-11-30.md` | living | 父 | 构建链实测结果变化 |
+| `tools/README.md` | living | 父 | `_work/tools/` 结构或入口变化 |
 | `knowledge/scripts-removal-plan.md` | living | 父 | `scripts/` 去留决策变化 |
 | `archive/` | 只读 | 父 | 历史原文与证据链（不更新） |
 | `knowledge/project-mechanics.md` | living | 父 | 构建机制/验证最小集变化 |

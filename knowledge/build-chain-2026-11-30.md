@@ -1,7 +1,7 @@
 # 构建链实测记录（2026-11-30：本机全链跑通）
 
 > 来源：本机实际执行日志。命令都在 `UniXNU/` 根跑，`OUT=../UniXNU-dagu/out`；组件严格用两个私有仓现状（未引入外部组件）。
-> 一条命令复现：`bash UniXNU-dagu/scripts/build-all.sh all`（userdata 另跑 `build-all.sh userdata`，需 `IPSW=`）。
+> 一条命令复现：`bash UniXNU-dagu/_work/tools/build/build-all.sh all`（userdata 另跑 `build-all.sh userdata`，需 `IPSW=`）。
 
 ## 0. 本机环境（不进仓库，新机器照此设置）
 
@@ -27,7 +27,7 @@
 | `build userdata` + sparse | `userdata-root.img` 8.74 GiB；`userdata-root.sparse.img` 8.2 GiB | 见 `.json`/打包输出 |
 | **verify-boot-artifacts** | trust cache / `[ui]=4` / 28 args / 3 个产物哈希 | **OK** |
 
-一键复跑 `scripts/build-all.sh all` 已通过（内含 verify）；`scripts/build-all.sh userdata`（带 `IPSW=`）产出 raw + sparse。
+一键复跑 `_work/tools/build/build-all.sh all` 已通过（内含 verify）；`_work/tools/build/build-all.sh userdata`（带 `IPSW=`）产出 raw + sparse。
 
 ## 2. 一次性 bootstrap（官方文档没写全）
 
@@ -68,7 +68,7 @@
 | `seed-data-dagu-prefs.py` | `[payload] skip_setup_tool` | 官方 skip-setup 参数 | 改造后的 Data seed |
 | `inject-menu-ui.py` | `build-boot.sh` | `--payload/--scale 4` | payload 内 `unixnu.toml [ui]` |
 | `verify-boot-artifacts.py` | `build-boot.sh` / `build-all.sh` 末尾 | `--device-dir` | 门禁（失败即构建失败） |
-| `package.sh` / `build-all.sh` / `build-boot.sh` / `build-userdata.sh` | 人工入口 | 见各自 `-h`/头注释 | 见 §1 |
+| 设备仓 `scripts/package.sh`；`_work/tools/build/{build-all,build-boot,build-userdata}.sh` | 人工入口 | 见各自 `-h`/头注释 | 见 §1 |
 
 ## 6. 首次安装资产（仓库外，必须保留）
 
@@ -84,3 +84,9 @@
 - payload 必须经 `build-boot.sh`（或 build-all）：裸 `unixnu build payload` 不写 `[ui]`、不带 trust cache，`verify-boot-artifacts` 会判失败。
 - `[ui] scale=4`、`trust_cache_sha256` 非 null 是启动必需项；`verify-boot-artifacts.py` 已把这些做成门禁。
 - 本机 `out/` 很大且含**不可重建**的 owner 密钥（`tree/build/verified-root-host/keys/`），清理前单独备份。
+
+## 8. `scripts/` 现状（2026-11-30 整理后）
+
+- 设备仓 `scripts/` 只保留 **9 个与构建配置强绑定**的脚本：`build-arm-driver.py`、`build-native-ufs-dagu.py`、`build-dagu-a650-gmu.py`、`build-platform-power-dagu.py`、`build-gop-display-dagu.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh`、`build-owner-systemos-policy.py`（被 `board.toml`/`configs`/bootstrap 引用）。
+- 其余封装与工具已迁到 `_work/tools/`（`build/`、`forensics/`、`dual_sys/`），索引见 `_work/tools/README.md`。
+- 迁移后 `tree/scripts/` 仍是「官方 383 + 设备 9」；上面 §1 的构建结果就是迁移后复跑验证的。

@@ -4,6 +4,17 @@
 > 用途：知道某个脚本该不该跑、被谁调用、要什么输入。跑之前的完整流程见 `_work/knowledge/build-pipeline.md`。
 > **整目录清除的可行性、代价与三个选项**见 [`scripts-removal-plan.md`](scripts-removal-plan.md)；优化后的全套副本在 `_work/archive/scripts-20261130/`。
 
+## 0. 位置（2026-11-30 迁移后）
+
+| 位置 | 内容 |
+|---|---|
+| 设备仓 `scripts/`（9 个，随代码提交） | `build-{arm-driver,native-ufs-dagu,dagu-a650-gmu,platform-power-dagu,gop-display-dagu}.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh`、`build-owner-systemos-policy.py` |
+| `_work/tools/build/` | `build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`make-sparse.py`、`verify-boot-artifacts.py` |
+| `_work/tools/forensics/` | `abi-scripts/`、`bootlog-tools/`、`fdt_inventory.py`、`dump-data-store.py`、`rebuild-data-image.py`、`tests/` |
+| `_work/tools/dual_sys/` | 双系统分区/恢复工具 |
+
+本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 只复制设备仓 `scripts/` 的 9 个 + 官方脚本。
+
 ## 0. 实测状态（2026-11-30）
 
 整条链在本机实跑到 firmware 成功；这 8 个脚本全部实际执行过，调用点与产物见 `build-chain-2026-11-30.md` §5。
