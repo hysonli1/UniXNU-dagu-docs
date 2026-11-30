@@ -9,7 +9,8 @@
 #      scale 5 the menu drops the fourth card (Tools).
 #
 # Usage: _work/tools/build/build-boot.sh [--skip-payload] [--skip-bootimg]
-# Env:   OUT, TRUST_BUNDLE, UNIXNU_UEFI, UNIQUE_CHIP_ID, UI_SCALE, DEVICE_DIR
+# Env:   OUT, TRUST_BUNDLE, UNIXNU_UEFI, UNIQUE_CHIP_ID, UI_SCALE, DEVICE_DIR,
+#        EXTRA_KERNEL_ARGS (space separated, e.g. "data-reset=1")
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -87,9 +88,12 @@ if [ "$skip_payload" -eq 0 ]; then
     }
     echo "== payload (owner trust cache: $(basename "$BUNDLE")) =="
     [ -f "$DATA_SEED" ] || { echo "missing Data seed: $DATA_SEED" >&2; exit 1; }
+    extra_args=()
+    for arg in ${EXTRA_KERNEL_ARGS:-}; do extra_args+=(--kernel-arg "$arg"); done
+    [ ${#extra_args[@]} -gt 0 ] && echo "== extra kernel args: ${EXTRA_KERNEL_ARGS} =="
     python3 ./unixnu build payload -D "$ROOT" --config "$ROOT/unixnu.local.toml" --out "$OUT" \
         --unique-chip-id "$UNIQUE_CHIP_ID" --owner-trust-cache "$BUNDLE" \
-        --data-ramdisk "$DATA_SEED" --skip-setup
+        --data-ramdisk "$DATA_SEED" --skip-setup "${extra_args[@]}"
     python3 - "$DEVICE_DIR/payload/payload.json" "$KERNEL_MACHO" <<'PYCHECK'
 import hashlib, json, sys
 meta = json.load(open(sys.argv[1]))

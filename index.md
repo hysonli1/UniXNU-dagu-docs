@@ -2,7 +2,7 @@
 
 更新：2026-11-30
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
-焦点：**本机构建链已全通**（kernel/package/firmware/payload/bootimg/userdata，一键 `tools/build/build-all.sh`）；下一步是设备只读复核与真机刷机验证。
+焦点：**真机首启卡苹果 logo**（用户态已起、Data 卷写路径失败，见 `modules/bringup/status.md`）。刚做完日志分析，已生成一次性 `data-reset=1` 镜像；下一步按该镜像重启并复测 store/SpringBoard。
 
 ## 路由
 
@@ -17,6 +17,7 @@
 | 构建机制（三棵树、同名覆盖、补丁分层） | `knowledge/project-mechanics.md` |
 | 官方 UniXNU 流程 | `knowledge/unixnu-official-flow.md` |
 | 环境/工具就绪状态 | `modules/env/status.md` |
+| 真机启动状态/卡点分析 | `modules/bringup/status.md`、`modules/bringup/notes.md` |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md` |
 
@@ -34,6 +35,7 @@
 | `knowledge/unixnu-official-flow.md` | living | 官方流程变化 |
 | `knowledge/scripts-catalog.md` | living | 脚本增删/引用变化 |
 | `modules/env/status.md`、`notes.md` | living / 追加 | 环境状态 |
+| `modules/bringup/status.md`、`notes.md` | living / 追加 | 真机启动状态 |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
 

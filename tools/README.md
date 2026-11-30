@@ -10,7 +10,7 @@
 | 脚本 | 用途 | 用法示例 |
 |---|---|---|
 | `build-all.sh` | **总入口**：按改动选择目标/预设，末尾自动 verify | `build-all.sh plan`；`build-all.sh boot`；`build-all.sh kernel-boot`；`build-all.sh image`；`build-all.sh userdata`；也可 `build-all.sh kernel payload verify` |
-| `build-boot.sh` | kernel→可刷 boot.img：注入 owner trust cache、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `build-boot.sh`（全套）/ `--skip-payload`（只重打 boot） |
+| `build-boot.sh` | kernel→可刷 boot.img：注入 owner trust cache、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `build-boot.sh`（全套）/ `--skip-payload`（只重打 boot）；`EXTRA_KERNEL_ARGS="data-reset=1" build-boot.sh` 做一次性首装镜像 |
 | `build-userdata.sh` | 从 IPSW 产 `userdata-root.img` + `.sparse.img` | `IPSW=<ipsw> build-userdata.sh [--dry-run]` |
 | `defconfig-dagu.sh` | 唯一受支持的 `.config` 刷新入口（改 defconfig/fragments 后必须跑） | `defconfig-dagu.sh` |
 | `config-freshness.py` | 守卫：`.config` 输入变了就拒绝编译（由 defconfig/build-all 调用） | 一般不用手动跑 |
