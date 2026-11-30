@@ -162,3 +162,31 @@ log("SMMU_TZ_SOC_Program_S2CRBypass_NSCFG", expected, found);
 3. 解出 `RegisterSettings` 的 `{address, value}` 数组，确认是否包含
    `0x3da0000`（GPU SMMU）与具体寄存器值；
 4. 与运行时 GR0 读回（SCR0/SMR/S2CR）交叉验证。
+
+
+## 10. 配置框架的存储位置：数据不在 TZ 镜像内
+
+对 `0x1c18f090`（配置查找用的全局）做全量 xref 后，得到：
+
+- `fcn.1c08df94`：
+  ```c
+  func_0x14682fd4(0x1c18f090, 4, 0x1fc8000, 4);   // 从 0x1fc8000 拷贝 4 字节选择子
+  fcn.1c08deac(0x1c15d2a8);                        // 在 RAM 表里按 u16 id 找条目
+  ... 0x1c00d000 另一张表 ...
+  ```
+- `fcn.1c08deac` / `fcn.1c08def0`：遍历 **0x20 字节/项**的表（`{u32 id, u64 ptr, ...}`），
+  用 `*(u16 *)0x1c18f092` 作为 key 匹配；
+- 表基址是 `0x1c15d2a8`（RAM 描述符）与 `0x1c00d000`（镜像内表），
+  而真正配置数据的选择子来自 **`0x1fc8000`**——不是 TZ ELF 的 vaddr 空间（TZ 镜像只到 ~0x1c3d5000）。
+
+结论：**SMMUSettingsV1 的 RegisterSettings 数据不在 `tz_a.img` 里**，而是由 TZ 从
+flash/共享配置区（`0x1fc8000` 附近）读入。仅靠 TZ 镜像静态反编译**无法**还原具体寄存器值。
+
+## 11. 对 M3 的最终结论
+
+1. 不要试图“复制 TZ 的 GPU SMMU 配置”：数据源在 flash 配置区，静态拿不到；
+2. 运行时只读 **GR0**（SCR0/SMR/S2CR，已验证安全）；
+3. GR1/context bank 必须在 **CX + SMMU vote clock 使能后**访问，否则挂总线（已实测）；
+4. 保留未知的 SID3→CB5（疑似 TZ secure 流），NS 侧只新增 0/2/4/5 的映射；
+5. 若必须知道 CB5 属性，只能等 M3 时在“先上电/时钟”的顺序下读，或从 flash 配置区
+   （devcfg/共享内存）另行取证。
