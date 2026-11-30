@@ -1,6 +1,7 @@
 # display 状态
 
-更新：2026-11-30 23:25（真机最后一次：`boot-canoaccel3-smp0-20261130-2245.img`）
+更新：2026-12-01 02:10（暂停；最后真机：`boot-canoaccel3-smp0-20261130-2245.img`）
+阶段：**暂停**——内核显示链路已验证，卡点转到 GPU/Metal；快照见 `park.md`。
 范围：IOMobileGraphicsFamily 的板级适配（`NativeLegacyDisplay`）、GOP 扫描输出、swap 提交/拷贝/transfer、`IOMobileFramebufferUserClient` 的 default-surface 查询。
 不含：GPU（A650/AGX/GMU）本身，见 `modules/gpu/`（待建）。桌面出不来是 GPU 依赖，不是本模块的未完成项。
 
