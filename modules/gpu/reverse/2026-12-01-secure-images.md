@@ -107,3 +107,33 @@ log("SMMU_TZ_SOC_Program_S2CRBypass_NSCFG", expected, found);
 - 说明**在 SMMU 时钟/电源未使能时读 GR1 会挂总线**（我们当时在 UFS 启动早期，kit 的 M4/M5 尚未执行）；
 - 这不一定是 secure 访问导致，但结论一致：**M3 必须在 CX/SMMU vote clock 使能后**再访问 GR1/context bank；
 - 后续探针要么在 kit 的 M5 之后读，要么不读 GR1。
+
+
+## 8. 继续追：GPU SMMU 设置表不是被代码直接引用（2026-12-01）
+
+- 对数据表 `0x1c2f83d0` / `0x1c2f1640` / `0x1c169a8c` 做 qword 指针搜索：**没有绝对指针**；
+- 对表地址做 adrp+add 扫描：没有命中；
+- 全量分析后的唯一 axt 命中的是 `fcn.1c08ed8c`（`ldr w19,[x8,0x3b7c]`），反编译后是
+  **另一套按 0x9c 步长的表**（`0x1c16d610`），与 SMMU 设置无关，**排除**。
+
+结合第 6 节：TZ 的 HSR 设置来自 **配置框架**（`cfg_get("SMMUSettingsV1")` →
+`HSRID/HSRVersion/NumSettings/RegisterSettings`），设置数据是配置 blob，由
+`fcn.1c08d8d0`（config open）→ `fcn.1c08dab0`（cfg get，内部 `func_0x1c08d994` 解析）
+按名字取出，因此**代码里没有对设置表的直接引用**。
+
+### 当前可下的结论
+
+| 结论 | 置信度 | 依据 |
+|---|---|---|
+| TZ 的 SMMU HSR 编程是配置驱动，不是硬编码 | 高 | `fcn.1c091884` 伪代码 |
+| 该 HSR 函数操作 APPS SMMU `0x15000000` | 高 | 反编译中显式 base |
+| TZ 镜像里存在包含 GPU SMMU `0x3da0000`/RSCC `0x3de0000` 的设置表 | 中高 | 数据段表解析 |
+| TZ 通过配置框架读取这些设置（含 GPU SMMU）并写入 | 中 | 配置框架调用链；尚未解出 blob 解析 |
+| GPU SMMU 上 SID3→CB5 是 TZ 配置的 secure 流 | 中 | GR0 运行时读回 + SID3 不在 NS DTS |
+
+### 下一步（仍可纯静态）
+
+1. 反编译 `func_0x1c08d994`（配置 blob 解析器），解出 `HSRID/NumSettings/RegisterSettings`
+   的实际条目（地址/值），确认其中是否有 `0x3da0000` 的 GPU 条目；
+2. 若配置 blob 在 TZ 内（而不是 devcfg），按解析器格式直接提取；
+3. 解出后再决定 M3：GPU SMMU 的哪些寄存器必须保留、哪些可以重写。
