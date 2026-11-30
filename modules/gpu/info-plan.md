@@ -26,7 +26,8 @@ index 放到独立进程/空闲时再做。
 | 设备 kernel | `boot_a.img` 192MB / `vendor_boot_a.img` 96MB / `dtbo_a.img` 32MB 已导出；boot header v3，kernel 54,849,552B，raw ARM64 Image | `adb dd` + Python 解析 |
 | kernel 符号化 | `vmlinux-to-elf` 生成 `vmlinux.elf`（59MB，base `0xffffff8008080000`），含 165,502 条 kallsyms，其中 kgsl/adreno 相关 1,885 条 | `vmlinux-to-elf` |
 | kgsl 形态 | **built-in**（`/proc/modules` 无 msm_kgsl，`/vendor/lib/modules` 只有 46 个非 GPU 模块）；符号在 vmlinux 内 | `/proc/modules`、`/proc/kallsyms` |
-| cmd-db | 已通过内核探针读取；`xo.lvl`、`vrm.soc` 与 OPP 数组内容待下一版探针打印 | 见 `reverse/2026-12-01-boot-kernel.md` |
+| cmd-db（完整） | version 3；BCM：`SH0=0x50004 MC0=0x50000 ACV=0x5007c CN0=0x50074`；`gfx.lvl` 16×u16=`0,48,64,128,144,192,224,256,320,384,416`；`mx.lvl`=`0,16,128,192,224,256,320,384,416`；`cx.lvl`=`0,16,64,128,192,256,320,384,416`；`gmxc` 缺省 | 内核探针 `dagu-cmddb-dump=1`（2026-12-01 03:31 日志） |
+| cmd-db 其余键 | `xo.lvl`（32B）、`vrm.soc`（4B）、`ebi/lcx/lmx/ddr/mmcx/qphy.lvl` 也在库中 | 同一次探针；**`A650GmuBuildStartup` 只需要 gfx/mx/cx + BCM**，xo/vrm 属内核 RPMh/HFI 路径，暂不作为 P3 阻塞 |
 
 ## 1. 信息分类、作用、收集与验证
 
