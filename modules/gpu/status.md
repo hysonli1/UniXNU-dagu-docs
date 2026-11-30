@@ -1,0 +1,54 @@
+# gpu 状态（A650 / GMU）
+
+更新：2026-11-30 23:45
+范围：A650 GMU cold start、GPU 服务发布（`Adreno650GpuService`）、SMMU 上下文。**不含** AGX/Metal 用户态驱动（后续独立模块）。
+
+## 结论
+
+- GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
+- 还没有任何一次真机启动使用 **真实 `a650_gmu.bin`**（`stub=0`）并走完冷启动；
+- 9 阶段服务骨架（`Adreno650GpuService`）目前全部 `shell: not run`，stage 4 `gmu-cold-start` 尚未接到 kit。
+
+## 当前真机证据（最近一次 `boot-canoaccel3-smp0-2245`）
+
+```
+dagu-a650: phase=1..6, 61..67, 69
+dagu-a650: micro check stub=2 bypass=0 dummy[0]=0x0 dummy[1]=0x0 bc=0x000000a1
+dagu-a650: LoadAndStartHfi -> Timeout
+dagu-a650:   phase=69 write_attempts=77 read_attempts=8974 poll_reads=2972
+dagu-a650:   fw_ver=0x818c78cc fw_init=0x00000000 hfi=0x00000000
+dagu-a650:   blocks=2 memory_changed=1 reset_verified=1
+dagu-a650:   rsc_stop_status=0 rscc_ack=0x00000002
+dagu-a650:   firmware_ready=0 hfi_ready=0 ao_fault=0x0 cm3_fault=0x0
+dagu-a650: load_and_start_hfi returned 6
+```
+
+- `returned 6` = `A650GmuTimeout`；
+- `stub=2` 是 0x60 字节手写 micro 固件（测 GMU 取指/SMMU 写路径），**不是** vendor `a650_gmu.bin`；
+- phase 69 是 `A650GmuLoadAndStartHfi` 等待 `CM3_FW_INIT_RESULT` 的位置，stub 固件不会写它，所以超时是**预期行为**，不能据此判断真实固件也失败。
+
+## 已就绪的前置条件（真机读回）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| GPU 窗口映射 | ✅ | `M2 bases core=0x3d6a000 rscc=0x3de0000 pdc=0xb290000 gpu=0x3d00000 smmu=0x3da0000` |
+| GPUCC 时钟窗口 | ✅ | `M3 gcc=1 cfg_ahb=0x1 memnoc=0x80004221 dvm=0x80000001` |
+| CX GDSC 上电 | ✅（写） | `M4 write cx_gdscr 0x00222001 -> 0x00222000`，`CX on after 10us cx_gdscr=0xf8222000` |
+| SMMU vote | ✅（写） | `M5 write smmu_vote 0 -> 1` |
+| GMU 寄存器可达 | ✅ | `M7 canary GMU_CM3_SYSRESET=0xad05f433` |
+| 四块内存区 | ✅ | `M6b1 icache pa=0xd2a89000 bytes=0xffc000 / dummy 0x1000 / log 0x4000 / hfi 0x4000`，自检通过 |
+| SMMU 上下文 | ✅ | `M6a smmu_scr0=0x00260406`，TBU/ECATS 探测完成 |
+| GMU 时钟 | ✅ | `D1 gmu_clk enable=1 clk_off=0`，但 `gmu_clk_src sel=0 root_en=0`（源码选择仍是 PLL 前的根时钟） |
+| AHB fence | ✅ | `-> allow mode`，读回 0 |
+
+## 未完成
+
+1. **真实固件启动**：`stub=0` + `A650GmuLoadAndStartHfi` 真机未验证；
+2. **HFI 协议启动**：`A650GmuColdStart` 需要 `AdrenoHfiStartupConfig`（AOP command DB 的 OPP 表），当前未接线；
+3. **GX 上电**：`A650GmuPowerGx` 未调用；
+4. **服务发布**：`Adreno650GpuService` 9 阶段仍是 shell，未接 kit，`started=0`；
+5. **AGX/Metal**：完全未开始（WindowServer 阻塞在此，见 `modules/display/status.md`）。
+
+## 下一步
+
+见 `plan.md`：先做 P0/P1（stub=0 真固件冷启动 + 断点定位），再决定是否接 AOP 表与 GX。
