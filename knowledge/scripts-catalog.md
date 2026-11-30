@@ -27,9 +27,9 @@
 
 | 文件 | 作用 | 备注 |
 |---|---|---|
-| `build-all.sh` | 一键全量/单步编译（kernel/package/firmware/payload/bootimg），自动带 `--config`、`UNIXNU_OUT`，并做 `.config` 新鲜度检查 | 首推入口 |
-| `build-boot.sh` | 内核→可刷 boot.img 的可复现路径：注入 `--owner-trust-cache`、`[ui]` 表，最后跑 `verify-boot-artifacts.py` | AMFI 的必需环节 |
-| `build-userdata.sh` | 从 IPSW 生成 `userdata-root.img` + Android sparse（9.4 GB raw 不能直接 flash） | `--dry-run` 先校验 |
+| `build-all.sh` | 一键全量/单步编译（kernel/package/firmware/payload/bootimg；`userdata` 委托 sparse 打包），内置 CA 根与 verified-root 归档路径，末尾跑 verify | 首推入口；`all`/`full` 已实测通过 |
+| `build-boot.sh` | 内核→可刷 boot.img 的可复现路径：注入 `--owner-trust-cache`（默认 device `.cache/firmware/ipsw-21H461-trust.bundle`）、Data seed、`[ui] scale=4`，最后跑 verify | AMFI/菜单的必需环节 |
+| `build-userdata.sh` | 从 IPSW 生成 `userdata-root.img` + Android sparse（9.4 GB raw 不能直接 flash）；需 `IPSW=` | 实测产出 8.74 GiB + 8.2 GiB |
 | `defconfig-dagu.sh` | 唯一受支持的 `.config` 刷新入口：跑 `unixnu defconfig` 并记录输入 sha256 | 改 defconfig 后必须跑 |
 | `config-freshness.py` | 守卫：`.config` 的输入（defconfig/fragments/profile）变了就拒绝编译 | 被 `defconfig-dagu.sh`/`build-all.sh` 使用 |
 | `verify-boot-artifacts.py` | 构建门禁：`trust_cache_sha256` 非 null、FAT 有 `kernel.macho.trustcache`、`[ui] scale==4`，否则构建失败 | 不要绕过 |

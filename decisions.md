@@ -16,3 +16,5 @@
 - **D-012 · 2026-11-30 · `_work/archive/` 永久只读** · 与 D-010 一致，且现在承担原 `docs/` 的全部历史证据职责 · 任何新结论只落 `_work/knowledge` / `modules/*/notes.md`；要删归档内容须单独决策。
 - **D-013 · 2026-11-30 · uefi-dagu 子模块改钉可达 revision** · 上游 gitlink（Binaries `d92339e`、Silicium-ACPI `b6f2e3a`）已被 force-push 删除，`submodule update` 无法初始化 · Binaries→`f878f991`（main，pipa 齐全）、Silicium-ACPI→`57a0268`；两处已本地 commit，未 push。
 - **D-014 · 2026-11-30 · 本机 `out/`（feeds 1.1G+、ipsw 21H461、tree、kernel/package/firmware）继续保留在 `.gitignore` 内** · 构建缓存/产物，不入库 · 清理时注意 owner 密钥不可重建，`tree/build/verified-root-host/keys/` 需单独备份。
+- **D-015 · 2026-11-30 · 首次安装资产在本机生成并长期保留** · Data seed 用官方 `make-data-seed.py`（`-owners off`，无需 root）生成 32 GiB packed DBRDISK1；trust bundle 由 IPSW 的 StaticTrustCache+SystemTrustCache+AppTrustCache 组成（sha256 `aaf8776b…`，与 payload.json 一致） · seed 是安装态（APFS UUID/事务元数据绑定），后续构建必须复用；两者都在 device `.cache/firmware/`，不入库。
+- **D-016 · 2026-11-30 · payload/bootimg 只经 `build-boot.sh`（或 `build-all.sh`）产出** · 裸 `unixnu build payload` 不写 `[ui]`、不带 trust cache，`verify-boot-artifacts.py` 会失败；`build-boot.sh` 已内置这两个补丁步骤与门禁 · `build-all.sh all` 为一键入口，`userdata` 子命令（带 `IPSW=`）产出 raw+sparse。

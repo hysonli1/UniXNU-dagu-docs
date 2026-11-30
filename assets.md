@@ -41,6 +41,24 @@
 | Magisk patched boot | 134,217,728 B | `/Users/lihaisong/Desktop/data/miui/magisk_patched-31000_uyrtq.img` | 用于 root 读分区/FDT |
 | 旧环境 `inputs/`（stock.fdt、boot_a.img…） | — | **本机缺失** | 旧 Windows/VM 侧资产；重建构建链时按 `storage/notes.md` 清单重新取 |
 
+## 3.1 首次安装资产（2026-11-30 本机生成，仓库外、必须保留）
+
+| 文件 | 大小 | sha256 | 说明 |
+|---|---|---|---|
+| `.cache/firmware/data-21H461.dbr` | 1,056,896 B | `7c422c939d0e71beb6178501e582c6e6…`（encoded） | 32 GiB packed DBRDISK1 Data seed；绑定本次安装的 APFS UUID，**换安装即不同** |
+| `.cache/firmware/ipsw-21H461-trust.bundle` | 62,104 B | `aaf8776be018ced81ebfaf915df90f28…` | owner trust cache；StaticTrustCache + Cryptex1,SystemTrustCache + AppTrustCache |
+
+## 3.2 本次全链产物（`out/…/dagu/`，gitignored）
+
+| 产物 | 大小 | sha256（前 16） |
+|---|---|---|
+| `kernel/kernel.macho` | 127,963,136 B | `3ecfa1fe40bc3a1c` |
+| `payload/payload.img` | 167,772,160 B | `e7ba37d980b359a5` |
+| `boot/boot.img` | 169,926,656 B | `cf751f80ec2a7254` |
+| `userdata/userdata-root.img` | 9,382,658,048 B | `fd43ee7035ce185c` |
+| `userdata/userdata-root.sparse.img` | 8,811,400,488 B | `80e4010399bce698` |
+| `uefi-dagu/Build/daguPkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd` | 3,145,728 B | `10a2733ec7b859bd` |
+
 ## 4. 自研工具（`UniXNU-dagu/scripts/`）
 
 清单与「被谁引用/该不该跑/输入输出」统一在 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md)。要点：

@@ -2,7 +2,7 @@
 
 更新：2026-11-30
 项目是什么：用开源项目 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）裸机上；与 Android 双系统共存——目标形态是 Android 走 `boot_a`、iPadOS 走 `boot_b`（**注意：旧 docs 无槽位切换实测记录，见 `modules/dualsys/status.md`，当前只是目标**），把 Android `userdata` 缩容、切 **48 GiB** 作 iPadOS 的 `unixnu` 系统分区（这部分已实测落地）。
-焦点：① 构建链已在本机实测跑通到 firmware（kernel/package/firmware ✅；payload/bootimg 卡安装态资产，见 `knowledge/build-chain-2026-11-30.md`）；② 下一步补齐 Data seed/trust bundle 后出 payload+bootimg；③ 设备只读复核槽位与分区；④ 最终清理 `scripts/`（先把知识定稿）。
+焦点：① **本机全链已跑通**（kernel/package/firmware/payload/bootimg/userdata，`build-all.sh all` 一键复现，verify OK）；② 下一步设备侧只读复核（槽位/分区）与刷机验证；③ 构建链知识已定稿，可以进入 `scripts/` 清理/重构；④ 首次安装资产（Data seed/trust bundle）在 device `.cache/firmware/`，必须保留。
 
 | 想知道 | 去哪 |
 |---|---|
