@@ -2,7 +2,7 @@
 
 更新：2026-11-30（首次用本机构建产物上真机）
 目标：顺利进入 iPadOS 桌面（SpringBoard）。
-阶段：**卡在苹果 logo**（`data-reset=1` 之后已有本质进展，见下）。
+阶段：**已突破**——`boot-nokdp` 不再 panic，用户态持续存活，显示管线已连续提交全屏帧（1600×2560×4）。现在需要确认屏幕内容（是否已出 UI / 卡在某静态画面）。
 
 ## 本次启动
 - 镜像：`gen/img/boot-unixnu-full-20261130-0813.img`（`fastboot boot`，未写分区）。
@@ -33,12 +33,19 @@
 - **仍 panic**（153.5 s）：`pmap.c:3514 Assertion failed: not_in_kdp`。符号化：`posix_spawn → vm_map_destroy → pmap_destroy → pmap_destroy_internal → pmap_tt1_deallocate`；`not_in_kdp` 定义于 `vm/vm_map.c:827`（初值 1），只在 `handle_debugger_trap` 期间被置 0 —— 说明 panic 时**另一颗 CPU 正在 debugger/stackshot 上下文**。
 - 与已知失败链吻合：显示会话若停滞 → watchdog 发 stackshot → stackshot 里二次崩溃（脚本注释记录的 93 s data-abort）。本次的二次表现是 pmap 断言；`serial=3` 的 serial KDP 会把真正的第一次 fault 静默挂起，因此看不到原始原因。
 
-## 下一步（实验镜像已备）
-- `gen/img/boot-nokdp-20261130-1345.img`（sha `721304be…`）：把 `kdp_match_name=disabled serial=1` 注入 kernel args，跳过 serial KDP，让真正的 fault 直接 panic 并被 BootLog 捕获。
-- 真机 `fastboot boot` 后最多等 10 分钟再抓日志：
-  - 若出现新的 panic 文本 → 按真实 fault 修（预计在显示/用户态启动路径）；
-  - 若不再 panic 且进入桌面 → 收工；
-  - 若不再 panic 但仍卡 logo → 转 UI/显示会话诊断。
+## 第三次启动（`boot-nokdp`，已跳过 serial KDP）
+- 日志：`gen/bootlog/boot-nokdp-20261130-1345/untagged-44399ba3/`（52.2→199.9 s；`state=2`，无 panic）。
+- **不再 panic**：`kdp_match_name=disabled serial=1` 绕开 serial KDP 后，之前的 `pmap.c:3514 not_in_kdp` 断言消失（间接证明它是 debugger/KDP 上下文的二次现象）。
+- **显示管线真实出帧**（158.6–161.1 s，共 6 帧）：
+  - `DAGU-SWAP: validate=N accepted=1`、`reqdims=1600x2560`、`prepare_scanout -> true`；
+  - `DAGU-DISPLAY P5: copy=N ticks=... bytes=16384000` → `transfer=N status=0x0` → `retire=N`（16,384,000 B = 全屏 4 B/px）。
+  - 之后（161–200 s）无新帧，但系统仍活着（`ustate: caching container path` 持续），说明不是 panic，而是 UI 停在某个静态画面/等待输入。
+- 时间线：Data mount 68.2 s（`disk2s1 volume Data`，uuid `31F4E510…`）→ SpringBoard[27] 122.2 s → frameinfo 127.8 s → 首帧 158.6 s。
+
+## 下一步
+1. **需要真机观察**：屏幕现在显示什么（苹果 logo / Hello / 语言选择 / 锁屏 / 桌面）？是否响应触摸/按键？
+2. 若画面静态且无输入设备：确认触摸驱动是否缺失（`IOHIDFamily` 已加载，但没有触摸 controller 的组件日志），需要补触摸或先用串口/USB 键盘。
+3. 若画面应为 UI 但显示异常（黑屏/花屏）：给显示驱动加**帧内容校验**（copy 后算 CRC/直方图），确认提交的帧不是全黑/全零。
 
 ## 最近验证
 - 2026-11-30 第一次：用户态可达、Data 写全失败（store 未初始化）。
