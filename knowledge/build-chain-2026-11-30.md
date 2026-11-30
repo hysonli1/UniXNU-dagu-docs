@@ -81,6 +81,8 @@
 
 ## 7. 注意事项
 
+- 单目标 `kernel` 之前先跑一次 `_work/tools/build/defconfig-dagu.sh`，它会写 `.config.inputs.json`；否则 `config-freshness` 无法判断 `.config` 是否最新（只提示，不阻断）。
+- `out/feeds/corecrypto-2023-*` 里若出现 `.DS_Store` 等未跟踪文件，官方 archive 会拒绝：`The crypto reference must stay immutable`。处理：`find out/feeds -name .DS_Store -delete`。
 - payload 必须经 `build-boot.sh`（或 build-all）：裸 `unixnu build payload` 不写 `[ui]`、不带 trust cache，`verify-boot-artifacts` 会判失败。
 - `[ui] scale=4`、`trust_cache_sha256` 非 null 是启动必需项；`verify-boot-artifacts.py` 已把这些做成门禁。
 - 本机 `out/` 很大且含**不可重建**的 owner 密钥（`tree/build/verified-root-host/keys/`），清理前单独备份。

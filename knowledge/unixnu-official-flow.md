@@ -98,5 +98,5 @@
 - 官方要求 `.github/workflows/porting-record.yml|package.yml`（`device-repository.md:17-18`）；本项目**无 `.github/`**，且 `.gitignore:20` 显式写了 `/.github/`（注释称「Not tracked: … the remote CI workflows」）⇒ 是**有意不跟踪**，不是遗漏；是否恢复由用户决定。
 - 官方本地覆盖文件名为 `local.toml`（`device-repository.md:33`）；本项目为 `unixnu.local.toml` / `unixnu.local.toml.example`。
 - 官方要求 `patches/xnu/series`（`device-repository.md:22`）；本项目**有** `patches/xnu/series`（git 跟踪，9 条生效 + 1 条停用注释），`patches/xnu/` 另有 5 个补丁文件、`patches/` 根另有 2 个显示补丁 —— 口径**符合**官方。
-- 官方布局无 `board-bak*.toml`（`device-repository.md:11-27`）；本项目根部有 `board-bak.toml`、`board-bak-2.toml`（均被 git 跟踪），属临时备份，建议移出仓库（见 `_work/archive/AGENTS-review-20261130.md` A-5）。
+- 官方布局无 `board-bak*.toml`（`device-repository.md:11-27`）；本项目根部有 `board-bak.toml`、`board-bak-2.toml`（均被 git 跟踪），属临时备份，建议移出仓库（旧复核记录已清理）。
 - 命名一致项：仓库名 `UniXNU-<device>`（`device-repository.md:11`）→ `UniXNU-dagu` ✓；`board.toml`/`feeds.toml`/`configs/dagu_defconfig`/`dts/dagu.dts`/`package/`/`proprietary-files.txt`/`unixnu.lock` 均在位 ✓。

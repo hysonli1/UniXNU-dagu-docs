@@ -19,7 +19,7 @@
 | 要改的东西 | 落点 |
 |---|---|
 | 板级开关 / 组件 / archives / ADT / 存储几何 / 内核参数 | `board.toml`、`configs/dagu_defconfig` |
-| 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，证据在 `_work/archive/PORTING-LOG.md`） |
+| 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，详见 `knowledge/build-chain-2026-11-30.md` 的教训汇总） |
 | XNU 板级补丁 | `patches/xnu/*.patch` + 登记进 `patches/xnu/series` |
 | 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/build-gop-display-dagu.py` 的 `BOARD_PATCHES` 应用，不走 series） |
 | 板级内核/驱动构建脚本 | `scripts/`（含 `dual_sys/`） |
@@ -29,7 +29,7 @@
 | 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`、`DaguDebugLib`）、`package/BootLog.cpp` |
 | 双系统分区工具 | `scripts/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
-| 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/`（状态）、`_work/archive/`（历史原文，只读） |
+| 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/tools/`（工具） |
 | 工作记录/状态 | `_work/`（独立 git；状态唯一来源） |
 
 ## 3. 同名覆盖（技术债，需登记）

@@ -1,8 +1,7 @@
 # `scripts/` 目录手册（2026-11-30 整理后的现状）
 
 > 这份文件替代原来的「脚本散在目录里、靠注释互相解释」。**`scripts/` 本身不能整体删除**：其中 8 个文件被 `board.toml`/`configs`/`unixnu.local.toml` 直接引用（见 §1），删掉会让构建配置悬空。
-> 用途：知道某个脚本该不该跑、被谁调用、要什么输入。跑之前的完整流程见 `_work/knowledge/build-pipeline.md`。
-> **整目录清除的可行性、代价与三个选项**见 [`scripts-removal-plan.md`](scripts-removal-plan.md)；优化后的全套副本在 `_work/archive/scripts-20261130/`。
+> 用途：知道某个脚本该不该跑、被谁调用、要什么输入。完整构建流程见 `knowledge/build-chain-2026-11-30.md`；组合选择见 `tools/README.md`。
 
 ## 0. 位置（2026-11-30 迁移后）
 
@@ -10,7 +9,6 @@
 |---|---|
 | 设备仓 `scripts/`（9 个，随代码提交） | `build-{arm-driver,native-ufs-dagu,dagu-a650-gmu,platform-power-dagu,gop-display-dagu}.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh`、`build-owner-systemos-policy.py` |
 | `_work/tools/build/` | `build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`make-sparse.py`、`verify-boot-artifacts.py` |
-| `_work/tools/forensics/` | `abi-scripts/`、`bootlog-tools/`、`fdt_inventory.py`、`dump-data-store.py`、`rebuild-data-image.py`、`tests/` |
 | `_work/tools/dual_sys/` | 双系统分区/恢复工具 |
 
 本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 只复制设备仓 `scripts/` 的 9 个 + 官方脚本。
@@ -52,15 +50,12 @@
 | 文件 | 作用 |
 |---|---|
 | `abi-scripts/verify-abi.py` | 190 槽 ABI 最终验证（`RESULT: PASS — 190/190 slots`）；`UNIXNU_WORKSPACE`/`UNIXNU_UFS_BUILD` 可覆盖路径 |
-| `abi-scripts/{trace-slots,wide-slots,compare-original-table,find-callsite7}.py` | 从 kernelcache 调用点反推 vtable 布局（方法见 `modules/kernel/notes.md`） |
+| `abi-scripts/{trace-slots,wide-slots,compare-original-table,find-callsite7}.py` | 从 kernelcache 调用点反推 vtable 布局（方法：对 kernelcache 调用点反推，历史说明已清理） |
 | `bootlog-tools/pull-bootlog.py` | 一键取 BootLog：`fastboot boot TWRP` → `adb dd` → `adb pull` → 解码；`ADB`/`FASTBOOT`/`TWRP_IMG`/`SHENG_DECODER` 环境变量可覆盖 |
 | `bootlog-tools/read-sheng-log.py` | msgbuf 解码器（`--decode`） |
-| `bootlog-tools/README.md` | 日志窗布局与手动步骤 |
 | `fdt_inventory.py` | 把原厂 FDT 导成 Markdown 硬件清单；`UNIXNU_STOCK_FDT` 指定 FDT（默认 `inputs/stock.fdt`） |
-| `dump-data-store.py` | 导出 UFS Data store 的已写页（排障 `/private/var`） |
-| `rebuild-data-image.py` | 由 Data seed + dump 重建可只读挂载的 Data 卷镜像 |
 
-## 4. 双系统（设备操作，写分区前先读 `modules/dualsys/status.md`）
+## 4. 双系统（设备操作，写分区前先备份并记录当前 GPT/槽位）
 
 `dual_sys/` 内的脚本：`gpt.py`（GPT 校验/预留）、`partition.py`（inspect/plan/apply/verify）、`write_gpt.sh`（只写表）、`restore_gpt.py`+`restore.sh`（回滚 GPT，不回滚 F2FS）、`f2fs-shrink.c`（F2FS 缩容，需交叉编译）、`twrp.sh`（bundle 内运行）、`test_dual_sys.py`（离线测试）。
 `tests/test-data-store-dump.sh`：Data store dump 的冒烟测试。

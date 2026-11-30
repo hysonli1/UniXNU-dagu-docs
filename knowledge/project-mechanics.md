@@ -26,7 +26,7 @@
 | 症状 | 真因 | 处理 |
 |---|---|---|
 | 改完 defconfig「没生效」 | 旧 `.config` 没重生成 | 重跑 `unixnu defconfig dagu_defconfig` |
-| 改了脚本但构建用的还是旧的 | `tree/scripts` 只叠加不清理 | 删对应 tree 下文件或 `rm -rf out/dagu`（**注意**：`tree/build/` 里有不可重建的 owner 密钥，见 `_work/archive/BUILD-GUIDE-20261121.md` 铁律 3） |
+| 改了脚本但构建用的还是旧的 | `tree/scripts` 只叠加不清理 | 删对应 tree 下文件或 `rm -rf out/dagu`（**注意**：`tree/build/` 里有不可重建的 owner 密钥，见 `knowledge/build-chain-2026-11-30.md` §7） |
 | 改 `board.toml` 的 ADT/内核参数没生效 | payload/bootimg 没重建 | `build payload` + `bootimg` 是强制链路 |
 | 构建报 `package` 步骤失败 | 找不到官方 `UniXNUPkg` | 不搬 UniXNUPkg，或显式只构建 kernel/firmware/payload |
 | 换块板出现 dagu 文件 | 同名覆盖/脚本归属错 | 跑一次 `unixnu tree` 用别的板验证 tree 不含 dagu 文件 |

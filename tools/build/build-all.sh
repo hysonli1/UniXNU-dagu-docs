@@ -146,39 +146,92 @@ verify() {
     python3 "$SCRIPT_DIR/verify-boot-artifacts.py" --device-dir "$OUT"
 }
 
+# === 目标、预设与依赖顺序 ===
+# 单个目标只在 .config 新鲜时构建；预设 = 常用组合的别名。
+CANONICAL_ORDER="kernel package firmware userdata payload bootimg verify"
+
+expand_target() {
+    case "$1" in
+        all)         echo "kernel package firmware payload bootimg verify" ;;
+        image)       echo "kernel package firmware payload bootimg verify" ;;
+        full)        echo "kernel package firmware userdata payload bootimg verify" ;;
+        boot)        echo "payload bootimg verify" ;;
+        kernel-boot) echo "kernel payload bootimg verify" ;;
+        uefi-boot)   echo "package firmware bootimg verify" ;;
+        *)           echo "$1" ;;
+    esac
+}
+
+usage() {
+    cat <<'TXT'
+用法: build-all.sh <target...>        （可组合多个，按依赖顺序执行）
+目标:
+  kernel     只编译内核（archives 全量重跑）
+  package    只编译 UniXNU.efi
+  firmware   只编译固件 FD（需要 uefi-dagu 子模块）
+  payload    只重建 payload（会重打 ADT/kernel_args；注入 [ui]）
+  bootimg    只重打 boot.img（复用已有 payload）
+  userdata   只产 userdata raw + sparse（需要 IPSW=）
+  verify     只校验已有产物（trust cache / [ui] / 哈希）
+预设:
+  boot        payload + bootimg + verify        （改 board.toml ADT/kernel_args/资产）
+  kernel-boot kernel + payload + bootimg + verify（改内核/驱动/补丁）
+  uefi-boot   package + firmware + bootimg + verify（改 uefi-dagu 固件）
+  image/all   kernel + package + firmware + payload + bootimg + verify
+  full        同 image + userdata
+  plan        打印「改动 → 该跑什么」对照表
+环境: CLANG_BIN（固件）、IPSW（userdata）、UNIXNU_*（一般不用手动设）。
+TXT
+}
+
+plan() {
+    cat <<'TXT'
+改动位置                                  →  建议
+------------------------------------------+--------------------------------
+package/、patches/xnu/、configs/、scripts/  →  kernel-boot
+  （内核/驱动/补丁/defconfig/archive 脚本）
+board.toml 的 ADT / kernel_args / [payload] →  boot
+Data seed / trust bundle / [ui]/skip-setup  →  boot
+uefi-dagu/ 固件代码或 FD                     →  uefi-boot
+只在 out/ 里已有产物，想核对                  →  verify
+userdata 窗口 / OS profile / IPSW           →  userdata（IPSW=…）
+不确定 / 全新树                              →  all（或 full）
+TXT
+}
+
 # === 主流程 ===
 check_deps
-
-case "${1:-all}" in
-    kernel)     build_kernel ;;
-    package)    build_package ;;
-    firmware)   build_firmware ;;
-    userdata)   build_userdata ;;
-    payload)    build_payload ;;
-    bootimg)    build_bootimg ;;
-    verify)     verify ;;
-    all)
-        build_kernel
-        build_package
-        build_firmware
-        build_boot_once
-        verify
-        ;;
-    full)
-        build_kernel
-        build_package
-        build_firmware
-        build_userdata
-        build_boot_once
-        verify
-        ;;
-    *)
-        echo "用法: $0 {kernel|package|firmware|userdata|payload|bootimg|verify|all|full}"
-        echo "  all  = kernel + package + firmware + payload + bootimg"
-        echo "  full = all + userdata"
-        exit 1
-        ;;
+if [ "$#" -eq 0 ]; then set -- all; fi
+case "${1:-}" in
+    plan|--plan) plan; exit 0 ;;
+    -h|--help|help) usage; exit 0 ;;
 esac
+
+requested=""
+for arg in "$@"; do
+    for target in $(expand_target "$arg"); do
+        case " $CANONICAL_ORDER " in
+            *" $target "*) requested="$requested $target" ;;
+            *) echo "unknown target: $target" >&2; echo "" >&2; usage >&2; exit 2 ;;
+        esac
+    done
+done
+
+for target in $CANONICAL_ORDER; do
+    case " $requested " in
+        *" $target "*) ;;
+        *) continue ;;
+    esac
+    case "$target" in
+        kernel)   build_kernel ;;
+        package)  build_package ;;
+        firmware) build_firmware ;;
+        userdata) build_userdata ;;
+        payload)  build_payload ;;
+        bootimg)  build_bootimg ;;
+        verify)   verify ;;
+    esac
+done
 
 echo ""
 echo "== 完成 =="
