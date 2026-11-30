@@ -137,3 +137,28 @@ log("SMMU_TZ_SOC_Program_S2CRBypass_NSCFG", expected, found);
    的实际条目（地址/值），确认其中是否有 `0x3da0000` 的 GPU 条目；
 2. 若配置 blob 在 TZ 内（而不是 devcfg），按解析器格式直接提取；
 3. 解出后再决定 M3：GPU SMMU 的哪些寄存器必须保留、哪些可以重写。
+
+
+## 9. 配置 blob 格式初解（`func_0x1c08d994`）
+
+伪代码显示的格式特征：
+
+- blob 头 4 字节，**最高字节 = 0x14**（magic/version）；
+- 头里有两个 u32 偏移：`+4`（名字/字符串区）和 `+0x10`（查找表区）；
+- 查找表项是 **u32：高 16 位 = key 的 hash，低 16 位 = 数据偏移**；
+  命中后返回 `blob + 低16位` 作为值指针；
+- 名称匹配通过 `func_0x1c0f34f0(blob + name_off + ..., 目标字符串)`；
+- 另一条路径用 `0xff00ff00` 作为分段标记（后续大块/子表）。
+
+这意味着：只要在 TZ 镜像里找到 **magic 最高字节 0x14 的 blob**，就可以按
+`hash<<16 | offset` 的规则把 `SMMUSettingsV1` 的 `RegisterSettings` 条目直接解出来，
+不需要继续追消费代码。
+
+### 下一步（可执行）
+
+1. 在 `tz_a.img` 中扫描候选 blob（4 字节最高字节 0x14，`+4`/`+0x10` 偏移在文件范围内）；
+2. 用 `SMMUSettingsV1`/`RegisterSettings` 的 hash（可从 `cfg_get` 的 hash 计算函数得到，
+   或从表中反推）查找条目；
+3. 解出 `RegisterSettings` 的 `{address, value}` 数组，确认是否包含
+   `0x3da0000`（GPU SMMU）与具体寄存器值；
+4. 与运行时 GR0 读回（SCR0/SMR/S2CR）交叉验证。
