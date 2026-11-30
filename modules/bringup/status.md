@@ -59,6 +59,12 @@
   - 色带被覆盖成 logo/其他画面 → copy 路径正常，那 6 帧就是 boot-progress/logo 内容，问题在 UI 栈没出画面；
   - 色带一直保留 → 合成器的 copy 没落到扫描缓冲（目标地址/路径问题）。
 
+## 第七次（paint=1：又 panic，但排除了 KDP）
+- `dagu-paint=1` 镜像在 ~124 s 又以同一个 `pmap.c:3514 not_in_kdp` panic（本次 `kdp_match_name=disabled` 已生效）→ **不是 serial KDP**，而是有另一条 debugger/stackshot 路径把 `not_in_kdp` 清 0（上次 nokdp 活到 200 s 只是没撞上）。
+- 该镜像 panic 早于出帧（上轮首帧 ~158 s），所以「合成器帧是否落到扫描缓冲」仍未判定。
+- 新增诊断补丁 `patches/xnu/dagu-debug-trace.patch`（series 已登记）：`handle_debugger_trap` 打 `DAGU-DBG: trap exc/code/sub/op/nik`，stackshot 入口打 `DAGU-DBG: stackshot enter count`。镜像 `gen/img/boot-dbgtrace-20261130-1430.img`（sha `154d31d6…`）。
+- 下次启动若再 panic，日志会直接显示 trap 的 op（2=stackshot）与次数，可判定是 watchdog stackshot 还是别的 trap。
+
 ## 下一步
 1. **需要真机观察**：屏幕现在显示什么（苹果 logo / Hello / 语言选择 / 锁屏 / 桌面）？是否响应触摸/按键？
 2. 若画面静态且无输入设备：确认触摸驱动是否缺失（`IOHIDFamily` 已加载，但没有触摸 controller 的组件日志），需要补触摸或先用串口/USB 键盘。
