@@ -68,3 +68,42 @@ SMR[7]=0x84000003  S2CR[7]=0x3bd06b05
 - CB5 的 `CBAR/CBA2R/SCTLR/TTBR0/TCR/MAIR` 是否可读、是否呈 secure CB 形态；
 - 需要第二次读回（`boot-smmudump2-smp0-20261201-0520.img`，sha `50f5bfe6…`）确认；
 - `ID0` 低字节 `0x06` 与 XBL 打印的 `idr0=4C017E57` 不一致，但 XBL 那条很可能是另一个 SMMU（APPS），不能直接比较。
+
+
+## 6. TZ SMMU HSR 函数反编译（2026-12-01）
+
+用 rizin 全量分析后定位到字符串 xref：
+`fcn.1c091884` 的 `0x1c091a58: add x1, x1, 0x889` 指向 `SMMU_TZ_SOC_Program_HSR` 字符串。
+
+伪代码要点（`/tmp/tz_hsr.txt`，节选）：
+
+```c
+iVar4 = cfg_get(&"SMMUSettingsV1", &cfg);           // 配置名
+cfg_get(cfg, "HSRID", ...); cfg_get(cfg, "HSRVersion", ...);
+cfg_get(cfg, "NumSettings", ...); cfg_get(cfg, "RegisterSettings", ...);
+for (i = 0; i < NumSettings; i++)
+    settings[i].value = settings_blob[i].value;      // 16 字节/项
+...
+smmu_base = 0x15000000;                              // 注意：APPS SMMU，不是 GPU SMMU
+reg = read32(smmu_base + ...);
+if (reg == 0x80000420) {                             // HSR 寄存器特征值
+    v = read32(...); v &= 0xfff3ffff; write32(...);   // 清 HSR 的某些位
+}
+...
+log("SMMU_TZ_SOC_Program_S2CRBypass_NSCFG", expected, found);
+```
+
+结论：
+
+1. **TZ 的 HSR 编程是数据驱动的**：从 `SMMUSettingsV1` 配置读 `HSRID/HSRVersion/NumSettings/RegisterSettings`，不是硬编码；
+2. 这个函数操作的是 **`0x15000000`（APPS SMMU）**，不是 GPU SMMU（`0x3da0000`）；
+3. TZ 镜像里确实存在包含 **GPU SMMU 0x3da0000 + GPU RSCC 0x3de0000** 的设置表（数据段 `0x1c2f83a0` 附近，与 `0x15000000/0x15200000` 并列），说明 TZ 也为 GPU SMMU 准备了配置；消费该表的函数仍需定位；
+4. `0x80000420` 是 HSR 寄存器读回特征值，`0xfff3ffff` 是 TZ 清理的位掩码——后续可用运行时读回对照。
+
+## 7. GR1 读取导致死机的教训（2026-12-01）
+
+第二张探针在打印完 GR0 的 `SMR/S2CR` 后、读第一条 `CBAR[0]`（GR1 区，`0x3da8000`）时死机：
+
+- 说明**在 SMMU 时钟/电源未使能时读 GR1 会挂总线**（我们当时在 UFS 启动早期，kit 的 M4/M5 尚未执行）；
+- 这不一定是 secure 访问导致，但结论一致：**M3 必须在 CX/SMMU vote clock 使能后**再访问 GR1/context bank；
+- 后续探针要么在 kit 的 M5 之后读，要么不读 GR1。
