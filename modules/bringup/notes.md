@@ -11,3 +11,10 @@
 - store 位置在 `unixnu` 分区尾部、大小=Data 页数，且必须避开 root image+4 MiB guard、尾部预留 1 GiB 日志区；只有 `data-reset=1/2` 会丢弃旧 store 重建 — 已读取 — `UniXNU/drivers/RamBlock/NativeRamBlock.cpp:205-260`、`UniXNU-dagu/package/NativeUfs-dagu/NativeUfs.cpp:1495-1560`
 - 旧 store 被“保留但不启用”时，日志会打印 `the persistent store holds no Data of this seed ... use Install and boot to start it over`；本次窗口早段已被覆盖，未捕获该行 — 待验证
 - `data-reset=1` 可由 payload kernel args 注入（菜单 “Install and boot” 的 confirm_args 第二项就是它） — 已读取 — `board.toml:258-262`
+
+- `serial=3`（0x03=OUTPUT|INPUT）在本板触发 `Initializing serial KDP`（`osfmk/kdp/kdp_udp.c:2293`），本板无串口 → KDP 会静默挂起真正的 fault；`kdp_match_name=disabled` 可在 arm64 上提前 return，跳过 serial KDP — 已读取 — `kdp_udp.c:2268-2300`
+- `not_in_kdp` 定义 `unsigned int not_in_kdp = 1;`，只有 `handle_debugger_trap` 期间置 0（`debug.c:1666/1732/1779`）— 已读取 — `vm/vm_map.c:827`
+- 本次 panic 现场：`_Assert` ← `panic_with_data` ← `pmap_destroy_internal.cold.3` ← `pmap_destroy_internal` ← `pmap_destroy` ← `vm_map_destroy` ← `posix_spawn` ← `unix_syscall` — 已实测（用 kernel.macho 符号表逐帧符号化）— 日志 panic 帧 + `/tmp` 符号化输出
+- Data volume 本次是 `disk2s1`（32 GiB packed seed + overlay），mount-complete 68.23 s；`disk0` 只是初始化阶段读 seed — 已实测 — `msgbuf.txt:1670-1687`
+- `DAGU-FRAMEINFO` 由 UI 在 137.7 s 调用并返回成功 → frame-info 补丁路径已被真实会话验证 — 已实测 — `msgbuf.txt:1872`
+- 已知失败链（显示会话停滞 → watchdog stackshot → 二次崩溃）写在显示脚本注释里，本次二次表现变为 pmap 断言 — 已读取 — `scripts/build-gop-display-dagu.py:72-80`
