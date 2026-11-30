@@ -21,12 +21,12 @@ index 放到独立进程/空闲时再做。
 | OPP 表 | `gpu-opp-table_v2`：670/587/525/490/441.6/400… MHz + microvolt | `fdt.dts` opp table |
 | GPU bus 表 | DDR7/DDR8 两套 `vectors-KBps`（grp3d） | kgsl 子节点 |
 | SMMU 相关 | `gmu_user` `iommus=<phandle 0x182 0x04 0x400>`；`gmu_kernel` 节点；kgsl 各 context iommus | gmu/kgsl 节点 |
-| cmd-db | 保留内存 `0x80860000`；Android `/dev/mem` 不存在，**待 TWRP 读取** | `/proc/device-tree`、devmem 失败 |
+| cmd-db | **已读取**（内核探针 `dagu-cmddb-dump=1`，2026-12-01）：magic `0x0c0330db`，version 3；`gfx/mx/cx` 各 32B（16×u16）；`gmxc` 缺省；`SH0=0x50004 MC0=0x50000 ACV=0x5007c CN0=0x50074` | `/sys/firmware/fdt`、IOMemoryDescriptor 物理映射 |
 | 固件 | gmu 41548B、sqe 31632B、zap 13964B 等，已导出到 `.cache/device-dump-20261201/` | adb root |
 | 设备 kernel | `boot_a.img` 192MB / `vendor_boot_a.img` 96MB / `dtbo_a.img` 32MB 已导出；boot header v3，kernel 54,849,552B，raw ARM64 Image | `adb dd` + Python 解析 |
 | kernel 符号化 | `vmlinux-to-elf` 生成 `vmlinux.elf`（59MB，base `0xffffff8008080000`），含 165,502 条 kallsyms，其中 kgsl/adreno 相关 1,885 条 | `vmlinux-to-elf` |
 | kgsl 形态 | **built-in**（`/proc/modules` 无 msm_kgsl，`/vendor/lib/modules` 只有 46 个非 GPU 模块）；符号在 vmlinux 内 | `/proc/modules`、`/proc/kallsyms` |
-| cmd-db | 仍待 TWRP：Android 无 `/dev/mem`，`devmem` 不可用 | 见下节 |
+| cmd-db | 已通过内核探针读取；`xo.lvl`、`vrm.soc` 与 OPP 数组内容待下一版探针打印 | 见 `reverse/2026-12-01-boot-kernel.md` |
 
 ## 1. 信息分类、作用、收集与验证
 
