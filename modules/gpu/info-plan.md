@@ -23,6 +23,10 @@ index 放到独立进程/空闲时再做。
 | SMMU 相关 | `gmu_user` `iommus=<phandle 0x182 0x04 0x400>`；`gmu_kernel` 节点；kgsl 各 context iommus | gmu/kgsl 节点 |
 | cmd-db | 保留内存 `0x80860000`；Android `/dev/mem` 不存在，**待 TWRP 读取** | `/proc/device-tree`、devmem 失败 |
 | 固件 | gmu 41548B、sqe 31632B、zap 13964B 等，已导出到 `.cache/device-dump-20261201/` | adb root |
+| 设备 kernel | `boot_a.img` 192MB / `vendor_boot_a.img` 96MB / `dtbo_a.img` 32MB 已导出；boot header v3，kernel 54,849,552B，raw ARM64 Image | `adb dd` + Python 解析 |
+| kernel 符号化 | `vmlinux-to-elf` 生成 `vmlinux.elf`（59MB，base `0xffffff8008080000`），含 165,502 条 kallsyms，其中 kgsl/adreno 相关 1,885 条 | `vmlinux-to-elf` |
+| kgsl 形态 | **built-in**（`/proc/modules` 无 msm_kgsl，`/vendor/lib/modules` 只有 46 个非 GPU 模块）；符号在 vmlinux 内 | `/proc/modules`、`/proc/kallsyms` |
+| cmd-db | 仍待 TWRP：Android 无 `/dev/mem`，`devmem` 不可用 | 见下节 |
 
 ## 1. 信息分类、作用、收集与验证
 
@@ -77,6 +81,12 @@ index 放到独立进程/空闲时再做。
 |---|---|---|---|
 | IOService 匹配名/属性、userclient 表 | Metal 找设备 | 逆向 `AGXAccelerator`/`IOGPU` kext | IORegistry + Metal 日志 |
 | IOAccelerator ABI（共享内存、命令队列、fence） | 用户态提交 | 逆向 kext + Metal 用户态 | 最小 Metal 程序 |
+
+## 1.5 下一步取证（需要 TWRP）
+
+- `cmd-db`：TWRP 下读 `0x80860000`（0x20000），或从 UEFI 阶段 dump 保留内存；
+- 设备 kernel 的 **运行时寄存器快照**：TWRP 下用 `/dev/mem` 读 GPU/GMU 寄存器（如果 TWRP 内核允许）；
+- Android 正常启动的 `dmesg`（可先在 Android 侧抓一份），用于对照 vendor 的 GPU 初始化顺序。
 
 ## 2. 反编译/逆向计划
 
