@@ -36,8 +36,8 @@ A650GmuBuildStartup -> 0 ... PASS
 
 - `package/types.h`：公共基础类型（UINT8..UINT64、UINTN/BYTES/ADDRESS、BIT/MASK、对齐/单位）；
 - `package/common/DebugUtil/DebugUtil.{h,cpp}`：由独立脚本 `scripts/build-dagu-common.py`
-  编成 `build/dagu-common/{DebugUtil.o,libDaguCommon.a}`；当前只由 A650 组件把它并入
-  `libDaguA650Gmu.a` → `libShengUfs.a`，内核符号已确认
+  编成 `build/dagu-common/{DebugUtil.o,libDaguCommon.a}`；当前只由 A650 组件消费：A650 脚本用 `ar x` 展开 `libDaguCommon.a` 的全部成员，
+  并入 `libDaguA650Gmu.a` → `libShengUfs.a`；内核符号已确认
   （`DebugUtil::Enable/SetLevel/GetLevel/SetAll/spin/level/name/spins`）；
 - `package/Gpu` 的 18 个头/源文件已改用规范类型；host 测试通过；
 - 内核 glue（`DaguGpuStubs.cpp`）因 IOKit/XNU 自带 `UInt32` 等命名冲突，暂保留 `uint*_t`；
