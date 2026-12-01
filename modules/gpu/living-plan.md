@@ -268,6 +268,24 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 | PA 描述符 | DONE | 描述符存**物理地址**；内核 `IOMallocContiguous` 取 PA，host 用虚拟地址代替；`RootPa()` 可用 |
 | 未接硬件 | BLOCKED | `A650Smmu::InitContext` 还未写 CBAR/SMR/S2CR/CB；TTBCR 编码与 VMID 分配未整理 |
 
+## 6.9 GMU IOVA 映射接通（2026-12-01）
+
+`GpuDevice::StartGmu()` 顺序调整为：
+
+```
+CxGdscOn → GmuClocksOn
+  → SMMU Start
+  → Map(icache 0x4000, dummy 0x60000000, log 0x60001000, hfi 0x60005000)
+  → InitContext（SMR/S2CR/CB0）
+  → AttachMemory
+  → GMU StartColdBoot
+  → OobSet(true)
+```
+
+- `A650Memory` 现在从 `IOMallocContiguous` 取真实 PA（host 用缓冲地址代替）；
+- host 断言 4 个区域全部 map、SMMU context 已建立；
+- kernel build 通过；未上机。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
