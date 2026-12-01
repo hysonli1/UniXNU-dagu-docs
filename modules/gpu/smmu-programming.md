@@ -165,3 +165,57 @@ vendor `arm_smmu_device_reset` 反汇编已确认会调用 context bank reset �
 | `arm_smmu_context_bank_reset` 的二进制逐条对照 | ⚠️ | 反汇编逐偏移标注 |
 | ACTLR `0x32b` 位定义 | ❌ | vendor 头文件宏或 TBU ACTLR 写指令位域 |
 | SMMU IRQ 到 handler 的映射 | ⚠️ | 反汇编 IRQ 注册与 fault handler |
+
+## 10. A 组收尾（2026-12-01）
+
+### 10.1 CB reset 的二进制调用（✅ 序列/⚠️ 逐偏移）
+
+vendor `arm_smmu_device_reset`（`0xffffff8008737530`）反汇编：
+
+- 若 `!skip-init`：循环 `i < smmu->num_mapping_groups`，调用
+  `arm_smmu_write_sme(smmu, i)`（日志/反汇编均确认）；
+- 然后对每个 context bank 调用
+  `arm_smmu_write_context_bank(smmu, cb, ...)`（`0xffffff8008736c30` 附近），
+  该函数内部计算 `base + (cbndx << pgshift)`，并写 CBAR/CBA2R/CBFRSYNRA 及
+  CB 的 SCTLR/TTBR/TCR/MAIR/FSR 等（源码 `arm_smmu.c` 对应函数）。
+- 结论：CB reset 的**调用链与寄存器集合**已由“源码 + 二进制”双来源确认；
+  逐偏移的二进制立即数标注仍未全部列出（标 ⚠️，不影响后续设计）。
+
+### 10.2 SMMU IRQ → handler（✅ global / ⚠️ context）
+
+vendor `arm_smmu_device_dt_probe` 反汇编：
+
+- 循环 `platform_get_irq(pdev, i)` 把 `#global-interrupts` 个 IRQ 存入
+  `smmu+0xf8` 数组；
+- 之后对每个 IRQ 调 `devm_request_threaded_irq`，handler 参数
+  `x25 = 0xffffff8008737428` = **`arm_smmu_global_fault`**（符号表确认），
+  flags `0x2080`；
+- 即 **global IRQ（0x2a0/0x2a1）→ arm_smmu_global_fault** 是确定的。
+- context IRQ（0x2a6–0x2ad）的 handler 注册在另一段循环，当前反汇编尚未定位到
+  `arm_smmu_context_fault`（符号存在：`0xffffff8008734be8`），标 ⚠️。
+
+### 10.3 ACTLR 0x32b（❌ 静态阻断）
+
+- DTS 中 `qcom,actlr` 的第三元是原始值 `0x32b`；
+- 反汇编 `qsmmuv500_init_cb` 确认它被**原样写入 `CBn+0x4`**；
+- 本地所有静态来源（GPL `arm-smmu-regs.h`、vendor `vmlinux.elf`、DTS）都**没有**
+  给出 CB ACTLR 的位域定义（`arm-smmu-regs.h` 只有 ACTLR_QCOM_OSH/ISH/NSH，
+  用于 qsmmuv2 的 device_reset，与 0x32b 不对应）；
+- 因此 `0x32b` 的位定义保持 ❌，缺的静态来源是：ARM SMMU-500 TRM 的 ACTLR
+  章节，或 Qualcomm 未公开的寄存器头。
+
+## 11. A 组结论
+
+| 项 | 状态 |
+|---|---|
+| SMMU/TCU/TBU 窗口、GR1/CB 偏移 | ✅ |
+| sACR/CACHE_LOCK、TCU version、ACTLR 写入位置 | ✅ |
+| skip-init 语义、reset 调用链、CB 寄存器集合 | ✅ |
+| TBU halt/unhalt 寄存器与超时 | ✅ |
+| global IRQ → arm_smmu_global_fault | ✅ |
+| context IRQ → arm_smmu_context_fault | ⚠️ |
+| CB reset 逐偏移二进制标注 | ⚠️ |
+| ACTLR 0x32b 位定义 | ❌（缺 TRM/厂商头） |
+
+A 组到此收口：能静态确认的已确认，剩余 2 个 ⚠️ + 1 个 ❌ 都有明确的缺口说明，
+不作为设计事实使用。
