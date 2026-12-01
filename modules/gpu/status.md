@@ -91,6 +91,17 @@ A650GmuBuildStartup -> 0 ... PASS
 - 最新镜像：`gen/img/boot-gpum1-smp0-20261201-1535.img`
   （args `smp=0 dagu-gpu-m1=1 dagu-gpu-diag=1`，仅 OPP 日志变化，可不再跑）。
 
+## M2 实现（2026-12-01）
+
+- `GpuDevice::ProbePower()`：Load → MakeIo → Map → MakePower → `CxOn()` → `ClocksOn()`，
+  只到 CX 上电 + GPUCC 时钟，不碰 SMMU/GMU/CP；
+- `dagu_gpu_m2_run()` 入口：`dagu-gpu-m2=1` 时执行，日志输出 kit 结果
+  （`powered_cx/powered_clocks`、`cx_gdscr`、`cc_ahb`、`cc_smmu`、`scr0`、`id0`、
+  clock `step/vote/cmd/cfg` 等）；
+- host 测试通过；内核构建通过；
+- 待真机验证：`gen/img/boot-gpum2-smp0-20261201-1545.img`
+  （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。M2 会真实写 CX/GDSC/GPUCC 寄存器。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
