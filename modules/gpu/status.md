@@ -117,8 +117,15 @@ A650GmuBuildStartup -> 0 ... PASS
   - `ID1.NUMCB=5` → Linux `num_context_banks=5`，CB0..CB4 有效；
     CB5（0xD000）要么未实现、要么是 TZ secure bank，NS 读直接挂总线；
   - 这本身就是“CB5 不可从 NS 触碰”的强证据；
-- 已修正读回：GR1 CBAR/CBA2R/CBFRSYNRA 从 0x1000 起，CB 只读 CB0..CB4，
-  另读 ID0..3 与 SMR/S2CR；新镜像 `boot-gpum2info2-...1610.img`。
+- 已修正读回（1610 镜像，成功不挂）：
+  - `ID0=0x4c017e06`、`ID1=0x20000005`、`ID2=0x5511` → 只有 **6 个 SMR、5 个 CB**；
+  - 因此之前读的 `SMR[7]/S2CR[7]`、`CB5` 都是**越界读**（垃圾值），
+    “SID3→CB5 是 TZ secure 流”的结论**撤回**：没有证据支持；
+  - GR1 `CBAR[0..7]` 全 0、CBA2R 0/1，CB0..4 的 SCTLR/TTBR/MAIR 呈随机值，
+    不像有效寄存器内容——可能 CB 区在 NS 下不可见（secure alias），或
+    GCC `gpu_memnoc/snoc_dvm` 时钟未开（kit mode 3 只开 cfg_ahb）；
+  - 下一步 M3 先补 GCC 两个 GPU 时钟分支，再复读 CB；若仍是垃圾，就按 kgsl
+    标准流程直接写自己的 context bank（不依赖读回基线）。
 
 ## 结论
 

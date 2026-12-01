@@ -57,7 +57,9 @@ SMR[7]=0x84000003  S2CR[7]=0x3bd06b05
 
 ### 结论（待 CB5 属性确认）
 
-1. GPU SMMU 在进入我们驱动前**已经被编程**：默认 fault + 一条**翻译流 SID 3 → CB5**；
+1. （2026-12-01 修正）GPU SMMU 只有 **6 个 SMR、5 个 CB**（ID0/ID1），
+   之前读到的 `SMR[7]/S2CR[7]/CB5` 是**越界垃圾**，“SID3→CB5”结论撤回；
+   GPU SMMU 在进入我们驱动前究竟配了哪些 NS 流，需要按有效范围重读；
 2. SID 3 **不在**非安全 DTS 的 GPU 流列表里（gfx3d_user=SID0、gfx3d_secure=SID2、gmu_user=SID4、gmu_kernel=SID5）；
    它很可能是 **TZ 自己的 GPU secure stream**；
 3. 因此我们 M3 必须：**不覆盖 SMR[7]/S2CR[7]/CB5**，只为 NS 流（0/2/4/5）建立自己的 SMR/S2CR/CB；
