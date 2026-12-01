@@ -175,6 +175,19 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 真实 A650 的 Probe 实现仍需：S4（XNU 中断）、H12/H13 第二来源、M3/M4 的静态事实；在这些完成前保持占位 Unsupported。
 
+## 6.2 P2 Init 进度（2026-12-01）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| P2.1 LoadFirmwarePrealloc | DONE（接口） | `Gmu::LoadFirmwarePrealloc()`；A650 占位 Unsupported |
+| P2.2 GmuDomainAlloc | DONE（接口） | `GpuMemory::GmuDomainAlloc(data)`；A650 占位 Unsupported |
+| P2.3 HfiInit | DONE（接口） | `Gmu::HfiInit()`；A650 占位 Unsupported |
+| P2.4 FaultDetectInit | DONE（接口） | `GpuIrq::FaultDetectInit()`；A650 占位 Unsupported |
+| — | `GpuDevice::Init()` | 要求先 ProbeDevices；顺序：firmware prealloc → gmu domain → hfi init → fault detect；**不上电** |
+| — | 验证 | host：Init 前调用被拒；Init 顺序断言；未创建 power；kernel build OK |
+
+真实实现仍受 M3/M4 静态事实和 S4/S6 阻断，保持 Unsupported。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
