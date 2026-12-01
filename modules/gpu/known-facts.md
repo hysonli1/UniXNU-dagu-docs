@@ -52,3 +52,22 @@
 | C GMU/HFI/中断 | `gmu-hfi.md` | ✅ 地址/寄存器/启动序列/HFI 队列；kit 偏移换算、HFI 版本 ⚠️ |
 | D CP/SQE/ZAP | `cp-sqe-zap.md` | ✅ 固件大小/版本/CP 初始化/ZAP 加载；PM4 包、Hexagon 段 ⚠️ |
 | E AGX/IOGPU | 无 | ❌ 缺 iPadOS kernelcache/IPSW/AGX kext 文件，无法静态开始 |
+
+## C1/C2 解决：SMR 写回 0 的静态解释（2026-12-01）
+
+结论（✅ 静态双来源）：
+- ARM MMU-500 的 `sACR.CACHE_LOCK`（bit26）置位时，对 **SMR/S2CR/CB** 的写被忽略；
+  必须先清 CACHE_LOCK。
+- 依据：
+  1. 开源 `drivers/iommu/arm-smmu.c:7117-7127`：读 sACR，`val &= ~CACHE_LOCK`，
+     写回后再读；`WARN_ON(val & CACHE_LOCK)`，注释明确写入权限受 secure sACR 控制；
+  2. vendor 反汇编 `qsmmuv500_arch_init`（0xffffff8008730400）：读 `GR0+0x10`，
+     `and 0xfbffffff`（清 bit26），写回，再读；仍为 1 则 `printk` + `brk #0x800`。
+- 早期新框架的 `SMR[5]` 写测试发生在 M2 入口，**没有调用会清 CACHE_LOCK 的
+  `A650Smmu::Start()`**，因此写完读回 0；这是“写被忽略”，不是“NS 不可写”。
+- 旧 framework 日志里 SMMU 写成功与该结论一致：它必须先清 CACHE_LOCK。
+
+后果（写入架构）：
+1. `A650Smmu::Start()` 必须先清 CACHE_LOCK；
+2. 任何 SMR/S2CR/CB 写入（`InitContext`/`Map`）必须排在 `Start()` 之后；
+3. 不再需要“重启用旧 path”或上机实验来定性 C1/C2。

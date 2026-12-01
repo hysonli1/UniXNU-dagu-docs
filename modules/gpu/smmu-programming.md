@@ -219,3 +219,11 @@ vendor `arm_smmu_device_dt_probe` 反汇编：
 
 A 组到此收口：能静态确认的已确认，剩余 2 个 ⚠️ + 1 个 ❌ 都有明确的缺口说明，
 不作为设计事实使用。
+
+## 12. C1/C2 补记（2026-12-01）
+
+SMR 写回 0 的静态解释：`sACR.CACHE_LOCK`（bit26）未清时 SMR/S2CR/CB 写被忽略。
+证据：开源 `arm-smmu.c:7117-7127`（清 CACHE_LOCK 后再写、仍置位则 WARN）与
+vendor `qsmmuv500_arch_init` 反汇编（清 bit26、复查、失败 brk）。
+早期写测试发生在 `A650Smmu::Start()` 之前，所以写被忽略。
+⇒ SMR/CB 编程必须排在 `Start()` 之后；无需上机实验定性。
