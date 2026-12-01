@@ -205,6 +205,17 @@ A650GmuBuildStartup -> 0 ... PASS
 - M3 简化方案：对 NS 流（0/2/4/5）写 **SMR + S2CR TYPE_BYPASS**（不建页表），
   IOVA=PA，和旧 kit“no SMMU context yet”路径一致；需要时再加 stage-2 页表。
 
+## 架构流程初步跑通（2026-12-01）
+
+- `package/Gpu/ARCHITECTURE.md` 已重写：分层框图、接口插入点、Stage 实现状态、运行入口；
+- `_work/modules/gpu/info-needed.md`：硬件 18 项 + 软件 13 项，逐项标状态/来源/验证；
+- `GpuContext::WalkStages(data, dry_run)`：顺序访问全部 11 个 Stage 并打日志，不 unwind；
+- `GpuDevice::ArchRun()`：Load + MapWindows + dry walk（**不写任何 GPU/SMMU 寄存器**）；
+- 内核入口 `dagu-gpu-arch=1` → `dagu_gpu_arch_run()`；
+- host 测试新增 `StageWalk`：dry 走 11 stage 全 `Skipped`，真实走全 stage 且缺层返回 `Unsupported`，通过；
+- 内核构建通过；只读验证镜像
+  `gen/img/boot-archdry2-smp0-20261201-1845.img`（args `smp=0 dagu-gpu-arch=1 dagu-gpu-diag=1`）。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
