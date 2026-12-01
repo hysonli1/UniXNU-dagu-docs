@@ -99,7 +99,11 @@ A650GmuBuildStartup -> 0 ... PASS
   （`powered_cx/powered_clocks`、`cx_gdscr`、`cc_ahb`、`cc_smmu`、`scr0`、`id0`、
   clock `step/vote/cmd/cfg` 等）；
 - host 测试通过；内核构建通过；
-- 待真机验证：`gen/img/boot-gpum2-smp0-20261201-1545.img`
+- 真机 1545 镜像：`CxOn` 返回 `PowerFailed`（3），kit 结果全 0——根因是
+  `A650GpuBringup()` 的 `have_windows` 参数是**位图**（`1<<A650GpuWin*`），
+  我们误传了窗口数量 8（=bit3 SMMU，GCC 未置位），kit 直接 early-return，没写任何寄存器；
+- 已改为 `(1u << Window::Count) - 1`（0xFF，8 个窗口全映射）；
+- 待真机验证：`gen/img/boot-gpum2-smp0-20261201-1550.img`
   （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。M2 会真实写 CX/GDSC/GPUCC 寄存器。
 
 ## 结论
