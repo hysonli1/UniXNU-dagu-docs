@@ -47,8 +47,12 @@ mboxes = <&ipcc 0>; mbox-names = "aop"
 | `REG_A6XX_RSCC_PDC_MATCH_VALUE_LO` | `0x00008c09` | `0x23024` |
 | `REG_A6XX_RSCC_PDC_MATCH_VALUE_HI` | `0x00008c0a` | `0x23028` |
 
-注意：上表是相对上游 `gmu->mmio` 的字节偏移；kit 把 GMU/RSCC/PDC 拆成独立窗口，
-同一寄存器在 kit 窗口内的偏移需按窗口基址换算（静态对照项，见 §6）。
+注意：上表是相对上游 `gmu->mmio` 的字节偏移。kit 的 `read32/write32`
+（`A650Gmu.c:58-62`）明确做 `dword * 4`：
+- `GMU_CM3_SYSRESET=0x5000` → 字节 `0x14000`，与上游一致；
+- `GMU_HFI_CTRL_INIT=0x5186` → 字节 `0x14618`，一致；
+- RSCC/PDC 分别以各自窗口基址（`0x3de0000` / `0xb290000`）+ dword*4 计算。
+⇒ 该换算已确认（✅），不再是 ⚠️。
 
 ## 3. GMU 启动序列（开源 `a6xx_gmu.c`，✅）
 
@@ -135,6 +139,6 @@ XNU 侧 GIC SPI → `IOInterruptEventSource` 的映射尚未做，标 ⚠️。
 | 项 | 状态 | 缺什么 |
 |---|---|---|
 | kit 窗口与上游 `gmu->mmio` 的寄存器偏移换算 | ⚠️ | kit `A650Gmu.c` 中每个 `core_write` 的绝对地址逐项列出 |
-| HFI 版本（ACK=1 vs 2、消息结构差异） | ⚠️ | 固件版本/`a650_gmu.bin` 头解析 |
+| HFI 版本（ACK=1 vs 2、消息结构差异） | ⚠️ | `a650_gmu.bin` 头 `[0,0,1,0x200,0x200,0]` 不足以判定协议版本；需固件版本/发送方版本字段 |
 | GMU IRQ handler 注册与 OOB 路径 | ⚠️ | vendor 反汇编 `a6xx_hfi` / kgsl IRQ |
 | PDC TCS 完整命令表 | ⚠️ | 上游源码只给关键项，需完整反汇编/kit 序列 |

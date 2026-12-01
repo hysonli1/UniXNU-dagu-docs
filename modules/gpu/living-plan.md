@@ -205,6 +205,20 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 真实 A650 实现仍占位 Unsupported（M4 事实/S4/S6 未齐）。
 
+## 6.4 P4 Start B 进度（2026-12-01）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| P4.1 SMMU Start | DONE（接口） | `GpuSmmu::Start()`；A650 占位 Unsupported |
+| P4.2 IRQ Enable | DONE（接口） | `GpuIrq::Enable()` |
+| P4.3 CP Init/Ring | DONE（接口） | 新 `GpuCp`：`Init`/`RingStart` |
+| P4.4 ZAP Load | DONE（接口） | 新 `GpuZap::Load()`（PIL 路径未确认） |
+| P4.6 OOB clear/GX | DONE（接口） | `Gmu::OobSet(false)` + `Gmu::PowerGx(perf)` |
+| — | `GpuDevice::StartEngine()` | SMMU start → IRQ enable → CP init → ring → ZAP → OOB clear → GX |
+| — | 验证 | host 顺序断言 + ZAP 失败在 OOB/GX 前停止；kernel build OK |
+
+真实 A650 实现仍占位（M3/M4/M5/S9 阻断）。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
