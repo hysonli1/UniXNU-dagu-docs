@@ -227,3 +227,22 @@ SMR 写回 0 的静态解释：`sACR.CACHE_LOCK`（bit26）未清时 SMR/S2CR/CB
 vendor `qsmmuv500_arch_init` 反汇编（清 bit26、复查、失败 brk）。
 早期写测试发生在 `A650Smmu::Start()` 之前，所以写被忽略。
 ⇒ SMR/CB 编程必须排在 `Start()` 之后；无需上机实验定性。
+
+## 13. SMR mask 编码确认（2026-12-01）
+
+开源 `arm-smmu-regs.h` / `arm-smmu.c`：
+
+| 项 | 值 |
+|---|---|
+| `SMR_MASK_SHIFT` | 16 |
+| `SMR_MASK_MASK` | `0x7FFF`（**15 位**，不是 8 位） |
+| `SID_MASK` | `0x7FFF`（15 位） |
+| `SMR_VALID` | bit31（仅在非 EXIDS 时设置） |
+| `S2CR_EXIDVALID` | bit10（EXIDS 且 SMR valid 时设置） |
+| EXIDS 检测 | `ID0_EXIDS = (1 << 8)`（V2） |
+
+`arm_smmu_of_xlate`：`fwid = (u16)sid | ((u16)mask << 16)`；
+`arm_smmu_write_smr`：`reg = id | mask<<16`，非 EXIDS 时再加 `SMR_VALID`。
+
+结论：DTS 的 `mask=0x401` **完全落在 15 位 mask 字段内**，不存在“超出 8 位”的问题；
+之前红队把 mask 当成 8 位是误判。SMR 编码无静态阻断。

@@ -24,7 +24,7 @@
 | H3 | SMMU ID0/ID1/ID2（6 SMR、5 CB） | ⚠️ | 数值来自运行时读回；位域解码与“6 SMR/5 CB”未用静态来源确认 |
 | H4 | SMMU 全局寄存器布局（sCR0/sACR/SMR/S2CR/GFSR） | ⚠️ | 仅 sACR 有反汇编证据；其余偏移未逐项落 `文件:行` |
 | H5 | CB 布局（GR1 `+0x1000`、CB `+0x8000+n*0x1000`） | ⚠️ | 开源源码 + 二进制调用链；逐偏移二进制标注未完成 |
-| H6 | 流表 SID 0/2/4/5、mask、ACTLR 0x32b | ⚠️ | 仅 DTS；`mask 0x401` 语义未解释；SID7 无设备引用 |
+| H6 | 流表 SID 0/2/4/5、mask、ACTLR 0x32b | ✅ | DTS + 开源源码：SMR mask 15 位（0x7FFF），0x401 合法；SID7 仍无设备引用（仅 actlr 表项） |
 | H7 | ACTLR `0x32b` 位域 | ❌ | 本地无 TRM/厂商头 |
 | H8 | SMMU halt/secure 条件 | ⚠️ | sACR/TBU halt 已确认；“secure/NS 可见性”未确定 |
 | H9 | GPU CX/GX GDSC、CX hw_ctrl、GX domain/sw_reset 地址 | ✅ | kit 常量 + DTS gdsc 地址逐一相等 |
