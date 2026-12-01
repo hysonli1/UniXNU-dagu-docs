@@ -259,6 +259,13 @@ A650GmuBuildStartup -> 0 ... PASS
 - 加入 `GpuMemory::Clean` 接口；A650Memory 未实现，真实冷启动会停在 clean（诚实失败）；
 - host mock 断言 + kernel build 通过；未上机。
 
+## A650Memory 实现（2026-12-01）
+
+- 四区域按 kit 约束分配：icache 0x10000@0x4000、dummy 0x1000@0x60000000、log/hfi 0x4000；
+- 内核用 `IOMallocContiguous`（deprecated，局部抑制）与 `IOMemoryDescriptor` flush；host 用 calloc；
+- `pa` 仍为 0，等 SMMU 域映射；
+- host 测试与 kernel build 通过；未上机。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；

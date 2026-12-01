@@ -245,6 +245,18 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 未确认：`mach_absolute_time()` 在 arm64 XNU 的 tick 与 ns 比例（代码按 1:1 处理，需后续确认）。
 
+## 6.7 A650Memory 实现（2026-12-01）
+
+| 项 | 状态 | 内容 |
+|---|---|---|
+| 区域分配 | DONE | icache `0x10000@0x4000`、dummy `0x1000@0x60000000`、log `0x4000`、hfi `0x4000`；内核 `IOMallocContiguous`，host `calloc` |
+| Clean | DONE（内核） | `IOMemoryDescriptor::performOperation(kIOMemoryIncoherentIOFlush)`；host 视为一致 |
+| Free | DONE | 逐区域释放并清零 |
+| pa | 未定 | 仍为 0，等 SMMU `InitContext/Map` 建立 IOVA→PA |
+| 验证 | host + kernel build | 区域大小/IOVA/Free 断言；kernel build OK；**未上机** |
+
+注意：`IOMallocContiguous` 在 XNU 头里标记 deprecated，当前用局部 pragma 抑制；后续可换 `IOBufferMemoryDescriptor`。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
