@@ -1,0 +1,150 @@
+# GPU 架构移植 Living Plan（2026-12-01）
+
+依据：三个对抗智能体的只读审查（kernel-flow / arch-critic / info-redteam）+
+五组静态事实文档 + `gpu-info-matrix.md`（红队修订版）。
+
+## 0. 原则（硬性）
+
+1. **严格按开源 kernel flow**：把 Linux kgsl 的 **probe → init → start** 三段映射到架构，
+   不把三段压成一条线性 Stage；
+2. **只用静态事实**：`gpu-info-matrix.md` 中 ✅ 项才能作为实现前提；⚠️/❌ 项不得写成事实；
+3. **旧代码禁用**：`DaguA650Platform.cpp`/`Adreno650` 不作为实现、行为或验收基准；
+4. **不猜**：未确认项写“未确认”，不写“可能/应该”；
+5. 验证分层：host mock 单测 → 内核构建 → 后续真机（真机验证不在本计划阶段内自动执行）。
+
+## 1. 现状与核心差距
+
+### 1.1 Linux 是三段（kernel-flow 证据）
+
+| 阶段 | Linux 行为 | 证据 |
+|---|---|---|
+| probe | 设备/GMU 子设备/SMMU attach、IRQ 申请并 disable、TCM/HFI 内存映射 | `adreno.c:1457`、`kgsl_gmu.c:1291-1356`、`kgsl_iommu.c:1493/1170` |
+| init | 首次 open：固件预分配、GMU 内存/HFI init、fault detect | `adreno.c:1871`、`adreno_a6xx_gmu.c:1171`、`kgsl_hfi.c:175` |
+| start | 上电→GMU 冷启动→HFI 协议→SMMU start→OOB→ring/CP/ZAP→IRQ→GX | `adreno.c:2075`、`adreno_a6xx_gmu.c:1048/363/414`、`kgsl_hfi.c:695`、`adreno_a6xx.c:860` |
+
+当前 `GpuContext` 是一条 11 段线性链（`GpuContext.cpp:83-138`），缺少 probe/init 的“不带电”阶段，
+且 SMMU 只留一段、GMU 只有 4 个同步方法。
+
+### 1.2 必须先修的架构缺陷（arch-critic P0）
+
+| P0 | 问题 | 证据 |
+|---|---|---|
+| A | `A650PlatformData` 不填固件/perf_index，而 `Validate()` 强制要求 → Start 永远在 StagePlatformData 失败 | `A650PlatformData.cpp:14-63` vs `GpuPlatformData.cpp:11-14` |
+| B | `ShutDown()` 无条件逆序，不管已到哪个阶段；`Stop()` 可能二次撤销 | `GpuContext.cpp:140-149`、`GpuDevice.cpp:110-123` |
+| C | `GpuIo` 无错误通道/屏障/延时；越界返回 0；`A650Io::DelayUs` 空、`Barrier` 空 | `GpuIo.h`、`A650Io.cpp:36-41`、`A650Io.h:27` |
+| D | 窗口固定 8 个，TCU/TBU/PDC seq 无法接入 | `GpuTypes.h:11-13` |
+| E | `RscInit()`/`Publish()` 恒 Ok，阶段机“假成功” | `A650Power.cpp:93-97`、`GpuContext.cpp:78-81` |
+| F | `DaguGpuEntry.cpp` 直接写 SMR[5]、强转 `A650Power*`，绕过 `GpuSmmu` | `DaguGpuEntry.cpp:65,110-122` |
+| G | `GpuService` 所有权有三种互斥说法 | `GpuService.h:4-6`、`GpuDevice.h:12`、`ARCHITECTURE.md` |
+
+## 2. 目标架构调整（P0 架构修复）
+
+1. **阶段表驱动**：`Stage` 改为 `{name, fn, undo, required, phase}` 表；一个 `WalkStages` 只读表；
+   新增 CP/IRQ 阶段不改 4 处；
+2. **生命周期门控**：记录 `reached_mask`，`ShutDown` 只撤销已到达阶段；`Stop` 幂等；
+3. **GpuIo 返回 Result + ErrorContext{stage,window,offset}**；`Barrier` 实写 DSB；`DelayUs` 接 `IODelay`；
+4. **窗口表驱动**：每窗口 `{name, base, bytes}`，新增 `Tcu/Tbu0/Tbu1/PdcSeq`；
+5. **禁止假成功**：未实现返回 `Unsupported`；`Publish` 必须真实注册或返回 Unsupported；
+6. **服务所有权唯一**：`GpuDevice` 是唯一 owner；未来 `Adreno650GpuService` 只做 IOService 壳，
+   转发 `Start/Stop/newUserClient`；
+7. **入口只做路由**：`DaguGpuEntry` 只解析 boot arg + 调 `GpuDevice`；任何硬件读写移到 layer/diag；
+8. **三阶段入口**：`Probe()`（不带电）、`Init()`（固件/HFI 内存）、`Start()`（上电冷启动）。
+
+## 3. 移植计划项（严格按 Linux flow）
+
+> 状态列：`TODO` / `DOING` / `DONE` / `BLOCKED`。每项完成后更新本文件与矩阵。
+
+### P0 架构修复（先做，不碰硬件）
+
+| 项 | 内容 | 验收 |
+|---|---|---|
+| P0.1 | 阶段表驱动 + reached 门控撤销 | host 单测：失败在任意阶段，undo 只撤已到达阶段 |
+| P0.2 | GpuIo Result/ErrorContext/Barrier/DelayUs | host 单测：越界返回错误、barrier/delay 被调用 |
+| P0.3 | 窗口表 + TCU/TBU/PDC-seq | host 单测：窗口数量/地址表 |
+| P0.4 | 去掉 Rsc/Publish 假 Ok | host 单测：未实现阶段返回 Unsupported |
+| P0.5 | 平台数据分级校验（DTS/OPP 必需，固件延后到 Init） | host 单测：Probe 不因固件缺失失败 |
+| P0.6 | 服务所有权与入口清理 | 编译 + 代码审查，无旧代码引用 |
+| P0.7 | 修正入口里 M2 直接写 SMR 的越界行为 | 代码审查 + 构建 |
+
+### P1 Probe 阶段（对齐 Linux probe，不带电）
+
+| 项 | Linux 参考 | 实现 | 静态输入 | 验收 |
+|---|---|---|---|---|
+| P1.1 | `adreno.c:1457`、`kgsl.c:5173` | `GpuDevice::Probe()`：Load → MakeIo → MapWindows → GmuProbe/SmmuProbe 的“资源发现”部分 | H1/H2/H9/H11/H12/H13 | host mock：调用序；内核构建 |
+| P1.2 | `kgsl_gmu.c:1291-1356` | `Gmu::Probe`：GMU 窗口/regulators/clocks（仅获取句柄，不使能）/TCM/HFI 内存/2 IRQ 申请 | H12/H13 | mock 断言 2 IRQ、TCM 描述 |
+| P1.3 | `kgsl_iommu.c:1493/1170` | `GpuSmmu::Probe`：只做 attach/aperture 信息、读 ID、不写 SMR | H2-H6 | mock：无 SMMU 写；记录 ID |
+| P1.4 | `kgsl.c:5207` | `Irq::RequestDisabled`（XNU `IOInterruptEventSource`） | S4 | 仅编译/接口测试；真机延后 |
+
+**P1 阻断**：S4（XNU 中断接缝未实现）、H13 单来源、H10 未确认。
+### P2 Init 阶段（首次打开，仍不带电）
+
+| 项 | Linux 参考 | 实现 | 静态输入 | 验收 |
+|---|---|---|---|---|
+| P2.1 | `adreno_a6xx_gmu.c:1171` | `Gmu::LoadFirmwarePrealloc`（只 request/解析 `a650_gmu.bin`） | H14/H16 | mock：文件大小/版本/区域表 |
+| P2.2 | `adreno_a6xx_gmu.c:460` | `GpuMemory::GmuDomainAlloc`（HFI/log/TCM 描述） | H12/H18 | mock：大小/IOVA 断言 |
+| P2.3 | `kgsl_hfi.c:175` | `Gmu::HfiInit`（队列表/内存） | H12、HFI 队列事实 | mock：队列数/大小 |
+| P2.4 | `adreno.c:1914/1917` | `Irq::FaultDetectInit` | S4 | 接口/编译 |
+
+### P3 Start A：上电 + GMU 冷启动（严格按 `gmu_start`/`fw_start`）
+
+| 项 | Linux 参考 | 实现 | 静态输入 | 验收 |
+|---|---|---|---|---|
+| P3.1 | `kgsl_gmu.c:1465/1417`、`kgsl_pwrctrl.c:2600` | `GpuPower::CxGdscOn` + `GmuClocksOn`（拆开） | H9/H11 | mock 调用序；不合并 |
+| P3.2 | `adreno_a6xx_gmu.c:1048`（RSC/PDC uCode） | `Gmu::RscPdcInit` | H12 | 寄存器序表对照 |
+| P3.3 | 同上（TCM 下载） | `Gmu::DownloadTcm` | H12/H14 | mock 区域表 |
+| P3.4 | 同上（HFI_QTBL_ADDR/INFO、CM3_CFG、chipid） | `Gmu::BootCm3` | H12 | 序列断言 |
+| P3.5 | `adreno_a6xx_gmu.c:363` | `Gmu::WaitFwInit(0x100, mask 0x1FF, timeout)` | H12；S5 | mock 超时/成功 |
+| P3.6 | `adreno_a6xx_gmu.c:766/414` | `Gmu::SptpracEnable` + `HfiCtrlInit` | H12 | 序列断言 |
+| P3.7 | `kgsl_hfi.c:695` | `Gmu::HfiProtocolStart`（版本/DCVS/BW/feature） | HFI 消息 ID 事实；⚠️ ACK 版本 | mock 消息流 |
+| P3.8 | `adreno.c:598` | `Gmu::OobSet(oob_gpu)` | H12 | 成对 set/clear 断言 |
+
+### P4 Start B：SMMU start + CP/ZAP + GX
+
+| 项 | Linux 参考 | 实现 | 静态输入 | 验收 |
+|---|---|---|---|---|
+| P4.1 | `kgsl_iommu.c:1656` | `GpuSmmu::Start`（SCTLR、map globals、set_pt；不读 CB 基线） | H3-H8 | mock 写序；**不依赖 CB 读回** |
+| P4.2 | `adreno.c:2292` | `Irq::Enable`（irqctrl=1） | S4/S5 | 接口/编译 |
+| P4.3 | `adreno_a6xx.c:860` | `Cp::Init`（RB/CNTL/SQE base/CP_ME_INIT） | H14、CP 事实 | mock 序列 |
+| P4.4 | `adreno_a6xx.c:634` | `Zap::Load`（PIL/TZ；XNU 无 PIL 则显式 Unsupported） | H15、S9 | 接口；S9 未确认 → BLOCKED |
+| P4.5 | `adreno_a6xx.c` unsecure | `Cp::SetUnsecuredMode`（PM4 包待反汇编） | D 组 ⚠️ | 接口；未确认 |
+| P4.6 | `adreno.c:2147/2323`、`adreno_a6xx_gmu.c:875` | `GxPower` 改为 GMU/RPMh 投票；OOB clear | H10/H12 | mock；H10 ⚠️ |
+| P4.7 | `adreno.c:2299` | ringbuffer/dispatcher 最小骨架（先接口） | D 组 | 编译 |
+
+### P5 M5 收尾
+
+CP/ZAP 细节、`adreno_set_unsecured_mode` PM4、CP 寄存器 dword→字节、CP_INIT ordinal、
+S9 SCM/TZ 路径；全部未确认项先保持 BLOCKED。
+
+### P6 M6 IOService / IOGPU / Metal
+
+- `Adreno650GpuService : IOService`（唯一壳，转发 GpuDevice）；
+- IOGPUDevice/IOGPUDeviceUserClient 方法表（userclient selector 编号待 Mach-O 反汇编）；
+- `IOGPUNewResourceArgs` 等结构布局；
+- AGX personality/MetalPluginName 以**实际用户态设备**为准（iPad7/A10 已确认，A650 目标值未确认）；
+- AGX VA/共享内存/fence 约定（H18）。
+
+## 4. 里程碑状态
+
+| 阶段 | 状态 | 阻断 |
+|---|---|---|
+| P0 架构修复 | TODO | 无 |
+| P1 Probe | TODO | S4、H13/H10 |
+| P2 Init | TODO | S4、H12 换算 |
+| P3 GMU Start | TODO | S5/S6、HFI 版本、H10 |
+| P4 CP/ZAP/GX | TODO | S9、S4 |
+| P5 | BLOCKED | S9、D 组 ⚠️ |
+| P6 | BLOCKED | S7、S10/S11、H18 |
+
+## 5. 验证与停止条件
+
+1. 每项先写 host 单测（mock layer），再编译内核；**不自动上机**；
+2. 任何实现不得依赖矩阵 ⚠️/❌ 项；若必须依赖，先把该项补成 ✅ 或写“未确认”并停止；
+3. 每完成一项更新本文件状态、矩阵状态、对应事实文档；
+4. 出现文档矛盾（窗口重叠、ZAP 尺寸、CP ordinal 等）先修文档，不改代码。
+
+## 6. 下一步（第一批动作）
+
+1. P0.1–P0.7 架构修复（host 单测通过）；
+2. P1.1/P1.2/P1.3 接口与 mock 单测；
+3. 静态补 S4/S5/S6 的 XNU 接口调研（仅文档，不实现）；
+4. 更新矩阵：H13/H16 等单来源项补第二来源或保持 ⚠️。
