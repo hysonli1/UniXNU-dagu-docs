@@ -107,7 +107,12 @@ A650GmuBuildStartup -> 0 ... PASS
   - `cx=1 clk=1 gdscr=0xf8222000 cc_ahb=0x1 cc_smmu=0x1`
   - `scr0=0x260406 id0=0x4c017e06`（SMMU 读回正常，说明时钟开后 GR0 访问安全）
   - `clk step=5 failed=0 vote=0x121ed7f cmd=0x0 cfg=0x602 cx_gmu=0x4ff1 ahb=0x1`
-  - 与旧 kit 日志的 `gpl0=0x0121ed7f` 一致。
+  - 与旧 kit 日志的 `gpl0=0x0121ed7f` 一致；
+- M2 成功后顺手补信息：在时钟开的状态下读 SMMU GR1（CBAR/CBA2R/CBFRSYNRA[0..7]）
+  与 CB5（SCTLR/TTBR0/TTBCR/MAIR/FSR/FAR）、GPU RBBM、GX GDSCR，用来确认 TZ 的
+  SID3→CB5 是否 secure、以及 CB 是否已配置；
+- 待真机验证：`gen/img/boot-gpum2info-smp0-20261201-1600.img`
+  （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。
 
 ## 结论
 
