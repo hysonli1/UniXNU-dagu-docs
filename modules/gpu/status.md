@@ -103,8 +103,11 @@ A650GmuBuildStartup -> 0 ... PASS
   `A650GpuBringup()` 的 `have_windows` 参数是**位图**（`1<<A650GpuWin*`），
   我们误传了窗口数量 8（=bit3 SMMU，GCC 未置位），kit 直接 early-return，没写任何寄存器；
 - 已改为 `(1u << Window::Count) - 1`（0xFF，8 个窗口全映射）；
-- 待真机验证：`gen/img/boot-gpum2-smp0-20261201-1550.img`
-  （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。M2 会真实写 CX/GDSC/GPUCC 寄存器。
+- **M2 真机通过（1550 镜像）**：`CxOn=0`、`ClocksOn=0`，设备正常启动；
+  - `cx=1 clk=1 gdscr=0xf8222000 cc_ahb=0x1 cc_smmu=0x1`
+  - `scr0=0x260406 id0=0x4c017e06`（SMMU 读回正常，说明时钟开后 GR0 访问安全）
+  - `clk step=5 failed=0 vote=0x121ed7f cmd=0x0 cfg=0x602 cx_gmu=0x4ff1 ahb=0x1`
+  - 与旧 kit 日志的 `gpl0=0x0121ed7f` 一致。
 
 ## 结论
 
