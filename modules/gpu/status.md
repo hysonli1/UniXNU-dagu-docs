@@ -57,6 +57,14 @@ A650GmuBuildStartup -> 0 ... PASS
   原样（kit 函数指针签名，见 `package/A650/A650GmuPower.h:190-196`），已加注释；
 - host 测试每步通过（最终 `gpu M0 host tests: ok` + HFN startup PASS）。
 
+## types.h 加固（2026-12-01）
+
+- `BIT64/MASK64` 新增；`MASK` 改为逻辑右移构造，宽度 32 时不再有 `<<32` UB；
+- `BOOL` 增加 C 分支（`_Bool`）和 `SYS_NO_BOOL` 逃生开关；
+- 基础类型段恢复 `SYS_HAVE_EFI_BASE_TYPES` 守卫；时间类型加 `SYS_NO_TIME_TYPES`；
+- 删除未使用且易冲突的 `SIZE_4KB/SIZE_16KB/SIZE_64KB/SIZE_1MB`（`AUTO` 原本已不在）；
+- C/C++ 各编译一个 `MASK/BIT64` 自检通过；host tests、kernel 构建均通过。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
