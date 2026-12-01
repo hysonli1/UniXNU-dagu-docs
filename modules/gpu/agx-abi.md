@@ -10,6 +10,8 @@
 | 项 | 值 |
 |---|---|
 | IPSW | iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw（6.4 GB） |
+| BuildManifest 设备 | `iPad7,1/7,2/7,3/7,4`（DeviceClass j120ap/j121ap/j207ap/j208ap），即 **iPad 7（A10 / G9G）**，不是 iPad Pro A12X/A12Z |
+| OS 版本 | `ProductVersion=17.7.11`，`ProductBuildVersion=21H461` |
 | kernelcache | `kernelcache.release.ipad7`（15 MB im4p → 44 MB decompressed） |
 | `com.apple.iokit.IOGPUFamily` | 93.40.4 |
 | `com.apple.AGXG9G` | 282.14（A10 / G9G） |
@@ -17,10 +19,11 @@
 | `com.apple.AGXFirmwareKextRTBuddy` | 存在 |
 | `com.apple.AGXFirmwareKextG9GRTBuddy` | 存在 |
 
-注意：这个 kernelcache 是 **A10/G9G**（`gpu,t8011`），不是 A12X/A12Z；
-AGX 家族相关的 IOClass/IONameMatch/MetalPluginName 必须用对应 iPad Pro
-（A12X/A12Z）的 kernelcache 再取一份。**IOGPUFamily 的 ABI 与 GPU 家族无关**，
-本文件先固化通用部分。
+注意：BuildManifest 明确这是 **iPad 7（A10/G9G）** 的恢复镜像，
+`kernelcache.release.ipad7` 与设备一致。AGX 的 IOClass/IONameMatch/MetalPluginName
+是 GPU 家族相关的，但**同一台设备/同一 OS 构建**内是自洽的；
+IOGPUFamily 的 ABI 与 GPU 家族无关，本文件先固化通用部分。
+之前“必须 A12X/A12Z”的要求是错误假设（把文件名当成了 iPad Pro），已撤回。
 
 ## 2. AGX 驱动 personality（✅，A10 值）
 
