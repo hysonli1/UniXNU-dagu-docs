@@ -170,8 +170,13 @@ A650GmuBuildStartup -> 0 ... PASS
     再加载 gmu/sqe 固件；这是 M5 的 TZ/PIL 路径证据；
   - Android 内核**没有 debugfs**（`/proc/filesystems` 无 debugfs，mount 报 No such device），
     也没有 `/dev/mem`，pstore 为空 → 标准接口拿不到 SMMU 原始寄存器；
-- 下一步改用 XNU 侧写测试：`SMR[5]` 写入 `0x84000000|0x7ff` 后读回、再恢复，
-  判断 NS 是否能写 SMMU（能写 → M3 可直接按 Linux 流程编程；不能写 → TZ/hyp 锁）。
+- XNU 侧写测试（1715 镜像）：`SMR[5] old=0 wrote=0x840007ff read=0x0 restored=0x0`
+  → 写入没生效；
+- 发现 IO 访问器 bug：`A650Io::Read/Write` 用 `__builtin_memcpy` 对 `volatile UINT8 *`
+  操作，编译器可能拆成字节访问；SMMU 等设备寄存器要求 **32 位访问**；
+- 已改为 `*(volatile UINT32 *)` 直接读写 + 4 字节对齐检查；
+- 待验证：`gen/img/boot-m3pre4-smp0-20261201-1730.img`
+  （若写入生效 → 之前 CB 垃圾/写失败都是字节访问导致；仍不生效 → TZ/hyp 锁）。
 
 ## 静态逆向（vendor vmlinux，2026-12-01）
 
