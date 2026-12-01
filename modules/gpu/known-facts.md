@@ -122,3 +122,29 @@ checks smr0=Failed smr5=Failed s2cr0=Ok tbu_halt_smr=Failed
 - S2CR 始终可写，SMR 始终被忽略；
 - C1/C2 仍未解决；下一步严格按开源 kernel 的 SMMU probe/reset/attach 流程，
   并检查 secure 侧是否单独锁 SMR（SCM/TZ，S9）。
+
+## C1/C2 真机突破：Linux reset 后 SMR 可写（2026-12-01，boot-linuxflow-2320）
+
+日志（节选）：
+
+```
+handoff SMR[0]=0x0 S2CR[0]=0x14b24bff ... S2CR[5]=0x36224bff
+linux-flow gfsr=0x0 sCR0 wrote=0xe61c36 read=0xe61c06
+attach[0] SMR wrote=0x84010000 read=0x84010000 S2CR read=0x300
+attach[1] SMR wrote=0x84000002 read=0x84000002 S2CR read=0x2a12eaff
+attach[2] SMR wrote=0x84000004 read=0x84000004 S2CR read=0x300
+attach[3] SMR wrote=0x84000005 read=0x84000005 S2CR read=0x300
+linux-flow result=Ok
+```
+
+结论（真机事实）：
+1. **执行 Linux reset 序列（GFSR 清、TLBIALLH/NSNH、sCR0 写）后，SMR 写入生效**；
+   之前“SMR 不可写”是因为**缺少 reset 序列**，不是硬件写保护；
+2. SMR[0]/[2]/[3] 的写入/读回一致；SMR[1] 的 S2CR 读回旧值 `0x2a12eaff`
+   （secure stream 仍受保护，待确认）；
+3. 诊断里另外的 `VerifySmrWritable` 用 index5/覆盖 index0 仍失败：
+   - index5 可能超出可写 SMR（ID0 NUMSMRG 需再解码）；
+   - 已 valid 的 SMR 覆写需要 TBU halt/TLB 失效，当前未做。
+4. 控制流必须按 Linux：power → cfg_probe → handoff → reset → attach(SMR/S2CR) → CB。
+
+⇒ C1/C2 从“完全不可写”改为“**reset 后非 secure 流可写；secure/已 valid 项仍需处理**”。
