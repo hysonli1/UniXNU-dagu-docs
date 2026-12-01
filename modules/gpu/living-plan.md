@@ -265,7 +265,8 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 | Map | DONE（编码器） | 逐 4K 页写入 L3，支持跨页 |
 | Free | DONE | 释放 L2/L3/root |
 | 验证 | host + kernel build | host 断言 L1/L2/L3 描述符、PA、AF、S2AP；kernel build OK；**未上机** |
-| 未接硬件 | BLOCKED | `A650Smmu::InitContext/Map` 还未把页表写入 TTBR0/CB；SMR 可写性矛盾未解决 |
+| PA 描述符 | DONE | 描述符存**物理地址**；内核 `IOMallocContiguous` 取 PA，host 用虚拟地址代替；`RootPa()` 可用 |
+| 未接硬件 | BLOCKED | `A650Smmu::InitContext` 还未写 CBAR/SMR/S2CR/CB；TTBCR 编码与 VMID 分配未整理 |
 
 ## 7. 下一步（第一批动作）
 
