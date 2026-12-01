@@ -1,0 +1,44 @@
+# GPU/SMMU 已知事实清单（2026-12-01 校对版）
+
+> 原则：每条只写“有什么证据”；推断单独标注。写测试失败后暂停实现，先固定事实。
+
+## A. 已确认（多来源一致）
+
+| # | 事实 | 证据 |
+|---|---|---|
+| A1 | GPU SMMU 是 `kgsl-smmu@3da0000`，compatible `qcom,qsmmu-v500`，reg `<0x3da0000 0x10000 0x3dc2000 0x20>` | 设备 DTS `fdt.dts:11810`；vendor dmesg `arm-smmu 3da0000.kgsl-smmu` |
+| A2 | TBU0 `0x3dc5000`（SID 0x0-0x3ff）、TBU1 `0x3dc9000`（0x400-0x7ff），TBU status 在 `0x3dc2200/0x3dc2208` | DTS；旧 framework 日志实读 `TBU status ... =1` |
+| A3 | SMMU 由固件预初始化：`qcom,skip-init`；dmesg `IDR0.CTTW overridden by FW configuration` | DTS；Android dmesg |
+| A4 | GPU SMMU 只有 **6 个 SMR group**（`ID0=0x4c017e06`，NUMSMRG=6），`ID1=0x20000005` | 我方读回 + Android dmesg “6 register groups” |
+| A5 | DTS 流：gfx3d_user SID0/mask0x401、gfx3d_secure SID2/0x400、gmu_user SID4/0x400、gmu_kernel SID5/0x400；`qcom,actlr` 另有 SID7/0x400，ACTLR=0x32b | DTS |
+| A6 | Linux arm-smmu 在 `skip-init` 下**不重置 SMR/S2CR/CB**；handoff 只读 SMR/S2CR；CB 由驱动**写**，不读基线 | vendor `arm-smmu.c` 反汇编 + 源码 |
+| A7 | **旧 framework 在同板真机上成功写过 SMMU 并读回合理值**：`ctx cb=0x8000 sctlr=0x67 tcr=0x80802020 ttbr0=0x10000d4ad2000 mair0=0xff44`，SMR slot 读回与写入一致 | `gen/bootlog/boot-gpum1-...-1525/.../msgbuf.txt` 的 `dagu-a650: smmu ...` 日志 |
+| A8 | 旧 framework 写 SMMU 之前执行过：mode3 上电、mode6 时钟、TBU halt/status 读、GMU 若干寄存器写（sysreset 等）、GPUCC `gmu_clk_src`、GCC gpl0/memnoc/snoc | 同上日志时间线 |
+| A9 | 旧 framework 的 MMIO 映射：`IODeviceMemory::withRange` + `map(kIOMapAnywhere|kIOMapInhibitCache)`；访问为 `volatile uint32_t` | `DaguA650Platform.cpp:1127-1168` |
+| A10 | 我方新框架 M2：CX/GPUCC 时钟成功（`gdscr=0xf8222000`, `step=5`, `vote=0x121ed7f`），memnoc/snoc 已开 | M2 真机日志 |
+| A11 | 我方新框架对 `SMR[5]` 写入 `0x840007ff` 后读回 **0**；两种映射（IOMemoryDescriptor / IODeviceMemory）+ 32 位访问均如此 | 1715/1730/1815 三次真机日志 |
+
+## B. 已否定/撤回
+
+| # | 曾经的结论 | 现状 |
+|---|---|---|
+| B1 | “SID3→CB5 是 TZ secure 流” | **撤回**：CB5/SMR7 是越界读（只有 6 SMR、5 CB） |
+| B2 | “32 位访问是写失败根因” | **否定**：改 32 位后仍失败 |
+| B3 | “映射方式（IODeviceMemory）是写失败根因” | **否定**：换成 IODeviceMemory 后仍失败 |
+| B4 | “CB 读回可用作 M3 基线” | **否定**：CB 读回值不合理；Linux 也不读 CB |
+
+## C. 待确认（关键矛盾）
+
+| # | 问题 | 候选原因 | 决定性验证 |
+|---|---|---|---|
+| C1 | 为什么旧 path 能写 SMMU，新 M2 不能？ | 缺某个上电/复位/时钟步骤（GMU/RSC/TBU）；或写发生在不同的 SMMU 供电/时钟状态 | **同一镜像同时启用旧 path 和 M2**：M2 写测试（先跑）失败、旧 kit（后跑）成功，即证明是“顺序/前置步骤”问题 |
+| C2 | 旧 kit 之前哪一步让 SMMU 变为可写？ | GBIF_HALT 清、GMU sysreset、GPUCC gmu_clk_src、GCC 分支、TBU 访问 | 在 M2 里逐步补旧 kit 的步骤，每步后重跑 SMR 写测试 |
+| C3 | SMMU 寄存器读是否可信？ | ID 稳定但 SCR0 跨 boot 变化、SMR 恒 0、S2CR 随机 → 可能读路径也受 halt/secure 影响 | 同一 boot 内多次读 + 旧 kit 同时读，比较同一寄存器值 |
+| C4 | 6 个 SMR 是否全部已被 TZ 占用？ | SMR 读 0 可能是“NS 不可见”而非“空” | 旧 kit 在同一 boot 写 SMR 并读回，成功后对比 NS 视角 |
+
+## D. 下一步（只做验证，不写 M3）
+
+1. 重新启用旧 path（仅构建，不删除），构建一张同时带 `dagu-a650=3` 和 `dagu-gpu-m2=1` 的镜像；
+2. 同一 boot 内对比：M2 的 SMR 写测试 vs 旧 kit 的 `smmu program/readback`；
+3. 若旧 kit 成功，按 A8 顺序逐步把前置步骤搬进 M2，每步验证 SMR 写测试；
+4. 只有写测试稳定通过后，才开始 M3 的 SMR/S2CR bypass 编程。
