@@ -111,8 +111,14 @@ A650GmuBuildStartup -> 0 ... PASS
 - M2 成功后顺手补信息：在时钟开的状态下读 SMMU GR1（CBAR/CBA2R/CBFRSYNRA[0..7]）
   与 CB5（SCTLR/TTBR0/TTBCR/MAIR/FSR/FAR）、GPU RBBM、GX GDSCR，用来确认 TZ 的
   SID3→CB5 是否 secure、以及 CB 是否已配置；
-- 待真机验证：`gen/img/boot-gpum2info-smp0-20261201-1600.img`
-  （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。
+- 真机 1600 镜像在打印完“CBAR[0..7]”后**卡死在 CB5 读**：
+  - 查 Linux `arm-smmu.c`：`GR1 = base+0x1000`、`cb_base = base+0x8000`，
+    之前把 GR1 当 0x8000 读，实际读的是 CB0 的 SCTLR/ACTLR 等，**标签是错的**；
+  - `ID1.NUMCB=5` → Linux `num_context_banks=5`，CB0..CB4 有效；
+    CB5（0xD000）要么未实现、要么是 TZ secure bank，NS 读直接挂总线；
+  - 这本身就是“CB5 不可从 NS 触碰”的强证据；
+- 已修正读回：GR1 CBAR/CBA2R/CBFRSYNRA 从 0x1000 起，CB 只读 CB0..CB4，
+  另读 ID0..3 与 SMR/S2CR；新镜像 `boot-gpum2info2-...1610.img`。
 
 ## 结论
 
