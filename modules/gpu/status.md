@@ -77,7 +77,11 @@ A650GmuBuildStartup -> 0 ... PASS
 - `board.toml` archives 顺序：common → gpu-kernel → a650；
 - `DaguGpuStubs::dagu_gpu_probe_run()` 在 `dagu-gpu-m1=1` 时调用入口；
 - 内核构建通过（`_dagu_gpu_m1_run`、`A650KernelIo`、`GpuDevice::Probe` 均在 kernel.macho）；
-- 待真机验证：`gen/img/boot-gpum1-smp0-20261201-1445.img`（args `smp=0 dagu-gpu-m1=1`）。
+- GPU 日志统一走 `LOG_*`（`DebugUtil`）：`DaguGpuEntry`/`A650KernelIo`/`GpuDevice::Probe`/
+  `A650PlatformData` 均带文件、行号、函数名；`dagu-gpu-diag=1` 时 `SetLevel(TAG_GPU, MASK_ALL)`；
+- host 测试把 `DebugUtil.cpp` 以 `DEBUGUTIL_HOSTED` 一起编译；
+- 待真机验证：`gen/img/boot-gpum1-smp0-20261201-1505.img`
+  （args `smp=0 dagu-gpu-m1=1 dagu-gpu-diag=1`）。
 
 ## 结论
 
