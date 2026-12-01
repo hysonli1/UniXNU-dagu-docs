@@ -106,3 +106,19 @@ checks smr0=Failed smr5=Failed s2cr0=Ok
 - `S2CR[0]` 旧值 `0x14b24bff` 表明 TZ/secure 已有流表配置；
 - 查 vendor `arm_smmu_write_smr` 调用点是否在 TBU halt 之后，或 secure sACR 是否对 SMR 单独锁定；
 - 查 sCR0 bit4/5（GCFGFRE/GCFGFIE）在本 SMMU 是否 RAZ/W1C。
+
+## TBU halt 后 SMR 仍不可写（2026-12-01，boot-tbuhalt-2312）
+
+```
+TBU0 halt ctl=0x102000 ack=1
+TBU1 halt ctl=0x102000 ack=1
+TBU halted SMR[0] old=0 wrote=0x840007ff read=0
+checks smr0=Failed smr5=Failed s2cr0=Ok tbu_halt_smr=Failed
+```
+
+结论：
+- TBU halt/ack 成功（由 0x3dc5000/0x3dc9000 窗口读写证实）；
+- **TBU halt 不是 SMR 写入的条件**；
+- S2CR 始终可写，SMR 始终被忽略；
+- C1/C2 仍未解决；下一步严格按开源 kernel 的 SMMU probe/reset/attach 流程，
+  并检查 secure 侧是否单独锁 SMR（SCM/TZ，S9）。
