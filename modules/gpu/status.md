@@ -175,8 +175,14 @@ A650GmuBuildStartup -> 0 ... PASS
 - 发现 IO 访问器 bug：`A650Io::Read/Write` 用 `__builtin_memcpy` 对 `volatile UINT8 *`
   操作，编译器可能拆成字节访问；SMMU 等设备寄存器要求 **32 位访问**；
 - 已改为 `*(volatile UINT32 *)` 直接读写 + 4 字节对齐检查；
-- 待验证：`gen/img/boot-m3pre4-smp0-20261201-1730.img`
-  （若写入生效 → 之前 CB 垃圾/写失败都是字节访问导致；仍不生效 → TZ/hyp 锁）。
+- 32 位访问修复后（1730 镜像）写测试仍失败：`read=0x0`，SMR 全 0；
+- 对照旧 `DaguA650Platform`：它用的是 **`IODeviceMemory::withRange()` +
+  `map(kIOMapAnywhere | kIOMapInhibitCache)`**，而且旧 kit 的 `ArmSmmu4KProgram`
+  在同一台设备上曾成功写过 SMMU（日志 `smmu program status=0 enabled=1
+  readback_valid=1 writes=13`）——因此差异在 **映射方式**，不在权限；
+- 已把 `A650KernelIo` 改为 `IODeviceMemory` 映射（保留 32 位 volatile 访问）；
+- 待验证：`gen/img/boot-m3pre5-smp0-20261201-1815.img`
+  （若写测试通过 → M3 直接按旧 kit/Linux 流程实现）。
 
 ## 静态逆向（vendor vmlinux，2026-12-01）
 
