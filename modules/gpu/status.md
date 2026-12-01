@@ -266,6 +266,13 @@ A650GmuBuildStartup -> 0 ... PASS
 - `pa` 仍为 0，等 SMMU 域映射；
 - host 测试与 kernel build 通过；未上机。
 
+## 真机 SMR 验证（2026-12-01）
+
+- 镜像 `boot-smr-smp0-20261201-2238.img`，`dagu-gpu-smr=1`；
+- 日志：`sACR=0x1c`（CACHE_LOCK 已清）、`SMR[5] wrote=0x840007ff read=0x0`；
+- 结论：清 CACHE_LOCK 不足；C1/C2 撤回，仍未解决；
+- 设备已回到 recovery，日志已解码保存。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；

@@ -53,9 +53,20 @@
 | D CP/SQE/ZAP | `cp-sqe-zap.md` | ✅ 固件大小/版本/CP 初始化/ZAP 加载；PM4 包、Hexagon 段 ⚠️ |
 | E AGX/IOGPU | 无 | ❌ 缺 iPadOS kernelcache/IPSW/AGX kext 文件，无法静态开始 |
 
-## C1/C2 解决：SMR 写回 0 的静态解释（2026-12-01）
+## C1/C2 仍未解决：真机验证结果（2026-12-01）
 
-结论（✅ 静态双来源）：
+**真机验证（`dagu-gpu-smr=1`，boot.img `boot-smr-smp0-20261201-2238`）**：
+
+```
+ID0=0x4c017e06 ID1=0x20000005 ID2=0x5511
+sACR=0x1c（CACHE_LOCK 已清）
+sCR0=0xe61c36
+SMR[5] old=0x0 wrote=0x840007ff read=0x0 restored=0x0
+result=SmmuFailed
+```
+
+结论：**清 CACHE_LOCK 不足以让 SMR 写入生效**；之前的“C1/C2 已解决”结论撤回。
+下面静态事实仍成立，但只是必要条件，不是充分条件：
 - ARM MMU-500 的 `sACR.CACHE_LOCK`（bit26）置位时，对 **SMR/S2CR/CB** 的写被忽略；
   必须先清 CACHE_LOCK。
 - 依据：
@@ -68,6 +79,8 @@
 - 旧 framework 日志里 SMMU 写成功与该结论一致：它必须先清 CACHE_LOCK。
 
 后果（写入架构）：
-1. `A650Smmu::Start()` 必须先清 CACHE_LOCK；
-2. 任何 SMR/S2CR/CB 写入（`InitContext`/`Map`）必须排在 `Start()` 之后；
-3. 不再需要“重启用旧 path”或上机实验来定性 C1/C2。
+1. `A650Smmu::Start()` 必须先清 CACHE_LOCK（必要条件）；
+2. SMR/S2CR/CB 写入必须排在 `Start()` 之后；
+3. C1/C2 仍未定性；下一步要静态确认：SMR 写入是否还需 TBU halt / TCU 时钟/电源、
+   ID0 NUMSMRG 解码（`ID0=0x4c017e06` 低 8 位 = 0x06 → 6 个 SMR，index5 合法）、
+   或 secure alias 限制。禁止再猜。
