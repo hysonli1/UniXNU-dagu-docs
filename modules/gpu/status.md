@@ -65,6 +65,20 @@ A650GmuBuildStartup -> 0 ... PASS
 - 删除未使用且易冲突的 `SIZE_4KB/SIZE_16KB/SIZE_64KB/SIZE_1MB`（`AUTO` 原本已不在）；
 - C/C++ 各编译一个 `MASK/BIT64` 自检通过；host tests、kernel 构建均通过。
 
+## M1 内核适配（2026-12-01）
+
+- `GpuBoard/GpuDevice` 去掉 STL（`unique_ptr` → 裸指针所有权），`DaguTrace` 去掉 `<cstdio>`，
+  内核和 host 走同一份核心代码；
+- 新增 `package/Gpu/board/a650/A650KernelIo.{h,cpp}`：用 `IOMemoryDescriptor` 映射 8 个窗口；
+- 新增 `package/Gpu/kernel/DaguGpuEntry.cpp`：`extern "C" INT32 dagu_gpu_m1_run(void)`，
+  只做 `Load + MapWindows`，不读寄存器、不上电；
+- `GpuDevice::Probe()`：M1 的只读路径；
+- 新脚本 `scripts/build-dagu-gpu-kernel.py` → `libDaguGpuKernel.a`，A650 载体 `ar x` 合并；
+- `board.toml` archives 顺序：common → gpu-kernel → a650；
+- `DaguGpuStubs::dagu_gpu_probe_run()` 在 `dagu-gpu-m1=1` 时调用入口；
+- 内核构建通过（`_dagu_gpu_m1_run`、`A650KernelIo`、`GpuDevice::Probe` 均在 kernel.macho）；
+- 待真机验证：`gen/img/boot-gpum1-smp0-20261201-1445.img`（args `smp=0 dagu-gpu-m1=1`）。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
