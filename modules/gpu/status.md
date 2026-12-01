@@ -51,8 +51,10 @@ A650GmuBuildStartup -> 0 ... PASS
 - 长度/偏移：`BYTES`；
 - 字符串/日志缓冲：`CHAR8`；
 - 枚举底层：`UINT32/INT32`；
-- 唯一保留 `int/unsigned` 的位置：`A650Power` 的四个 kit ABI 回调
-  （`A650GpuIo` 函数指针签名），已加注释说明；
+- `void → VOID`、`bool → BOOL`、`size_t → BYTES`、`char → CHAR8`；
+- 地址：`ADDRESS` 用于平台基址/物理地址，`UINTPTR` 仅做指针↔整数转换；
+- `A650Power` 的 kit ABI 回调也改为 `INT32/UINT32/BYTES`（Darwin 上与原
+  `int/unsigned/size_t` 为同类型 typedef，函数指针签名不变，host 编译已验证）；
 - host 测试每步通过（最终 `gpu M0 host tests: ok` + HFN startup PASS）。
 
 ## 结论
