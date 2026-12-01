@@ -157,8 +157,13 @@ A650GmuBuildStartup -> 0 ... PASS
   **MMIO 映射属性不是 uncached**，读到了缓存/垃圾；
 - 已把 `A650KernelIo` 改为 `md->map(kIOMapInhibitCache)`，并在入口增加
   “CB0 SCTLR 连续读两次”用于判断读是否稳定；
-- 待真机验证：`gen/img/boot-m3pre2-smp0-20261201-1655.img`
-  （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。
+- 真机 1655 镜像（uncached 映射）：`CB0 SCTLR` 连续两次读**完全一致**
+  （`0xb7d6516`），说明读路径稳定、映射没问题；但 CB0..4 仍是垃圾形态
+  （TTBR0 不对齐、MAIR 随机），且不同 boot 间有轻微变化；
+- 结论倾向：**GPU SMMU 的 GR1/CB 区在 NS 下不是正常可读状态**
+  （TZ/secure 配置或 secure alias），M3 不能依赖 CB 读回基线；
+- 需要 ground truth：启动 Android，用 kgsl/debugfs 或 devmem 读同一组 SMMU 寄存器，
+  看 Linux 看到的 CBAR/CB/SMR 值，判断是“NS 不可读”还是“我们的映射/地址有问题”。
 
 ## 结论
 
