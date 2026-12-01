@@ -19,13 +19,17 @@ reg = RES1(bit31)
 - 4K granule + 3 levels：`sl = START_LVL + 1`；
   `START_LVL = MAX_LEVELS(4) - levels(3) = 1`，所以 `sl = 2`；
   `~sl & 3 = 1`，`SL0 = 1`（bit6=1）。
-- `ias`/`oas` 来自 `smmu->ipa_size` / `smmu->pa_size`，由 **ID1** 解码；
-  未读 ID1 前不能固定值。
+- `ias`/`oas` 来自 **ID2**（不是 ID1）：
+  `ias = arm_smmu_id_size_to_bits((id2 >> 0) & 0xf)`，
+  `oas = arm_smmu_id_size_to_bits((id2 >> 4) & 0xf)`；
+  映射 0→32、1→36、2→40、3→42、4→44、5→48。
 - `PS` 编码：32=0、36=1、40=2、42=3、44=4、48=5（`io-pgtable-arm.c:160-170`）。
 
-示例（仅当 ias=40、oas=40 时）：
-`0x80000000 | 0x3000 | 0x400 | 0x100 | 0x20000 | 0x18 | 0x40 = 0x80023458`。
-**该值依赖 ID1，不能直接写死。**
+示例（ID2=0x22 → ias=40、oas=40）：
+`0x80000000 | 0x3000 | 0x400 | 0x100 | 0x20000 | 0x18 | 0x40 = 0x80023558`。
+已实现为 host 可测的 `A650Smmu::VtcrFromId2()`，测试值：
+- ID2=0x22 → `0x80023558`
+- ID2=0x00（32/32 位）→ `0x80003560`
 
 ## VMID / CBAR / CBA2R
 
