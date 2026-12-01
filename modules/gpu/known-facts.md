@@ -42,3 +42,13 @@
 2. 同一 boot 内对比：M2 的 SMR 写测试 vs 旧 kit 的 `smmu program/readback`；
 3. 若旧 kit 成功，按 A8 顺序逐步把前置步骤搬进 M2，每步验证 SMR 写测试；
 4. 只有写测试稳定通过后，才开始 M3 的 SMR/S2CR bypass 编程。
+
+## 静态收集进度（2026-12-01）
+
+| 组 | 文档 | 状态 |
+|---|---|---|
+| A SMMU | `smmu-programming.md` | 大部分 ✅；CB reset 二进制逐条、ACTLR 位域、IRQ handler 映射仍 ⚠️/❌ |
+| B 电源/时钟 | `power-clock.md` | ✅ 时钟/GDSC/父电源；RPMh 等级、RCG 位域 ⚠️ |
+| C GMU/HFI/中断 | `gmu-hfi.md` | ✅ 地址/寄存器/启动序列/HFI 队列；kit 偏移换算、HFI 版本 ⚠️ |
+| D CP/SQE/ZAP | `cp-sqe-zap.md` | ✅ 固件大小/版本/CP 初始化/ZAP 加载；PM4 包、Hexagon 段 ⚠️ |
+| E AGX/IOGPU | 无 | ❌ 缺 iPadOS kernelcache/IPSW/AGX kext 文件，无法静态开始 |
