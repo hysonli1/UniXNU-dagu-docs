@@ -223,6 +223,13 @@ A650GmuBuildStartup -> 0 ... PASS
 - host 测试与内核构建通过；**未上机**（按用户要求静态/构建级验证）。
 - 详细见 `living-plan.md` §6。
 
+## P1 Probe 接口（2026-12-01）
+
+- `GpuDevice::ProbeDevices()`：Load + MapWindows + `Gmu::Probe` + `GpuSmmu::Probe` +
+  `GpuIrq::Configure(request_only=true)`；不使能、不写 SMR/S2CR；
+- 新增 `GpuIrq` 接口；A650Board/A650Smmu/A650GmuAdapter 均为占位（Unsupported/null）；
+- host mock 断言调用顺序与“未上电”，kernel build 通过；未上机。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；

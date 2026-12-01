@@ -163,6 +163,18 @@ kernel build: OK
 boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 ```
 
+## 6.1 P1 Probe 进度（2026-12-01）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| P1.1 ProbeDevices | DONE | `GpuDevice::ProbeDevices()`：Load → MapWindows → Gmu::Probe → GpuSmmu::Probe → GpuIrq::Configure(request only)；不使能、不写 SMR/S2CR |
+| P1.2 Gmu::Probe | DONE（接口） | 新增 `Gmu::Probe(const GpuPlatformData&)`；`A650GmuAdapter` 占位返回 Unsupported，等 M4 |
+| P1.3 GpuSmmu::Probe | DONE（接口） | 新增 `GpuSmmu::Probe`；`A650Smmu` 占位返回 Unsupported，等 M3 |
+| P1.4 Irq RequestDisabled | DONE（接口） | 新增 `GpuIrq::Configure(data, request_only)`；`A650Board::MakeIrq` 占位 null，等 M4 |
+| — | 验证 | host mock 断言 probe 顺序（smmu→gmu→irq，irq request_only=true，未上电）；kernel build OK |
+
+真实 A650 的 Probe 实现仍需：S4（XNU 中断）、H12/H13 第二来源、M3/M4 的静态事实；在这些完成前保持占位 Unsupported。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
