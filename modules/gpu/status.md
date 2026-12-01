@@ -216,6 +216,13 @@ A650GmuBuildStartup -> 0 ... PASS
 - 内核构建通过；只读验证镜像
   `gen/img/boot-archdry2-smp0-20261201-1845.img`（args `smp=0 dagu-gpu-arch=1 dagu-gpu-diag=1`）。
 
+## P0 架构修复完成（2026-12-01）
+
+- 阶段表 + reached 门控撤销；IO LastError/Barrier/IODelay；窗口扩展 TCU/TBU/PDC-seq；
+- 去除 Rsc/Publish 假成功；平台校验拆 Probe/Init；入口移除硬件读写/强转；
+- host 测试与内核构建通过；**未上机**（按用户要求静态/构建级验证）。
+- 详细见 `living-plan.md` §6。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；

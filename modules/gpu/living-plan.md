@@ -142,7 +142,28 @@ S9 SCM/TZ 路径；全部未确认项先保持 BLOCKED。
 3. 每完成一项更新本文件状态、矩阵状态、对应事实文档；
 4. 出现文档矛盾（窗口重叠、ZAP 尺寸、CP ordinal 等）先修文档，不改代码。
 
-## 6. 下一步（第一批动作）
+## 6. 进度（2026-12-01）
+
+P0 已实施并通过 host + 内核构建验证（未上机）：
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| P0.1 阶段表 + reached 门控撤销 | DONE | `GpuContext` 改为 `StageDesc` 表，`reached_` 位图；`ShutDown` 只撤已到达阶段；host 新增失败/撤销断言 |
+| P0.2 IO 错误/屏障/延时 | DONE | `GpuIo::LastError/ClearError`；`A650KernelIo::Barrier`=OSSynchronizeIO、`DelayUs`=IODelay；host 越界错误断言 |
+| P0.3 窗口扩展 | DONE | 新增 `Tcu/Tbu0/Tbu1/PdcSeq`；`A650PlatformData` 填 DTS 值；kit 仅接收前 8 个窗口位图 |
+| P0.4 去假成功 | DONE | `StageRsc`→A650Power 返回 Unsupported；`StagePublish`→Unsupported；测试改为“Publish 未实现即停” |
+| P0.5 平台校验分级 | DONE | `ValidateProbe`（DTS/OPP）与 `ValidateFirmware`（Init 阶段）分离；`Probe` 不再因固件缺失失败 |
+| P0.6 所有权唯一 | DONE | `GpuService.h` 明确 GpuDevice 为唯一 owner，IOService 仅壳；`A650Smmu.h` 移除旧代码引用 |
+| P0.7 入口清理 | DONE | `DaguGpuEntry` 删除 SMR 写测试、`A650Power*` 强转与所有直接寄存器读写，只做 boot arg + Device 调用 |
+
+验证：
+```
+host tests: gpu M0 host tests: ok ... PASS
+kernel build: OK
+boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
+```
+
+## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
 2. P1.1/P1.2/P1.3 接口与 mock 单测；
