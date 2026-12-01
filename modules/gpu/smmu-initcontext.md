@@ -36,8 +36,9 @@ reg = RES1(bit31)
 - `CBAR(n)`：GR1 + `0x0 + n*4`；bit0-7 `VMID`，bit8-9 `S1_BPSHCFG=NSH`，
   bit12-15 `S1_MEMATTR=WB`，bit16-17 `TYPE=0`（S2_TRANS）。
 - `CBA2R(n)`：GR1 + `0x800 + n*4`；bit0 `RW64`，bit16-31 `VMID`。
-- VMID 分配规则：Linux 由 IOMMU 核心分配；GPU 可用固定 VMID=0（需确认无冲突）。
-  当前标 ⚠️，不写死。
+- VMID 规则已确认：`ARM_SMMU_CB_VMID = cavium_id_base + cbndx + 1`
+  （vendor `arm-smmu.c:354`）；非 Cavium 时 `cavium_id_base=0`，CB0 → **VMID=1**。
+  CBA2R 仅在 VMID16 特性时写 VMID；本 SMMU 用 8 位 VMID（CBAR bits0-7）。
 
 ## SMR/S2CR（已确认）
 
@@ -58,7 +59,18 @@ reg = RES1(bit31)
    - 写 CB0 TTBR0=RootPa、TTBCR=VTCR、MAIR0/1、SCTLR.M=1；
 4. 以上全部可在 host mock 断言寄存器序，无需上机。
 
-## 阻断
+## 实现状态（2026-12-01）
 
-- ID1 的 ias/oas 解码未在代码中实现；
-- VMID=0 是否与 TZ/其他 domain 冲突未确认。
+`A650Smmu::InitContext` 已实现：
+
+1. 要求 `Start()` 已清 CACHE_LOCK 且 `Map()` 已建立页表；
+2. 读 ID0/ID2，`VtcrFromId2()` 得 VTBCR；
+3. SMR/S2CR：SID 0/2/4/5 → CB0，mask 0x401/0x400，按 EXIDS 决定 VALID/EXIDVALID；
+4. CBAR = VMID(1)，CBA2R = RW64；
+5. CB0：TTBCR、TTBR0(64 位分两次写)、SCTLR=M|CFCFG|CFIE|CFRE|AFE|TRE|SHCFG_NSH；
+6. host 断言 SMR/S2CR/CBAR/TTBCR/SCTLR；kernel build 通过；未上机。
+
+## 仍开放
+
+- SCTLR 的 coherent 分支（`of_dma_is_coherent`）未在 XNU 侧实现；
+- `SMR_VALID`/EXIDS 以 ID0 bit8 运行时判定（host 测试 ID0=0 走非 EXIDS 分支）。
