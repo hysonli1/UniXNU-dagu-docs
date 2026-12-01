@@ -257,6 +257,16 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 注意：`IOMallocContiguous` 在 XNU 头里标记 deprecated，当前用局部 pragma 抑制；后续可换 `IOBufferMemoryDescriptor`。
 
+## 6.8 SMMU LPAE 页表编码器（2026-12-01）
+
+| 项 | 状态 | 内容 |
+|---|---|---|
+| 页表构建 | DONE（host 可测） | `A650SmmuPageTable`：4K granule、3 级；L1/L2 table desc `PA|3`；L3 page desc `PA|3|AF|S2AP RW|OIWB|SH IS`（编码来自 vendor `io-pgtable-arm.c`） |
+| Map | DONE（编码器） | 逐 4K 页写入 L3，支持跨页 |
+| Free | DONE | 释放 L2/L3/root |
+| 验证 | host + kernel build | host 断言 L1/L2/L3 描述符、PA、AF、S2AP；kernel build OK；**未上机** |
+| 未接硬件 | BLOCKED | `A650Smmu::InitContext/Map` 还未把页表写入 TTBR0/CB；SMR 可写性矛盾未解决 |
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
