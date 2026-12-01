@@ -141,7 +141,10 @@ A650GmuBuildStartup -> 0 ... PASS
   `dagu-a650-bp=99`；`DaguGpuStubs` 不再调用 `dagu_a650_gmu_run()`；
 - 构建验证：`kernel_args` 31→25；`kernel.macho` 中旧符号
   `dagu_a650_gmu_run`/`DaguA650Platform`/`Adreno650` 全部消失，新入口
-  `dagu_gpu_m1_run`/`dagu_gpu_m2_run` 仍在。
+  `dagu_gpu_m1_run`/`dagu_gpu_m2_run` 仍在；
+- **真机正常启动验证通过**（`boot-nooldgpu-smp1-20261201-1630.img`）：
+  日志中 `dagu-a650`/`DAGU-ADRENO` 出现 0 次，无 GPU 探针日志；
+  显示仍正常（P5 4 帧、SWAP validate 4），系统正常起服务。
 
 ## 结论
 
