@@ -173,6 +173,27 @@ A650GmuBuildStartup -> 0 ... PASS
 - 下一步改用 XNU 侧写测试：`SMR[5]` 写入 `0x84000000|0x7ff` 后读回、再恢复，
   判断 NS 是否能写 SMMU（能写 → M3 可直接按 Linux 流程编程；不能写 → TZ/hyp 锁）。
 
+## 静态逆向（vendor vmlinux，2026-12-01）
+
+用 `vmlinux.elf` 符号反汇编 `arm_smmu_device_dt_probe` 等，结合设备 DTS：
+
+- 真正的 GPU SMMU 是 **`kgsl-smmu@3da0000` 节点**：`compatible="qcom,qsmmu-v500"`，
+  `reg=<0x3da0000 0x10000 0x3dc2000 0x20>`（base + tcu-base），
+  **`qcom,skip-init`**、`qcom,use-3-lvl-tables`、`qcom,no-dynamic-asid`；
+  `qcom,kgsl-iommu@3da0000`（qcom,kgsl-smmu-v2）是 kgsl 的消费端节点；
+- `skip-init` → Linux **不重置 SMR/S2CR 和 CB**，SMMU 由 TZ/固件预初始化；
+  `qsmmuv500_arch_init` 只写 **sACR 清 CACHE_LOCK**（NS 写权限由 secure sACR 决定）；
+- Linux **从不读 CB 寄存器**：`arm_smmu_handoff_cbs` 只读 SMR/S2CR；
+  `arm_smmu_init_context_bank` 直接**写** CBAR/SCTLR/TTBR/TCR/MAIR。
+  所以我们在 XNU 读到的 CB 垃圾值没有参考意义，M3 应该“直接写”，不要依赖读回；
+- 精确硬件参数（DTS）：
+  - CB base = `0x3da8000`，CBn = `0x3da8000 + n*0x1000`；
+  - TCU `0x3dc2000`；TBU0 `0x3dc5000`（SID 0x0-0x3ff）、TBU1 `0x3dc9000`（0x400-0x7ff）；
+  - `qcom,actlr`：SID `0x00/0x02/0x04/0x05/0x07`，mask `0x401/0x400`，
+    ACTLR=`0x32b`；`#iommu-cells=<2>` → (sid, mask)；
+- M3 简化方案：对 NS 流（0/2/4/5）写 **SMR + S2CR TYPE_BYPASS**（不建页表），
+  IOVA=PA，和旧 kit“no SMMU context yet”路径一致；需要时再加 stage-2 页表。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
