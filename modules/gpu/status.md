@@ -81,7 +81,10 @@ A650GmuBuildStartup -> 0 ... PASS
   `A650PlatformData` 均带文件、行号、函数名；`dagu-gpu-diag=1` 时 `SetLevel(TAG_GPU, MASK_ALL)`；
 - host 测试把 `DebugUtil.cpp` 以 `DEBUGUTIL_HOSTED` 一起编译；
 - 日志文件名只用 basename（`dagu_debug_file_base()`），不依赖 `__FILE_NAME__`；
-- 待真机验证：`gen/img/boot-gpum1-smp0-20261201-1515.img`
+- 真机 1515 镜像：M1 执行到 `Probe`，日志格式正确（basename + 行号 + 函数），
+  但 `Load` 返回 `FirmwareFailed`（Result=7）——M1 不应被固件缺失挡住；
+  已把 `LoadA650PlatformData()` 改为 M1 返回 `Ok`（固件校验留给 M4 GMU stage）；
+- 待验证：`gen/img/boot-gpum1-smp0-20261201-1525.img`
   （args `smp=0 dagu-gpu-m1=1 dagu-gpu-diag=1`）。
 
 ## 结论
