@@ -146,6 +146,15 @@ A650GmuBuildStartup -> 0 ... PASS
   日志中 `dagu-a650`/`DAGU-ADRENO` 出现 0 次，无 GPU 探针日志；
   显示仍正常（P5 4 帧、SWAP validate 4），系统正常起服务。
 
+## M3 前置（2026-12-01）
+
+- `A650Power::ClocksOn()` 末尾补开 GCC 两个 GPU 分支：
+  `A650_GCC_GPU_MEMNOC_GFX(0x00c)`、`A650_GCC_GPU_SNOC_DVM_GFX(0x018)`；
+  写 CBCR enable 后轮询 `CLK_OFF` 清零，失败返回 `ClockFailed`；
+- M2 入口日志新增 `gcc memnoc/snoc` 读回，CB0..4 读回保留；
+- host 测试通过；待真机验证
+  `gen/img/boot-m3pre-smp0-20261201-1645.img`（args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
