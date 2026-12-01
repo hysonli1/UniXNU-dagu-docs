@@ -152,7 +152,7 @@ ABI 行为（字符串）：
 
 | 项 | 状态 | 缺什么 |
 |---|---|---|
-| A12X/A12Z 的 AGX personality（IOClass/IONameMatch/MetalPluginName） | ❌ | 需要 iPad Pro A12X/A12Z（对应 iPadOS 17.7.11）的 kernelcache/IPSW |
+| A650 目标用户态的 AGX personality（IOClass/IONameMatch/MetalPluginName） | ⚠️ | 当前 IPSW 是 iPad7/A10；是否改用 A12X/A12Z 身份取决于设备实际运行的 iPadOS 用户态镜像，需先确认用户态来源 |
 | IOGPUDeviceUserClient 外部方法选择子编号 | ⚠️ | 需要从 Mach-O `IOExternalMethodDispatch` 表反汇编 |
 | `IOGPUNewResourceArgs` 等结构布局 | ⚠️ | Mach-O 类型信息/反汇编 |
 | Metal 用户态查找插件的完整路径 | ⚠️ | Metal framework 二进制静态分析（非本 IPSW） |
