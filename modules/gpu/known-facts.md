@@ -84,3 +84,25 @@ result=SmmuFailed
 3. C1/C2 仍未定性；下一步要静态确认：SMR 写入是否还需 TBU halt / TCU 时钟/电源、
    ID0 NUMSMRG 解码（`ID0=0x4c017e06` 低 8 位 = 0x06 → 6 个 SMR，index5 合法）、
    或 secure alias 限制。禁止再猜。
+
+## regs2 真机结果（2026-12-01，boot-regs2-2305）
+
+```
+sCR0 wrote=0xe61c36 read=0xe61c06      （bit4/5 未保留，差 0x30）
+SMR[0] old=0 wrote=0x840007ff read=0 restored=0
+SMR[5] old=0 wrote=0x840007ff read=0 restored=0
+S2CR[0] old=0x14b24bff wrote=0x300 read=0x300 restored=0x14b24bff
+checks smr0=Failed smr5=Failed s2cr0=Ok
+```
+
+结论（真机事实，不是猜测）：
+1. **S2CR 可写可读回**（S2CR[0] 写入 0x300 成功）；
+2. **SMR 写被忽略**（index 0 和 5 都读回 0）；
+3. sCR0 写入后 bit4/5 未保留（0xe61c36→0xe61c06）；
+4. 因此问题不是“整个 GR0 写被忽略”，而是 **SMR 特定**；
+5. CACHE_LOCK 清位仍只是必要条件；C1/C2 保持未解决。
+
+下一步静态方向：
+- `S2CR[0]` 旧值 `0x14b24bff` 表明 TZ/secure 已有流表配置；
+- 查 vendor `arm_smmu_write_smr` 调用点是否在 TBU halt 之后，或 secure sACR 是否对 SMR 单独锁定；
+- 查 sCR0 bit4/5（GCFGFRE/GCFGFIE）在本 SMMU 是否 RAZ/W1C。
