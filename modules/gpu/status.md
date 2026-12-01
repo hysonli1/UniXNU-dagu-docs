@@ -84,8 +84,12 @@ A650GmuBuildStartup -> 0 ... PASS
 - 真机 1515 镜像：M1 执行到 `Probe`，日志格式正确（basename + 行号 + 函数），
   但 `Load` 返回 `FirmwareFailed`（Result=7）——M1 不应被固件缺失挡住；
   已把 `LoadA650PlatformData()` 改为 M1 返回 `Ok`（固件校验留给 M4 GMU stage）；
-- 待验证：`gen/img/boot-gpum1-smp0-20261201-1525.img`
-  （args `smp=0 dagu-gpu-m1=1 dagu-gpu-diag=1`）。
+- **M1 真机通过（1525 镜像）**：8 个窗口全部映射成功，`result=0 mapped=yes`；
+- 日志暴露一个小 bug：`A650PlatformData` 只填了 level 表，没填 `gfx/mx/cx` OPP 表和
+  count，日志里 `gfx=0 mx=0 cx=0`；已按 kit 同源表补齐（8 个 GPU OPP、2 个 GMU OPP），
+  host 测试同步更新；
+- 最新镜像：`gen/img/boot-gpum1-smp0-20261201-1535.img`
+  （args `smp=0 dagu-gpu-m1=1 dagu-gpu-diag=1`，仅 OPP 日志变化，可不再跑）。
 
 ## 结论
 
