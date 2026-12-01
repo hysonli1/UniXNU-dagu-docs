@@ -152,8 +152,13 @@ A650GmuBuildStartup -> 0 ... PASS
   `A650_GCC_GPU_MEMNOC_GFX(0x00c)`、`A650_GCC_GPU_SNOC_DVM_GFX(0x018)`；
   写 CBCR enable 后轮询 `CLK_OFF` 清零，失败返回 `ClockFailed`；
 - M2 入口日志新增 `gcc memnoc/snoc` 读回，CB0..4 读回保留；
-- host 测试通过；待真机验证
-  `gen/img/boot-m3pre-smp0-20261201-1645.img`（args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。
+- 真机 1645 镜像：memnoc/snoc 都成功打开（`cbcr=0x4221/0x1`，CLK_OFF 已清），
+  但 CB0..4 仍读回随机值；且 GR0 的 SCR0/S2CR 在不同 boot 间也有轻微变化 → 怀疑
+  **MMIO 映射属性不是 uncached**，读到了缓存/垃圾；
+- 已把 `A650KernelIo` 改为 `md->map(kIOMapInhibitCache)`，并在入口增加
+  “CB0 SCTLR 连续读两次”用于判断读是否稳定；
+- 待真机验证：`gen/img/boot-m3pre2-smp0-20261201-1655.img`
+  （args `smp=0 dagu-gpu-m2=1 dagu-gpu-diag=1`）。
 
 ## 结论
 
