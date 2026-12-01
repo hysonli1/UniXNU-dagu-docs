@@ -244,6 +244,14 @@ A650GmuBuildStartup -> 0 ... PASS
 - `GpuDevice::StartGmu()` 严格执行 Linux start-A 顺序，FW_INIT 超时即停；
 - host 顺序/超时断言通过，kernel build 通过；未上机。
 
+## M3 A650Smmu 实现（2026-12-01）
+
+- `Probe`：只校验窗口，不读写硬件；
+- `Start`：读 ID0/1/2，清 sACR.CACHE_LOCK(bit26)，写 sCR0（fault IRQ、VMIDPNE、PTM、清 CLIENTPD/FB/BSU、SHCFG=NSH）；
+- 按 `qcom,skip-init` **不写 SMR/S2CR/CB**；host 断言 SMR 哨兵值未变；
+- `InitContext/Map` 仍 Unsupported；
+- host 测试与 kernel build 通过；未上机。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；

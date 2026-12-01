@@ -219,6 +219,18 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 真实 A650 实现仍占位（M3/M4/M5/S9 阻断）。
 
+## 6.5 M3 A650Smmu 实现（2026-12-01）
+
+| 项 | 状态 | 内容 |
+|---|---|---|
+| Probe | DONE | 只校验 SMMU 窗口非零，不读/写硬件 |
+| Start | DONE | 读 ID0/1/2；清 sACR.CACHE_LOCK(bit26)；写 sCR0（GFRE/GFIE/GCFGFRE/GCFGFIE、VMIDPNE、PTM、清 CLIENTPD/FB/BSU、SHCFG=NSH） |
+| SMR/S2CR/CB | 不写 | 遵守 `qcom,skip-init`；host 断言 SMR0 哨兵值未变 |
+| InitContext/Map | 仍 Unsupported | 页表/IOVA 实现待后续 |
+| 验证 | host + kernel build | sCR0/sACR 断言、SMR 未触碰；kernel build OK；**未上机** |
+
+实现文件：`package/Gpu/smmu/A650Smmu.{h,cpp}`；`A650Board::MakeSmmu` 已接真实实现。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；
