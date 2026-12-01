@@ -121,3 +121,47 @@ sACR 的 CACHE_LOCK 清位是 arch_init 做的（非 static_cb 路径）。
 - `arm_smmu_context_bank_reset` 的完整 CB 写序列（源码有，二进制待逐条对照）；
 - ACTLR 0x32b 的位定义（vendor 头文件宏未导出，需从 TBU 寄存器写指令反推）；
 - secure/NS 可见性：静态只能确认 `secure_context_map` 仅对 static_cb 生效；本 SMMU 无 `qcom,enable-static-cb`，因此不进入 static secure 分支。
+
+## 6. TBU halt 寄存器序列（vendor 反汇编，✅）
+
+来源：`vmlinux.elf`，`qsmmuv500_iova_to_phys_hard` 反汇编
+（`0xffffff8008730638` 起）：
+
+| 步骤 | 指令/寄存器 | 含义 |
+|---|---|---|
+| TBU base | `ldr x19,[tbu+0x20]` | TBU 寄存器基址 |
+| halt 置位 | `ldr w9,[x19]; orr w10,w9,#0x10000; str w10,[x19]` | `TBU+0x0` bit16 = SID halt |
+| halt ack | `add x23,x19,#0x20`；`ldr w8,[x23]`；`tbnz w8,#1` | `TBU+0x20` bit1 = halt ack（1 表示完成） |
+| 超时 | `mov w8,#0x86a0; movk w8,#1,lsl#16` | `0x186a0` = 100000（us 级超时） |
+| unhalt | `ldr w8,[x19]; and w8,w8,#0xfffeffff; str w8,[x19]` | 清 `TBU+0x0` bit16 |
+| 失败处理 | 打印 `x27+0x10` 的 dev，恢复 halt 寄存器 | halt 失败路径 |
+
+结论：TBU halt/unhalt 使用 `TBU+0x0` bit16，ack 在 `TBU+0x20` bit1；
+这是静态反汇编得到的确定事实。
+
+## 7. Context bank reset（源码，⚠️ 待二进制逐条对照）
+
+来源：开源 `drivers/iommu/arm-smmu.c`：
+
+1. 对每个 CB：`writel_relaxed(0, cb_base + ARM_SMMU_CB_SCTLR)`（CBn+0x0）；
+2. 清 CBn FSR（CBn+0x58）；
+3. 对 MMU-500 清 ACTLR 的 CPRE 位（CBn+0x4），需先清 sACR.CACHE_LOCK；
+4. 写 CBn TTBCR=0、TTBR0=0、MAIR=0（CBn+0x30/+0x20/+0x38/+0x3c）。
+
+vendor `arm_smmu_device_reset` 反汇编已确认会调用 context bank reset 路径，
+但逐条偏移尚未在二进制中逐项标注，状态保持 ⚠️。
+
+## 8. SMMU 中断（源码，✅ 编号 / ⚠️ 用途）
+
+- DTS：SMMU 全局中断 `0x2a0 0x2a1`，context 中断 `0x2a6..0x2ad`；
+- 开源 `arm-smmu.c`：`#global-interrupts` 与 `arm_smmu_context_fault` 注册；
+- vendor 反汇编 `arm_smmu_device_dt_probe` 中 `platform_get_irq` 循环读取并
+  分别注册 global/context IRQ。
+
+## 9. A 组剩余缺口
+
+| 项 | 状态 | 缺什么 |
+|---|---|---|
+| `arm_smmu_context_bank_reset` 的二进制逐条对照 | ⚠️ | 反汇编逐偏移标注 |
+| ACTLR `0x32b` 位定义 | ❌ | vendor 头文件宏或 TBU ACTLR 写指令位域 |
+| SMMU IRQ 到 handler 的映射 | ⚠️ | 反汇编 IRQ 注册与 fault handler |
