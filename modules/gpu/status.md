@@ -127,6 +127,22 @@ A650GmuBuildStartup -> 0 ... PASS
   - 下一步 M3 先补 GCC 两个 GPU 时钟分支，再复读 CB；若仍是垃圾，就按 kgsl
     标准流程直接写自己的 context bank（不依赖读回基线）。
 
+## 旧 GPU 路径停用（2026-12-01）
+
+- `package/A650`：
+  - **仍在用**：`A650Gmu.c` / `A650GmuPower.c` / `A650GmuRegions.c`（kit 本体）。
+    新框架 `A650Power` 调 `A650GpuBringup`/`A650GmuClocksEnable`；M4 还要调
+    `A650GmuColdStart`/`A650GmuLoadAndStartHfi`；
+  - **已停用（不参与构建，文件保留作参考）**：`DaguA650Platform.cpp`（旧 level 1-3 流程）、
+    `DaguA650GmuEntry.c`；
+- `package/Adreno650`：8 个 stub 文件本来就是死代码（build 脚本注释写明），
+  已从构建中移除，文件保留作 M6/旧服务参考；
+- `board.toml` 删除旧参数 `dagu-adreno=18`、`dagu-a650=3`、`dagu-a650-stub=2`、
+  `dagu-a650-bp=99`；`DaguGpuStubs` 不再调用 `dagu_a650_gmu_run()`；
+- 构建验证：`kernel_args` 31→25；`kernel.macho` 中旧符号
+  `dagu_a650_gmu_run`/`DaguA650Platform`/`Adreno650` 全部消失，新入口
+  `dagu_gpu_m1_run`/`dagu_gpu_m2_run` 仍在。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
