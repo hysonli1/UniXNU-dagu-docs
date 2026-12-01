@@ -231,6 +231,20 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 实现文件：`package/Gpu/smmu/A650Smmu.{h,cpp}`；`A650Board::MakeSmmu` 已接真实实现。
 
+## 6.6 M4 A650GmuAdapter 接 kit（2026-12-01）
+
+| 项 | 状态 | 内容 |
+|---|---|---|
+| Probe | DONE | 校验 GMU/RSCC/PDC/GPU 窗口 + 固件非空，不写硬件 |
+| StartColdBoot | DONE（kit 调用） | 构造 `A650GmuConfig`（四区域 + IO 回调 + services）→ `A650GmuColdStart`；结果映射到 Result |
+| PowerGx | DONE（kit 调用） | `A650GmuPowerGx` |
+| LoadAndStartHfi | DONE（kit 调用） | `A650GmuLoadAndStartHfi` |
+| 拆分方法 | 占位 | kit 只有单片 cold start/HFI，拆分方法返回 Unsupported |
+| 内存 clean | 接口就绪 | `GpuMemory::Clean`；A650Memory 仍 Unsupported（真实冷启动到 clean 会失败，非假成功） |
+| 验证 | host + kernel build | mock 断言 `StartColdBoot`/`AttachMemory`；kernel build OK；**未上机** |
+
+未确认：`mach_absolute_time()` 在 arm64 XNU 的 tick 与 ns 比例（代码按 1:1 处理，需后续确认）。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；

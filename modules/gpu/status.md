@@ -252,6 +252,13 @@ A650GmuBuildStartup -> 0 ... PASS
 - `InitContext/Map` 仍 Unsupported；
 - host 测试与 kernel build 通过；未上机。
 
+## M4 A650GmuAdapter 接 kit（2026-12-01）
+
+- `Probe`：校验四窗口 + 固件；`StartColdBoot`/`LoadAndStartHfi`/`PowerGx` 直接调用 kit；
+- kit 是单片 cold start，拆分方法保持 Unsupported，不伪造阶段成功；
+- 加入 `GpuMemory::Clean` 接口；A650Memory 未实现，真实冷启动会停在 clean（诚实失败）；
+- host mock 断言 + kernel build 通过；未上机。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
