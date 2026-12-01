@@ -162,8 +162,16 @@ A650GmuBuildStartup -> 0 ... PASS
   （TTBR0 不对齐、MAIR 随机），且不同 boot 间有轻微变化；
 - 结论倾向：**GPU SMMU 的 GR1/CB 区在 NS 下不是正常可读状态**
   （TZ/secure 配置或 secure alias），M3 不能依赖 CB 读回基线；
-- 需要 ground truth：启动 Android，用 kgsl/debugfs 或 devmem 读同一组 SMMU 寄存器，
-  看 Linux 看到的 CBAR/CB/SMR 值，判断是“NS 不可读”还是“我们的映射/地址有问题”。
+- Android 基线采集（2026-12-01，已 root）：
+  - `arm-smmu 3da0000.kgsl-smmu: stream matching with 6 register groups`
+    → 确认 GPU SMMU 只有 **6 个 SMR group**（与 ID0 一致）；
+  - `IDR0.CTTW overridden by FW configuration` → SMMU 配置被 TZ 固件改过；
+  - kgsl 用 `subsys-pil-tz` 加载 `a650_zap`（PIL 认证后才 out of reset），
+    再加载 gmu/sqe 固件；这是 M5 的 TZ/PIL 路径证据；
+  - Android 内核**没有 debugfs**（`/proc/filesystems` 无 debugfs，mount 报 No such device），
+    也没有 `/dev/mem`，pstore 为空 → 标准接口拿不到 SMMU 原始寄存器；
+- 下一步改用 XNU 侧写测试：`SMR[5]` 写入 `0x84000000|0x7ff` 后读回、再恢复，
+  判断 NS 是否能写 SMMU（能写 → M3 可直接按 Linux 流程编程；不能写 → TZ/hyp 锁）。
 
 ## 结论
 
