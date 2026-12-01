@@ -43,6 +43,18 @@ A650GmuBuildStartup -> 0 ... PASS
 - 内核 glue（`DaguGpuStubs.cpp`）因 IOKit/XNU 自带 `UInt32` 等命名冲突，暂保留 `uint*_t`；
 - 用法见 `package/common/README.md`。
 
+## 类型规范收尾（2026-12-01）
+
+`package/Gpu` 逐个文件完成 `types.h` 命名替换：
+
+- 计数/索引/返回值：`UINT32/INT32`；
+- 长度/偏移：`BYTES`；
+- 字符串/日志缓冲：`CHAR8`；
+- 枚举底层：`UINT32/INT32`；
+- 唯一保留 `int/unsigned` 的位置：`A650Power` 的四个 kit ABI 回调
+  （`A650GpuIo` 函数指针签名），已加注释说明；
+- host 测试每步通过（最终 `gpu M0 host tests: ok` + HFN startup PASS）。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
