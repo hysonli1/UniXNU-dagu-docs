@@ -188,6 +188,23 @@ boot.img sha256 1f7e50d7d141e18feab2a4b64bff4f7a...
 
 真实实现仍受 M3/M4 静态事实和 S4/S6 阻断，保持 Unsupported。
 
+## 6.3 P3 Start A 进度（2026-12-01）
+
+| 项 | 状态 | 落地 |
+|---|---|---|
+| P3.1 电源拆分 | DONE（接口） | `GpuPower::CxGdscOn` / `GmuClocksOn`（默认委托 CxOn/ClocksOn，A650 后续可覆盖） |
+| P3.2 RSC/PDC | DONE（接口） | `Gmu::RscPdcInit` |
+| P3.3 TCM | DONE（接口） | `Gmu::DownloadTcm` |
+| P3.4 CM3 | DONE（接口） | `Gmu::BootCm3` |
+| P3.5 FW_INIT | DONE（接口） | `Gmu::WaitFwInit(100000us)` |
+| P3.6 SPTPRAC/HFI ctrl | DONE（接口） | `Gmu::SptpracEnable` + `HfiCtrlInit` |
+| P3.7 HFI 协议 | DONE（接口） | `Gmu::HfiProtocolStart` |
+| P3.8 OOB set | DONE（接口） | `Gmu::OobSet(true)` |
+| — | `GpuDevice::StartGmu()` | 顺序：CxGdscOn → GmuClocksOn → RscPdcInit → DownloadTcm → BootCm3 → WaitFwInit → SptpracEnable → HfiCtrlInit → HfiProtocolStart → OobSet(true) |
+| — | 验证 | host：顺序断言、FW_INIT 超时在 HFI/OOB 前停止；kernel build OK |
+
+真实 A650 实现仍占位 Unsupported（M4 事实/S4/S6 未齐）。
+
 ## 7. 下一步（第一批动作）
 
 1. P0.1–P0.7 架构修复（host 单测通过）；

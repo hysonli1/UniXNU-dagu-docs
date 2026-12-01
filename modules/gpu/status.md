@@ -237,6 +237,13 @@ A650GmuBuildStartup -> 0 ... PASS
 - `GpuDevice::Init()`：先 ProbeDevices，再按 firmware→domain→hfi→fault 顺序调用，不上电；
 - host 断言 Init 前拒绝、调用顺序、未上电；kernel build 通过；未上机。
 
+## P3 Start A 接口（2026-12-01）
+
+- `GpuPower` 拆分 `CxGdscOn`/`GmuClocksOn`；
+- `Gmu` 新增 RscPdcInit/DownloadTcm/BootCm3/WaitFwInit/SptpracEnable/HfiCtrlInit/HfiProtocolStart/OobSet；
+- `GpuDevice::StartGmu()` 严格执行 Linux start-A 顺序，FW_INIT 超时即停；
+- host 顺序/超时断言通过，kernel build 通过；未上机。
+
 ## 结论
 
 - GMU kit（`package/A650`）已具备完整冷启动代码与 host 测试，**真机只跑到 phase 69 超时**，且当前启动参数用的是 **stub 固件**（`dagu-a650-stub=2`），本来就到不了 `FW_INIT_RESULT=0x100`；
