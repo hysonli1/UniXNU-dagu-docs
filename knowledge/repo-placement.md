@@ -26,7 +26,7 @@
 | **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/build-native-ufs-dagu.py`） |
 | GPU（A650）移植与诊断 | `package/A650/`（`DaguA650Platform.cpp` 含全部探针） |
 | 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/build-gop-display-dagu.py` |
-| 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`、`DaguDebugLib`）、`package/BootLog.cpp` |
+| 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`、`DaguDebugLib`）、`package/common/bootlog/BootLog.cpp` |
 | 双系统分区工具 | `scripts/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
 | 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/tools/`（工具） |

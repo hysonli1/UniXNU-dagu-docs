@@ -1,0 +1,19 @@
+--- a/bsd/sys/msgbuf.h
++++ b/bsd/sys/msgbuf.h
+@@ -65,7 +65,15 @@
+ 
+ #include <sys/cdefs.h>
+ 
+-#define MAX_MSG_BSIZE   (1*1024*1024)
++/* dagu: 1 MiB -> 4 MiB. msgbuf=n is the only way in (bsd/kern/subr_log.c:841 parses it at
++ * STARTUP rank SECOND) and log_setsize() rejects anything above this at subr_log.c:609 with
++ * EINVAL, which subr_log.c:841 ignores -- so an oversized boot argument silently leaves the
++ * 128 KiB static default in place. Raising the cap only *permits* a larger boot argument; with
++ * no boot argument nothing changes. BootLog's persistent window (package/BootLog.cpp) does not
++ * depend on this at all: it drains the ring every 400 ms, so the msgbuf is only a 400 ms
++ * staging buffer. 4 MiB buys user-space dmesg/sysctl reads more history and lets the kernel
++ * survive a writer that stalls for ~30 minutes instead of ~7. */
++#define MAX_MSG_BSIZE   (4*1024*1024)
+ struct  msgbuf {
+ #define MSG_MAGIC       0x063061
+ 	int             msg_magic;

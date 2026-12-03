@@ -1,5 +1,8 @@
 # GPU 架构移植 Living Plan（2026-12-01）
 
+> **⚠️ 已被取代（2026-12-04）**：本文件是 2026-12-01 的移植计划，内容已过时。
+> 现行计划与进度以 `package/Gpu/PLAN.md` 为准；架构以 `package/Gpu/ARCHITECTURE.md` 为准。
+
 依据：三个对抗智能体的只读审查（kernel-flow / arch-critic / info-redteam）+
 五组静态事实文档 + `gpu-info-matrix.md`（红队修订版）。
 

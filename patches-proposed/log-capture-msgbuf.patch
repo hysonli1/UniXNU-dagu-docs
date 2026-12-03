@@ -1,0 +1,22 @@
+--- a/board.toml
++++ b/board.toml
+@@ -191,7 +191,18 @@
+                    # "serial" 值时 arm64 的 kdp_init 提前返回，跳过 serial KDP（kdp_udp.c:2268-2300）。
+                    "kdp_match_name=disabled",
+                    "native-ufs-root=1", "native-ufs-diagnostics=1", "log=1",
+-                   "msgbuf=1048576",
++                   # dagu-watch=1：BootLog 每 5 s 往 msgbuf 打一行 [dagu] beat。它本身是被
++                   # 持久化的普通日志行，所以「writer 最后一次被调度是什么时候」可以直接从
++                   # 窗口里读出来；没有它，安静的内核和死掉的 writer 在盘上长得一模一样
++                   # （BootLog.cpp 的 writer()；_work/reports/log-capture-analysis.md §5）。
++                   "dagu-watch=1",
++                   # msgbuf=4194304：4 MiB。**必须与 patches/xnu/dagu-msgbuf-cap.patch 一起
++                   # 上**：MAX_MSG_BSIZE 在 bsd/sys/msgbuf.h:68 是 1 MiB，subr_log.c:609 对
++                   # 超限值直接 EINVAL，而 subr_log.c:841 忽略返回值 ⇒ 只改这里不改内核会
++                   # 静默退回 128 KiB 的静态默认，比现在小 8 倍。
++                   # 这一项是保险，不是瓶颈修复：持久化覆盖由 BootLog 的 16 MiB 磁盘环决定，
++                   # 内核 msgbuf 只是两轮（400 ms）之间的中转站，1 MiB 早够用。
++                   "msgbuf=4194304",
+                    # gpu-addon=1：内核的 GPU addon 通道（arch/os 层 zzy-native-gpu-addon-mount.patch）。
+                    # payload 携带 <kernel>.gpuaddon（DarwinBoot → /chosen/memory-map/GpuAddon），内核把
+                    # 文件写进 Data 的 /private/var/ngpu，再把 addons/ 只读联合挂到 /System/Library/Extensions。

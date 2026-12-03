@@ -1,8 +1,19 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-11-30
+更新：2026-12-04
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
-焦点：**真机首启卡苹果 logo**（用户态已起、Data 卷写路径失败，见 `modules/bringup/status.md`）。刚做完日志分析，已生成一次性 `data-reset=1` 镜像；下一步按该镜像重启并复测 store/SpringBoard。
+
+**焦点（2026-12-04）：Adreno 650 GPU / Metal 接入 —— M3「设备建出后不崩」。**
+- 内核侧全链路已通（GMU 冷启动 → CP 自检 `0x5AFE1234` → fence → IOKit 发布 → ABI v2 → 隧道/mailbox → 插件连上）。
+- 插件已能**建出 Metal 设备**（打点 `0x6814 + 0x6802`），但 **backboardd 在 1.4~2.0 s 内崩溃**
+  （`Process[N] crashed: … Too many corpses`），因此 **`Submit` 从未发生**；
+  我们看到的 `clientClose` 是内核拆「死者连接」，不是客户端主动关闭。
+- **崩溃报告没有落盘**：Data 卷 `CrashReporter/` 里 100 份 stackshot（288）、34 份真实崩溃（309，全是 liveactivitiesd）、
+  **0 份 backboardd**；stackshot 中 backboardd 无一帧落在我们的 plugin/turnip 里。
+- 已排除（不要再追）：floor 拒绝、ABI 结构不一致、沙箱为主因、6 MiB 连续物理、"客户端放弃"。
+- **计划与进度（单一事实来源）**：[`../package/Gpu/PLAN.md`](../package/Gpu/PLAN.md)（§0 现状、§3 当前节点、§7 变更记录）
+- **架构与判据**：[`../package/Gpu/ARCHITECTURE.md`](../package/Gpu/ARCHITECTURE.md)
+- 模块状态：[`modules/gpu/status.md`](modules/gpu/status.md)（旧的 `modules/gpu/living-plan.md` 已过时，以 `PLAN.md` 为准）
 
 ## 路由
 
@@ -18,6 +29,8 @@
 | 官方 UniXNU 流程 | `knowledge/unixnu-official-flow.md` |
 | 环境/工具就绪状态 | `modules/env/status.md` |
 | 真机启动状态/卡点分析 | `modules/bringup/status.md`、`modules/bringup/notes.md` |
+| **GPU 计划与进度** | `../package/Gpu/PLAN.md` |
+| **GPU 架构与当前卡点** | `../package/Gpu/ARCHITECTURE.md`、`modules/gpu/status.md` |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md` |
 

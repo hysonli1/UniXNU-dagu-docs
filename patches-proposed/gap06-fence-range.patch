@@ -1,0 +1,22 @@
+--- a/package/Gpu/gmu/A650GmuColdStart.cpp	2026-12-04 02:45:02
++++ b/package/Gpu/gmu/A650GmuColdStart.cpp	2026-12-04 02:45:21
+@@ -73,8 +73,17 @@
+ constexpr UINT32 kAoFatal = 0x29u;           /* WDOG_BITE | HOST_AHB_BUS_ERROR | FENCE_ERR */
+ constexpr UINT32 kCm3Fatal = 0x00800000u;    /* A6XX_HFI_IRQ_MASK.CM3_FAULT */
+ constexpr UINT32 kRpmhCtrlVotes = 0x00000f11u;
+-/* a6xx_gmu.c:1024 GMU_FENCE_RANGE_MASK，vendor 二进制确认立即数 0x80A008A0。 */
+-constexpr UINT32 kFenceRange = (1u << 31) | (0xau << 18) | 0xa0u;
++/* AHB_FENCE_RANGE_0（窗口内 0x9311）写的是一个 **magic 值**：该寄存器没有公开位域
++ * —— msm 的 a6xx_reg.h:1112 只给偏移，mesa 的 a6xx_gmu.xml:235 也没有字段表。
++ * 两个上游给的立即数并不一致：
++ *   - 同 SoC 的 vendor kgsl：adreno_a6xx_gmu.c:1024 GMU_FENCE_RANGE_MASK
++ *     = (1u << 31) | ((0xA << 2) << 18) | 0x8A0 = 0x80A008A0
++ *     （中间域是 bit20 起的 0xA，**不是** bit18 起的 0xA0；低 12 位是 0x8A0）；
++ *   - mainline drm/msm：a6xx_gmu_fw_start 写 (1 << 31) | (0xa << 18) | (0xa0)
++ *     = 0x802800A0，正是本文件原来的值，真机上也跑通过（GAP-06）。
++ * 取 vendor 值：本板 GMU 固件来自 vendor 分支，本次审计的流程基准也是 vendor kgsl。
++ * 这是唯一一处"两个上游互相矛盾"的寄存器，改动必须单独一轮真机冷启动回归。 */
++constexpr UINT32 kFenceRange = (1u << 31) | ((0xau << 2) << 18) | 0x8a0u;   /* 0x80A008A0 */
+ constexpr UINT32 kItcmBase = 0x00000000u;
+ constexpr UINT32 kDtcmBase = 0x10004000u;
+ constexpr UINT32 kTcmBytes = 0x4000u;

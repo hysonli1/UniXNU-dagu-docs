@@ -1,0 +1,561 @@
+--- a/package/Gpu/include/GpuIrq.h
++++ b/package/Gpu/include/GpuIrq.h
+@@ -15,6 +15,9 @@
+     virtual Result Configure(const GpuPlatformData &data, BOOL request_only) = 0;
+     virtual Result FaultDetectInit() = 0;
+     virtual Result Enable() = 0;
++    /* 真正解开中断投递：Enable() 之后、引擎自检通过再调（Linux start 的
++     * irqctrl(1)）。默认无事可做，供不走 GIC 的实现忽略。 */
++    virtual Result Start() { return Result::Ok; }
+     virtual VOID Release() = 0;
+     /* 读一次中断状态寄存器并按位解码；无故障 Ok。GIC 未就位前用它。 */
+     virtual Result Poll(UINT32 *status_out) { (void)status_out; return Result::Unsupported; }
+--- a/package/Gpu/include/A650Regs.h
++++ b/package/Gpu/include/A650Regs.h
+@@ -28,6 +28,9 @@
+ constexpr UINT32 kCpSqeInstrBaseHi = 0x831;
+ constexpr UINT32 kCpHwFault        = 0x821;
+ constexpr UINT32 kCpIntStatus      = 0x823;
++/* CP 保护错误地址/位（a6xx_reg.h:57）：kgsl 在 CP 硬件错误回调里读它
++ * （adreno_a6xx.c:1191-1197 区域），我们只在 ISR 抓快照。 */
++constexpr UINT32 kCpProtectStatus  = 0x824;
+ constexpr UINT32 kCpAprivCntl      = 0x844;
+ constexpr UINT32 kCpRoqThresholds1 = 0x8c1;
+ constexpr UINT32 kCpRoqThresholds2 = 0x8c2;
+--- a/package/Gpu/irq/A650Irq.h
++++ b/package/Gpu/irq/A650Irq.h
+@@ -1,11 +1,21 @@
+ /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+-/* A650Irq: RBBM/CP 中断状态机（状态寄存器轮询版）。
++/* A650Irq: RBBM/CP 中断状态机（真中断 ISR + 线程侧轮询兜底）。
+  *
+- * 本端口还没有 GIC 驱动（`A650Board::MakeIrq()` 之前直接返回 nullptr，UFS 也是
+- * 纯轮询），而 DTS 里 GPU 中断是 `<0 300 4 0>` = SPI 300/level-high。所以这里先实现
+- * **不依赖中断控制器**的那一半：按 kernel 的 `A6XX_INT_MASK` 精确配置
+- * RBBM_INT_0_MASK，提供 Poll() 读状态并按位解码成故障、清 W1C。
+- * 等平台 GIC 打通后，只需在中断服务里调用 Poll()，其余逻辑不变。
++ * 中断线是 GIC SPI 300 / INTID 332 / level-high（DTB `interrupts = <0 300 4 0>`，
++ * sm8250.dtsi:75）。本内核已有 SPI 接线 API `armcpu_spi_attach`
++ * （tree/drivers/ArmCpu/ArmCpu.cpp:1319-1327），UFS 已在用（NativeUfs.cpp:1153），
++ * GPU 这边以前只是没接。接线后本类分三层：
++ *
++ *   1. ISR（primary interrupt context，EOI 之前）：读 0x201 → 写 0x37 ack →
++ *      记账/风暴防护/关 mask → thread_wakeup 唤醒 fence 等待者。
++ *      **ISR 里不打日志**：kprintf 会拿自旋锁并关中断
++ *      （pexpert/arm/pe_kprintf.c:118-127），可能和被它打断的日志者互锁。
++ *   2. Start()（线程上下文）：清掉上电/自检期间积的旧位，再解开 SPI mask。
++ *   3. Poll()（线程上下文诊断）：读一次状态并按位解码；不是 ISR 的替代品。
++ *
++ * 接线失败（GIC 未就绪/槽位满/被占用）不致命：Enable() 返回 Ok 并降级为轮询，
++ * 与 NativeUfs.cpp:1153 的"attach 失败就继续轮询"一致（GpuDevice::StartEngine
++ * 把 Enable() 的返回值当致命错误，见 core/GpuDevice.cpp:210-212）。
+  */
+ #ifndef DAGU_GPU_A650_IRQ_H
+ #define DAGU_GPU_A650_IRQ_H
+@@ -19,15 +29,26 @@
+     explicit A650Irq(GpuIo &io) : io_(io) {}
+     Result Configure(const GpuPlatformData &data, BOOL request_only) override;
+     Result FaultDetectInit() override;
++    /* 申请 SPI 并保持 masked（线由 armcpu 立刻使能，所以这里马上关掉）。 */
+     Result Enable() override;
++    /* 清旧状态 → 解开 mask，中断开始投递。 */
++    Result Start() override;
++    /* 先关 GIC 的线，再关 GPU 侧 mask。armcpu 没有 detach，handler 会活到
++     * 平台关闭，所以还必须把 ISR 目标置为 inactive。 */
+     VOID Release() override;
+ 
+-    /* 读一次状态并按位解码；无故障返回 Ok。W1C 清掉已报的位。 */
++    /* 线程上下文诊断：读一次状态并按位解码；无故障返回 Ok。 */
+     Result Poll(UINT32 *status_out) override;
+ 
++    BOOL Attached() const { return attached_; }
++    BOOL Masked() const { return masked_; }
++    UINT64 IrqCount() const;
++
+ private:
+     GpuIo &io_;
+     BOOL enabled_ = false;
++    BOOL attached_ = false;   /* SPI 注册成功 */
++    BOOL masked_ = false;     /* 当前被我们关着 */
+ };
+ 
+ } // namespace dagu_gpu
+--- a/package/Gpu/irq/A650Irq.cpp
++++ b/package/Gpu/irq/A650Irq.cpp
+@@ -1,11 +1,25 @@
+ /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+ /* Adapted from: vendor drivers/gpu/msm/adreno_a6xx.c (A6XX_INT_MASK /
+- * a6xx_irq_funcs[32]) 与 a6xx_reg.h 的中断位定义。只取"寄存器与位含义"；
+- * 中断投递在本端口尚无 GIC，故以状态轮询呈现。 */
++ * a6xx_irq_funcs[32]) 与 a6xx_reg.h 的中断位定义。只取"寄存器与位含义"。
++ * 中断投递是真 GIC SPI（armcpu_spi_attach），见 A650Irq.h 头注释的三层分工。 */
+ #include "A650Irq.h"
++#include "A650IrqShared.h"
+ #include "A650Regs.h"
+ #include "DebugUtil/DebugUtil.h"
+ 
++#ifdef DAGU_GPU_KERNEL
++#include <kern/thread.h>       /* current_thread / event_t */
++#include <kern/sched_prim.h>  /* thread_wakeup / thread_block */
++
++/* armcpu 的 SPI 接线 API（tree/drivers/ArmCpu/ArmCpu.cpp:1319-1327、1356-1363）。
++ * weak_import：内核里没有这份实现时这里解析成 0，靠 &函数 判空降级为轮询
++ * （与 NativeUfs.cpp:1033-1034 同一写法）。 */
++extern "C" IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *),
++                                     void *context, uint32_t *readback, uint64_t *router)
++    __attribute__((weak_import));
++extern "C" IOReturn armcpu_spi_mask(uint32_t intid, bool masked) __attribute__((weak_import));
++#endif
++
+ namespace dagu_gpu {
+ namespace {
+ 
+@@ -14,6 +28,7 @@
+ using regs::kRbbmIntClearCmd;
+ using regs::kCpIntStatus;
+ using regs::kCpHwFault;
++using regs::kCpProtectStatus;
+ 
+ /* a6xx 中断位（a6xx_reg.h:11-32） */
+ constexpr UINT32 kIntCpAhbError       = 1;
+@@ -54,16 +69,69 @@
+ constexpr UINT32 kCpVsdParityError  = 6;
+ constexpr UINT32 kCpIllegalInstr    = 7;
+ 
++/* GPU 中断号：GIC SPI 300 → INTID 32 + 300 = 332，level 触发（edge=false）。
++ *
++ * 取值来源（两条独立佐证，都不是猜的）：
++ *   - sm8250.dtsi:75  gpu 节点 `interrupts = <0 300 4 0>`（<type 0=SPI, 号=300,
++ *     4=level-high, 0=level>）；
++ *   - 参考实现 GpuProbe.cpp:1025 `armcpu_spi_attach(32 + 300, false, ...)`。
++ *
++ * 为什么不从 DTB 读：本仓 dts/dagu.dts 里 &gpu/&gmu/&gpu_smmu 仍然是
++ * status="disabled"（那里只有注释掉的启用行），而且 GPU 代码不是匹配 DT 节点的
++ * IOService —— 它是内核启动钩子直接调的（kernel/DaguGpuBringUpService.cpp →
++ * kernel/DaguGpuEntry.cpp:89-114），拿不到 IORegistry 的 interrupts 属性。
++ * 所以和 UFS 一样硬编码（NativeUfs.cpp:1035 `constexpr uint32_t kUfsIrq = 265 + 32;`）。 */
++constexpr UINT32 kGpuSpi    = 300;
++constexpr UINT32 kGpuIntId  = 32 + kGpuSpi;
++
++/* 同一个 status 连续这么多次（且不含 bit20 正常完成位）就认定中断风暴，关 mask。
++ * 门限取参考实现在同 SoC 上的实测值（GpuProbe.cpp:1012-1016）。 */
++constexpr UINT32 kIrqStormRepeat = 100000;
++
+ } // namespace
+ 
++namespace irq {
++
++/* ISR 与等待方共用的内核生命周期对象：见 A650IrqShared.h 的头注释。 */
++volatile UINT32 gFenceEvent = 0;
++volatile UINT32 gIrqCount = 0;
++volatile UINT32 gIrqSeen = 0;
++volatile UINT32 gIrqFenceWakes = 0;
++volatile UINT32 gIrqCpHwErrors = 0;
++volatile UINT32 gIrqHangs = 0;
++volatile UINT32 gIrqMasked = 0;
++volatile UINT32 gIrqCpInt = 0;
++volatile UINT32 gIrqCpHwFault = 0;
++volatile UINT32 gIrqCpProtect = 0;
++
++} // namespace irq
++
++namespace {
++
++/* ISR 的落点。绝不能指向 A650Irq：armcpu 的注册表没有 detach，handler 活到平台
++ * 关闭（ArmCpu.cpp:1329-1330 "Keep all handlers until platform shutdown"），而
++ * A650Irq 会被 GpuDevice::Stop() delete（core/GpuDevice.cpp:272）。 */
++struct A650IsrState {
++    GpuIo *io = nullptr;
++    volatile UINT32 active = 0;   /* Release() 之后置 0，残留派发直接返回 */
++    volatile UINT32 last = 0;     /* 上一次 status，用于风暴计数 */
++    volatile UINT32 repeat = 0;
++};
++A650IsrState gIsr;
++
++} // namespace
++
+ Result A650Irq::Configure(const GpuPlatformData &data, BOOL request_only)
+ {
+     if (!data.base[(UINT32)Window::Gpu]) return Result::Argument;
+-    /* request_only 语义来自 Linux probe：申请但保持关闭。这里没有中断控制器可
+-     * 申请，因此只把 GPU 侧掩码配好；等平台 GIC 就位后再补真正的 enable。 */
++    /* request_only 语义来自 Linux probe：申请但保持关闭。SPI 的申请已经搬到
++     * Enable()（那时 GIC 一定就绪），这里只把 GPU 侧掩码配好。
++     * 注意：本函数在 StartGmu 上电**之前**跑（DaguGpuEntry.cpp:97-106），
++     * "写掩码 + 读回"是否安全取决于 CX 域此时可访问——那是 GAP-13 的遗留项
++     * （FL-04 要求恢复 request_only 语义：probe 期不碰 GPU 寄存器），本补丁不动它。 */
+     io_.Write(Window::Gpu, kRbbmInt0Mask * 4, kA6xxIntMask);
+     io_.Barrier();
+-    LOG_S_INFO(TAG_GPU, "irq", "rbbm int mask=0x%x (request_only=%u, gic=absent)\n",
++    LOG_S_INFO(TAG_GPU, "irq", "rbbm int mask=0x%x (request_only=%u)\n",
+                (UINT32)io_.Read(Window::Gpu, kRbbmInt0Mask * 4), (UINT32)request_only);
+     return Result::Ok;
+ }
+@@ -85,21 +153,161 @@
+     return Result::Ok;
+ }
+ 
++#ifdef DAGU_GPU_KERNEL
++/* GIC SPI 的 handler：primary interrupt context，在 EOI 之前跑（ArmCpu.cpp:329
++ * "The handler runs in the primary interrupt context, before the EOI, and must
++ * clear a level source"）。所以只做"清源 + 记账 + 唤醒"，不分配、不加锁、不打印。 */
++void A650IrqIsr(void *)
++{
++    GpuIo *const io = gIsr.io;
++    if (!gIsr.active || io == nullptr) return;   /* Release() 之后残留的一次派发 */
++
++    const UINT32 status = io->Read(Window::Gpu, kRbbmInt0Status * 4);
++    /* ack 必须排在任何解码/唤醒之前：level-high 的线不掉，EOI 回去就是立刻重进。
++     * 顺序与 kgsl（adreno.c:701 → 710-711）和参考实现（GpuProbe.cpp:1010-1011）一致。 */
++    if (status) {
++        io->Write(Window::Gpu, kRbbmIntClearCmd * 4, status);
++        io->Barrier();
++    }
++
++    irq::gIrqCount = irq::gIrqCount + 1;
++    irq::gIrqSeen = irq::gIrqSeen | status;
++
++    /* 风暴防护：状态位一直清不掉（同值连续、且不是 bit20 的正常完成）→ 关 mask。
++     * 关掉之后 fence 等待者只能靠自己的超时收尾，这是有意的降级（Linux 在 hang
++     * 回调里也是先关 mask：adreno.c:608-616）。armcpu_spi_mask 明示可在 primary
++     * IRQ 上下文调用（ArmCpu.cpp:1355 "Usable from primary IRQ context"）。 */
++    gIsr.repeat = (status == gIsr.last && (status & kIntCpCacheFlushTs) == 0) ? gIsr.repeat + 1 : 0;
++    gIsr.last = status;
++    if (gIsr.repeat > kIrqStormRepeat) {
++        gIsr.repeat = 0;
++        irq::gIrqMasked = 1;
++        io->Write(Window::Gpu, kRbbmInt0Mask * 4, 0);
++        io->Barrier();
++        (void)armcpu_spi_mask(kGpuIntId, true);
++    }
++
++    /* bit20 CP_CACHE_FLUSH_TS = fence 落地：每个提交的 fence 包都带 IRQ 位。 */
++    if (status & kIntCpCacheFlushTs) irq::gIrqFenceWakes = irq::gIrqFenceWakes + 1;
++
++    /* bit9 CP_HW_ERROR：CP 侧错误位，快照三个只读状态寄存器供线程上下文解码。
++     * 与 kgsl 的 a6xx_cp_hw_err_callback 一致（adreno_a6xx.c:1172-1211 只读不写）。 */
++    if (status & kIntCpHwError) {
++        irq::gIrqCpHwErrors = irq::gIrqCpHwErrors + 1;
++        irq::gIrqCpInt = io->Read(Window::Gpu, kCpIntStatus * 4);
++        irq::gIrqCpHwFault = io->Read(Window::Gpu, kCpHwFault * 4);
++        irq::gIrqCpProtect = io->Read(Window::Gpu, kCpProtectStatus * 4);
++    }
++
++    /* bit23 RBBM_HANG_DETECT：门限由 A650Cp::HwInit 配（0x1f），触发即关 mask。 */
++    if (status & kIntRbbmHangDetect) {
++        irq::gIrqHangs = irq::gIrqHangs + 1;
++        irq::gIrqMasked = 1;
++        io->Write(Window::Gpu, kRbbmInt0Mask * 4, 0);
++        io->Barrier();
++        (void)armcpu_spi_mask(kGpuIntId, true);
++    }
++
++    /* 广播唤醒。fence 等待者用 assert_wait_timeout / thread_block 睡在自己的
++     * 1 ms 片上，这里一广播就立刻醒来复查 memptrs.fence（提交侧
++     * submit/A650Submit.cpp 的 FenceSleepOnce）。错误/挂死也唤醒，否则等待者只能
++     * 干等到超时才发现坏了（参考实现也是无条件唤醒，GpuProbe.cpp:1017）。 */
++    if (status) thread_wakeup((event_t)(uintptr_t)&irq::gFenceEvent);
++}
++#endif /* DAGU_GPU_KERNEL */
++
+ Result A650Irq::Enable()
+ {
+     enabled_ = true;
+-    LOG_S_INFO(TAG_GPU, "irq", "enabled (status-polled; SPI 300 waits for platform GIC)\n");
++#ifdef DAGU_GPU_KERNEL
++    if (attached_) return Result::Ok;
++    if (!&armcpu_spi_attach || !&armcpu_spi_mask) {
++        LOG_S_INFO(TAG_GPU, "irq", "spi helpers absent: status-polled fallback\n");
++        return Result::Ok;   /* 降级不致命，见 A650Irq.h 头注释 */
++    }
++    /* 先挂 handler 再立刻关 mask：attach 内部已经把线使能（ArmCpu.cpp:1309
++     * ISENABLER），而 0x201 里可能还留着上电前的旧位 —— 参考实现实测
++     * "secure-mode fence 留下的 CP_CACHE_FLUSH_TS 会在使能瞬间就触发一次"
++     * （GpuProbe.cpp:1019-1020）。 */
++    uint32_t readback = 0;
++    uint64_t router = ~0ull;
++    const IOReturn st = armcpu_spi_attach(kGpuIntId, false, A650IrqIsr, nullptr, &readback, &router);
++    if (st != kIOReturnSuccess) {
++        /* kIOReturnNotReady = GIC 还没起来（ArmCpu.cpp:1289 / :547）；
++         * kIOReturnExclusiveAccess = 这个 INTID 已被占用（:1294）；
++         * kIOReturnNoResources = 24 个 SPI 槽用完了（:331/:1296）。 */
++        LOG_S_ERROR(TAG_GPU, "irq", "armcpu_spi_attach(%u) failed: 0x%x, status-polled fallback\n",
++                    kGpuIntId, (UINT32)st);
++        return Result::Ok;
++    }
++    gIsr.io = &io_;
++    gIsr.last = 0;
++    gIsr.repeat = 0;
++    gIsr.active = 1;                       /* 先让 ISR 可用，再允许中断进来 */
++    (void)armcpu_spi_mask(kGpuIntId, true); /* attach 已放开线，这里收回来 */
++    attached_ = true;
++    masked_ = true;
++    LOG_S_INFO(TAG_GPU, "irq", "spi %u attached: readback=0x%x router=0x%llx (masked until Start)\n",
++               kGpuIntId, readback, (unsigned long long)router);
++#else
++    LOG_S_INFO(TAG_GPU, "irq", "host build: no interrupt controller, status-polled\n");
++#endif
+     return Result::Ok;
+ }
+ 
++Result A650Irq::Start()
++{
++    /* 把上电、CP 自检期间积下的位清干净再开线：否则第一帧就是一个"假中断"，
++     * 而假中断正是风暴计数的输入。0x37 是命令寄存器，写 0 位等于什么都不清。 */
++    const UINT32 stale = io_.Read(Window::Gpu, kRbbmInt0Status * 4);
++    if (stale) {
++        io_.Write(Window::Gpu, kRbbmIntClearCmd * 4, stale);
++        io_.Barrier();
++    }
++#ifdef DAGU_GPU_KERNEL
++    if (attached_ && masked_) {
++        if (!&armcpu_spi_mask) return Result::Ok;
++        const IOReturn st = armcpu_spi_mask(kGpuIntId, false);
++        if (st != kIOReturnSuccess) {
++            LOG_S_ERROR(TAG_GPU, "irq", "armcpu_spi_mask(%u,false) failed: 0x%x\n",
++                        kGpuIntId, (UINT32)st);
++            return Result::Unsupported;
++        }
++        masked_ = false;
++        LOG_S_INFO(TAG_GPU, "irq", "spi %u unmasked (drained=0x%x isr=%llu)\n",
++                   kGpuIntId, stale, (unsigned long long)irq::gIrqCount);
++    }
++#else
++    LOG_S_INFO(TAG_GPU, "irq", "start: drained=0x%x (no controller on host)\n", stale);
++#endif
++    return Result::Ok;
++}
++
+ VOID A650Irq::Release()
+ {
++#ifdef DAGU_GPU_KERNEL
++    /* 顺序不能反：先关 GIC 的线，再关 GPU 侧 mask。armcpu 没有 detach
++     * （ArmCpu.cpp:1329-1330），handler 会一直挂着，所以 active=0 之后 ISR 直接
++     * 返回 —— 这是"窗口被 Unmap 之后仍可能来一次派发"的唯一保险。
++     * 推论（写进 irq-design.md）：任何 Unmap GPU 窗口的路径都必须先走这里。 */
++    if (attached_ && &armcpu_spi_mask) {
++        (void)armcpu_spi_mask(kGpuIntId, true);
++    }
++    attached_ = false;
++    masked_ = true;
++    gIsr.active = 0;
++#endif
+     if (!enabled_) return;
+     io_.Write(Window::Gpu, kRbbmInt0Mask * 4, 0);
+     io_.Barrier();
+     enabled_ = false;
+ }
+ 
++UINT64 A650Irq::IrqCount() const
++{
++    return (UINT64)irq::gIrqCount;
++}
++
+ Result A650Irq::Poll(UINT32 *status_out)
+ {
+     const UINT32 status = io_.Read(Window::Gpu, kRbbmInt0Status * 4);
+--- a/package/Gpu/board/a650/A650Board.cpp
++++ b/package/Gpu/board/a650/A650Board.cpp
+@@ -45,7 +45,8 @@
+ GpuIrq *A650Board::MakeIrq() { return gIrq; }   /* 需先经 MakeIrq(io) 建好 */
+ GpuIrq *A650Board::MakeIrq(GpuIo &io)
+ {
+-    /* 本端口没有 GIC，"中断"以状态寄存器轮询呈现（见 irq/A650Irq.h）。 */
++    /* 中断后端：GIC SPI 300 的接线在 A650Irq::Enable() 里做（armcpu_spi_attach，
++     * 见 irq/A650Irq.h 头注释）；这里只建对象，不碰硬件。 */
+     gIrq = new A650Irq(io);
+     return gIrq;
+ }
+--- a/package/Gpu/core/GpuDevice.cpp
++++ b/package/Gpu/core/GpuDevice.cpp
+@@ -229,8 +229,17 @@
+         return r;
+     }
+ 
+-    /* 状态轮询：有故障位就报 Fault（GIC 未就位前的唯一手段）。 */
++    /* 引擎自检已经跑过一次 CACHE_FLUSH_TS（带 IRQ 位），现在才把 SPI 的 mask
++     * 解开：时机与参考实现一致（ring 活着之后才 attach，GpuProbe.cpp:1025 在第
++     * 140 步，publish 在第 150 步）。接线失败时 Start() 返回 Ok 并保持轮询。 */
+     if (irq_) {
++        r = irq_->Start();
++        LOG_S_INFO(TAG_GPU, "start", "irq start: result=%s\n", ResultName(r));
++        if (r != Result::Ok) return r;
++    }
++
++    /* 状态轮询：有故障位就报 Fault（线程上下文的那一份，和 ISR 的记账互补）。 */
++    if (irq_) {
+         UINT32 st = 0;
+         r = irq_->Poll(&st);
+         LOG_S_INFO(TAG_GPU, "start", "irq poll: result=%s status=0x%x\n",
+@@ -269,6 +278,10 @@
+ {
+     published_ = false;
+     probed_ = false;
++    /* 必须先断中断源再拆窗口：armcpu 的 handler 不会摘除（ArmCpu.cpp:1329-1330），
++     * Release() 负责关线并把 ISR 目标置空；原先这里直接 delete irq_，Release()
++     * 从来没人调过（io_ 随后在 :279 被删，挂着的 handler 会读已释放的窗口）。 */
++    if (irq_) irq_->Release();
+     delete irq_; irq_ = nullptr;
+     delete zap_; zap_ = nullptr;
+     delete cp_; cp_ = nullptr;
+--- a/package/Gpu/submit/A650Submit.cpp
++++ b/package/Gpu/submit/A650Submit.cpp
+@@ -8,6 +8,11 @@
+ #include "DebugUtil/DebugUtil.h"
+ #ifdef DAGU_GPU_KERNEL
+ #include <mach/mach_time.h>
++#include <mach/clock_types.h>   /* NSEC_PER_USEC（osfmk/mach/clock_types.h:84） */
++#include <kern/clock.h>         /* absolutetime_to_nanoseconds / nanoseconds_to_absolutetime */
++#include <kern/sched_prim.h>    /* assert_wait_timeout / thread_block / clear_wait */
++#include <kern/thread.h>        /* current_thread */
++#include "A650IrqShared.h"      /* irq::gFenceEvent：ISR 的唤醒令牌 */
+ #endif
+ 
+ namespace dagu_gpu {
+@@ -15,6 +20,34 @@
+ namespace {
+ using layout::kMemptrsIova;
+ using layout::kScratchIova;
++
++#ifdef DAGU_GPU_KERNEL
++/* 睡眠档：1 ms 一片。ISR 收到 bit20 会 thread_wakeup 广播，这一片立刻被打断，
++ * 所以它只是"没有人来唤醒时的兜底节拍"，不是轮询周期。
++ *
++ * 预算守恒：旧忙等是 kPollCount(1000) × kPollDelayUs(100µs) = 100 ms，这里换成
++ * 100 片 × 1 ms，仍是 100 ms 上限。 */
++constexpr UINT32 kFenceSleepUs     = 1000;
++constexpr UINT32 kFenceSleepSlices = (kPollCount * kPollDelayUs) / kFenceSleepUs;
++
++/* 睡一片，醒来复查 fence；返回 true 表示 fence 已到。
++ *
++ * 写法照 NativeUfs.cpp:1085-1094 的完成等待：
++ *   先把自己挂上事件（assert_wait_timeout），再复查条件，条件已满足就 clear_wait
++ *   取消等待 —— 这样"复查 → 真正睡下"之间的丢唤醒窗口被关掉。
++ * 事件令牌用 &irq::gFenceEvent 的地址（ISR 里 thread_wakeup 同一个地址）。 */
++bool FenceSleepOnce(const volatile UINT32 *fence, UINT32 seq, UINT32 slice_us)
++{
++    assert_wait_timeout((event_t)(uintptr_t)&irq::gFenceEvent, THREAD_UNINT,
++                        slice_us ? slice_us : 1u, NSEC_PER_USEC);
++    if (*fence >= seq) {
++        clear_wait(current_thread(), THREAD_AWAKENED);
++        return true;
++    }
++    thread_block(THREAD_CONTINUE_NULL);
++    return *fence >= seq;
++}
++#endif
+ } // namespace
+ 
+ Result A650Cp::SelfTest()
+@@ -90,6 +123,24 @@
+      * 比较必须是 >=：CP 每完成一次提交就把 memptrs.fence 抬高，后面又提交了新的
+      * 请求时，旧 fence 的精确值再也读不到（官方插件的 WaitFence 语义就是"至少到"）。 */
+     auto *mp = static_cast<volatile UINT32 *>(memptrs_.cpu);
++#ifdef DAGU_GPU_KERNEL
++    /* 睡眠等：ISR 的 thread_wakeup 立刻打断 1 ms 的片；中断关着（preemption
++     * 未开）时退回忙等一片，避免 assert_wait 在错误上下文里挂住。 */
++    for (UINT32 i = 0; i < kFenceSleepSlices; i++) {
++        if (mp[kFenceOffset / 4] >= seq) {
++            LOG_S_INFO(TAG_GPU, "cp", "fence %u seen after %u slices\n", seq, i + 1);
++            return Result::Ok;
++        }
++        if (!preemption_enabled()) {
++            io_.DelayUs(kPollDelayUs);
++            continue;
++        }
++        if (FenceSleepOnce(mp + kFenceOffset / 4, seq, kFenceSleepUs)) {
++            LOG_S_INFO(TAG_GPU, "cp", "fence %u seen (woken by irq, slice %u)\n", seq, i + 1);
++            return Result::Ok;
++        }
++    }
++#else
+     for (UINT32 i = 0; i < kPollCount; i++) {
+         if (mp[kFenceOffset / 4] >= seq) {
+             LOG_S_INFO(TAG_GPU, "cp", "fence %u seen after %u polls\n", seq, i + 1);
+@@ -97,6 +148,7 @@
+         }
+         io_.DelayUs(kPollDelayUs);
+     }
++#endif
+     LOG_S_ERROR(TAG_GPU, "cp", "fence %u not written (memptrs.fence=0x%x)\n",
+                 seq, (UINT32)mp[kFenceOffset / 4]);
+     return Result::Timeout;
+@@ -109,12 +161,33 @@
+         return mp[kFenceOffset / 4] >= seq ? Result::Ok : Result::Timeout;
+     }
+ #ifdef DAGU_GPU_KERNEL
+-    /* 用 CPU 纳秒时钟做截止时间；每次只睡 kPollDelayUs，和普通等待同一节奏。 */
+-    const UINT64 deadline = (mach_absolute_time() / 1000u) + timeout_ns;
++    /* 截止时间用 tick 表示：nanoseconds_to_absolutetime 是内核的角度换算
++     * （UFS 也这么用，NativeUfs.cpp:1066）。原来写 (mach_absolute_time()/1000)
++     * + timeout_ns，等于假设 1 tick = 1 ns，且 UINT64_MAX 时 deadline 回绕成
++     * 立即超时（cp-ring 审计 §4-2）。
++     * timeout_ns == UINT64_MAX 按"无限等待"处理（Turnip 的 vkQueueWaitIdle 语义），
++     * 不做换算，避免换算本身溢出。 */
++    const bool infinite = (timeout_ns == ~0ull);
++    UINT64 budget = 0;
++    if (!infinite) nanoseconds_to_absolutetime(timeout_ns, &budget);
++    const UINT64 start = mach_absolute_time();
+     for (;;) {
+         if (mp[kFenceOffset / 4] >= seq) return Result::Ok;
+-        if ((mach_absolute_time() / 1000u) >= deadline) return Result::Timeout;
+-        io_.DelayUs(kPollDelayUs);
++        const UINT64 now = mach_absolute_time();
++        const UINT64 used = now - start;
++        if (!infinite && used >= budget) return Result::Timeout;
++        if (!preemption_enabled()) {
++            io_.DelayUs(kPollDelayUs);
++            continue;
++        }
++        UINT32 slice = kFenceSleepUs;
++        if (!infinite) {
++            UINT64 left_ns = 0;
++            absolutetime_to_nanoseconds(budget - used, &left_ns);
++            const UINT64 left_us = left_ns / 1000u;
++            if (left_us < kFenceSleepUs) slice = left_us ? (UINT32)left_us : 1u;
++        }
++        if (FenceSleepOnce(mp + kFenceOffset / 4, seq, slice)) return Result::Ok;
+     }
+ #else
+     /* host：没有 mach 时钟，按轮询节奏折算次数（只用于测试，不追求精度）。 */
+--- a/package/Gpu/irq/A650IrqShared.h
++++ b/package/Gpu/irq/A650IrqShared.h
+@@ -0,0 +1,38 @@
++/* SPDX-License-Identifier: BSD-2-Clause-Patent */
++/* ISR ↔ 提交路径之间的事件令牌与记账。
++ *
++ * 为什么是自由函数 + 静态对象、而不是 A650Irq 的成员：
++ *   本内核的 SPI 注册表**没有 detach**，handler 一旦注册就活到平台关闭
++ *   （tree/drivers/ArmCpu/ArmCpu.cpp:1329-1330 "Keep all handlers until platform
++ *   shutdown"）。而 A650Irq 会被 GpuDevice::Stop() delete（core/GpuDevice.cpp:272），
++ *   随后的 io_ 也会被删（:279）。所以 ISR 只能引用内核生命周期的静态对象，绝不
++ *   解引用 A650Irq/GpuIo 的宿主对象。
++ *
++ * 本头文件不引任何 IOKit/kern 头：host 测试也编译 A650Irq.cpp 与 A650Submit.cpp
++ * （package/Gpu/tests/run-host-tests.sh:67），事件类型只在各自 TU 内部转换。 */
++#ifndef DAGU_GPU_A650_IRQ_SHARED_H
++#define DAGU_GPU_A650_IRQ_SHARED_H
++#include "GpuTypes.h"
++
++namespace dagu_gpu {
++namespace irq {
++
++/* 等待方把它的**地址**当事件令牌：assert_wait_timeout / thread_wakeup 用同一个
++ * 地址。定义为 A650Irq.cpp 里的 volatile UINT32。 */
++extern volatile UINT32 gFenceEvent;
++
++/* ISR 记账：只在 ISR 里写，线程上下文只读，不取锁（单写者 + volatile 足够做
++ * 诊断；真正需要顺序的地方只有 memptrs.fence 本身）。 */
++extern volatile UINT32 gIrqCount;       /* ISR 进入次数（对照 armcpu_spi_count） */
++extern volatile UINT32 gIrqSeen;        /* 累计 RBBM_INT_0_STATUS 位或 */
++extern volatile UINT32 gIrqFenceWakes;  /* bit20 CP_CACHE_FLUSH_TS 次数 */
++extern volatile UINT32 gIrqCpHwErrors;  /* bit9 CP_HW_ERROR 次数 */
++extern volatile UINT32 gIrqHangs;       /* bit23 RBBM_HANG_DETECT 次数 */
++extern volatile UINT32 gIrqMasked;      /* 1 = mask 已被 ISR 关掉（风暴/挂死） */
++extern volatile UINT32 gIrqCpInt;       /* bit9 时抓的 CP_INTERRUPT_STATUS(0x823) */
++extern volatile UINT32 gIrqCpHwFault;   /* bit9 时抓的 CP_HW_FAULT(0x821) */
++extern volatile UINT32 gIrqCpProtect;   /* bit9 时抓的 CP_PROTECT_STATUS(0x824) */
++
++} // namespace irq
++} // namespace dagu_gpu
++#endif

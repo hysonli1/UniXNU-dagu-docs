@@ -86,11 +86,30 @@ if [ "$skip_payload" -eq 0 ]; then
         echo "rebuild it with UniXNU/scripts/bundle-ipsw-trust.py from the three IPSW trust caches (see _work/knowledge/build-chain-2026-11-30.md)" >&2
         exit 1
     }
+    # GPU_ADDON: follow the reference flow — the payload carries the NGPUADD2 archive as
+    # <kernel>.gpuaddon (loaded as /chosen/memory-map/GpuAddon), and the plugin's CDHashes join the
+    # owner trust module so AMFI lets it run from owner Data.
+    if [ -n "${GPU_ADDON:-}" ]; then
+        [ -f "$GPU_ADDON" ] || { echo "GPU_ADDON not found: $GPU_ADDON" >&2; exit 1; }
+        OWNER_BUNDLE="$UNIXNU/build/adreno-metal-plugin/owner-trust.bundle"
+        extra=()
+        if [ -n "${GPU_EXTRA_CDHASH:-}" ]; then
+            for h in ${GPU_EXTRA_CDHASH}; do extra+=(--extra-cdhash "$h"); done
+        fi
+        python3 "$ROOT/scripts/build-dagu-owner-trust.py" \
+            --bundle "$BUNDLE" \
+            --trust "$UNIXNU/build/adreno-metal-plugin/trust.json" \
+            "${extra[@]}" \
+            "$OWNER_BUNDLE"
+        BUNDLE="$OWNER_BUNDLE"
+        echo "== payload carries GPU addon: $GPU_ADDON =="
+    fi
     echo "== payload (owner trust cache: $(basename "$BUNDLE")) =="
     [ -f "$DATA_SEED" ] || { echo "missing Data seed: $DATA_SEED" >&2; exit 1; }
     payload_cmd=(python3 ./unixnu build payload -D "$ROOT" --config "$ROOT/unixnu.local.toml" --out "$OUT"
                  --unique-chip-id "$UNIQUE_CHIP_ID" --owner-trust-cache "$BUNDLE"
                  --data-ramdisk "$DATA_SEED" --skip-setup)
+    [ -n "${GPU_ADDON:-}" ] && payload_cmd+=(--gpu-addon "$GPU_ADDON")
     for arg in ${EXTRA_KERNEL_ARGS:-}; do payload_cmd+=(--kernel-arg "$arg"); done
     [ -n "${EXTRA_KERNEL_ARGS:-}" ] && echo "== extra kernel args: ${EXTRA_KERNEL_ARGS} =="
     "${payload_cmd[@]}"

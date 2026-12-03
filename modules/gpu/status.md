@@ -1,7 +1,28 @@
-# gpu 状态（A650 / GMU）
+# gpu 状态（A650 / GMU / Metal）
 
-更新：2026-12-01 06:45
-范围：A650 GMU cold start、GPU 服务发布（`Adreno650GpuService`）、SMMU 上下文。**不含** AGX/Metal 用户态驱动（后续独立模块）。
+更新：2026-12-03
+
+> **架构与判据的单一事实来源已迁到 [`package/Gpu/ARCHITECTURE.md`](../../../package/Gpu/ARCHITECTURE.md)。**
+> 本文件只记"当前状态 + 下一步 + 本模块的坑"，架构描述不在两处重复维护。
+
+## 当前状态（2026-12-03）
+
+| 项 | 状态 |
+|---|---|
+| 窗口/电源/SMMU/GMU 冷启动/GX/CP/fence | ✅ 真机通过 |
+| IOKit 发布 + user client（**ABI v2 / 20 方法**）+ 隧道 + mailbox | ✅ 真机通过 |
+| `AGXAccelerator : IOAcceleratorES` 真继承，被 Metal 发现 | ✅ `matching IOAcceleratorES -> 1` |
+| addon 投递 + 两处挂载 + owner 信任包 | ✅ `extensions/daemons stage=5 status=0 files=10` |
+| 官方插件连接并取信息（`Query/GetDeviceInfo/SetPriority/GetTimestamp×2`） | ✅ 全部 `Success`、时钟递增 |
+| **`vkCreateDevice`** | ❌ **从未被调用**（无第二次 open、无 `CreateQueue`、无 `BoAlloc`） |
+| **当前阻塞** | metal2vulkan **runtime floor** 要求 `storageBuffer8BitAccess`；A650（a6xx_gen3）恒 false ⇒ 桥接层在 `Device::new` 之前拒绝 |
+
+**下一步（待用户决策）**：架构文档 §9.4 的方案 A（设备仓给 floor 加最小补丁）/ B（降 pin）/ C（上游 PR）。
+选 A 或 C 后才能继续；**内核侧此时没有可做的阻塞项**，可选的是 §11.1 的 GPU↔UFS P0 解耦。
+
+---
+
+## 历史（2026-12-01，以下内容保留作过程记录）
 
 ## 新增（2026-12-01）：P3 输入已用 host 测试验证
 

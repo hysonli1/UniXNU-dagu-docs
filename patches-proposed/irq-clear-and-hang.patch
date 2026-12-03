@@ -1,0 +1,135 @@
+--- a/package/Gpu/include/A650Regs.h
++++ b/package/Gpu/include/A650Regs.h
+@@ -36,9 +36,13 @@
+ 
+ /* ---- RBBM / 全局 ---- */
+ constexpr UINT32 kRbbmGbifHalt     = 0x016;
++constexpr UINT32 kRbbmInterfaceHangIntCntl = 0x01f;  /* A6XX_RBBM_INTERFACE_HANG_INT_CNTL（a6xx_reg.h:445） */
++/* **唯一的清位口**：把要清的状态位原样写进来（adreno.c:701-711、GpuProbe.cpp:1011）。 */
++constexpr UINT32 kRbbmIntClearCmd  = 0x037;   /* A6XX_RBBM_INT_CLEAR_CMD（a6xx_reg.h:446） */
+ constexpr UINT32 kRbbmInt0Mask     = 0x038;   /* A6XX_RBBM_INT_0_MASK */
+ constexpr UINT32 kRbbmStatus       = 0x210;
+-constexpr UINT32 kRbbmInt0Status   = 0x201;   /* A6XX_RBBM_INT_0_STATUS */
++/* **只读**：写它既不置位也不清位（kgsl 全树无写点，参考实现只读）。 */
++constexpr UINT32 kRbbmInt0Status   = 0x201;   /* A6XX_RBBM_INT_0_STATUS（a6xx_reg.h:123） */
+ constexpr UINT32 kGpuGbifHalt      = 0x3c45;
+ 
+ } // namespace regs
+--- a/package/Gpu/irq/A650Irq.cpp
++++ b/package/Gpu/irq/A650Irq.cpp
+@@ -11,6 +11,7 @@
+ 
+ using regs::kRbbmInt0Mask;
+ using regs::kRbbmInt0Status;
++using regs::kRbbmIntClearCmd;
+ using regs::kCpIntStatus;
+ using regs::kCpHwFault;
+ 
+@@ -69,10 +70,18 @@
+ 
+ Result A650Irq::FaultDetectInit()
+ {
+-    /* a6xx 的故障检测主要靠 RBBM hang detect；这里先只清状态，等 GIC 就位再按
+-     * kernel 的 HANG_INT_CNTL 配置门限。 */
+-    io_.Write(Window::Gpu, kRbbmInt0Status * 4, 0xffffffffu);   /* W1C */
+-    io_.Barrier();
++    /* a6xx 的故障检测靠 RBBM hang detect，而它的门限寄存器
++     * RBBM_INTERFACE_HANG_INT_CNTL(0x1f) **必须在上电之后**写：Linux 在
++     * a6xx_hw_init 里写（adreno_a6xx.c:565-566），对应到这里是
++     * A650Cp::HwInit（GX 已开，A650Cp.cpp "hw_init" 注释）。
++     *
++     * 这里原先写 RBBM_INT_0_STATUS(0x201) 当 W1C —— 该寄存器只读，写它既不清
++     * 位也挡不住下一次中断（kgsl 全树无写点，adreno.c:701 只读）。而且本函数在
++     * GpuDevice::Init 阶段调用，**早于** StartGmu 上电（DaguGpuEntry.cpp:97-106），
++     * 与"时钟未开时读寄存器会挂总线"（GpuDevice.cpp:26-27）自相矛盾。
++     * 因此本函数不再碰任何 GPU 寄存器。 */
++    LOG_S_INFO(TAG_GPU, "irq",
++               "fault detect: no pre-power register access; hang threshold is set in cp hw_init\n");
+     return Result::Ok;
+ }
+ 
+@@ -112,14 +121,19 @@
+                     (UINT32)((cp_int >> kCpAhbErrorBit) & 1u),
+                     (UINT32)((cp_int >> kCpVsdParityError) & 1u),
+                     (UINT32)((cp_int >> kCpIllegalInstr) & 1u));
+-        io_.Write(Window::Gpu, kRbbmInt0Status * 4, status);        /* W1C */
+-        io_.Write(Window::Gpu, kCpIntStatus * 4, 0xffffffffu);      /* W1C */
++        /* ack 走唯一的清位口 0x37（adreno.c:710-711、NativeAdrenoIrq.cpp:112-113）。
++         * Linux 对 AHB 位(bit1)单独延后清（adreno.c:734-737），因为它要等对应的
++         * AHB 从设备错误源先被清掉；我们没有那套逐位 handler，只清不全清就会让
++         * level 线一直高着 —— 这里整字清掉（参考实现 GpuProbe.cpp:1011 同样整字清）。
++         * CP_INTERRUPT_STATUS(0x823) 是只读寄存器：kgsl 只读（adreno_a6xx.c:1177）、
++         * 参考实现也只读（NativeAdrenoIrq.cpp:124），写它没有先例。 */
++        io_.Write(Window::Gpu, kRbbmIntClearCmd * 4, status);
+         io_.Barrier();
+         return Result::Fault;
+     }
+ 
+     /* 只有正常完成位（CP_RB / CACHE_FLUSH_TS）：清掉并返回 Ok。 */
+-    io_.Write(Window::Gpu, kRbbmInt0Status * 4, status);
++    io_.Write(Window::Gpu, kRbbmIntClearCmd * 4, status);
+     io_.Barrier();
+     return Result::Ok;
+ }
+--- a/package/Gpu/cp/A650Cp.cpp
++++ b/package/Gpu/cp/A650Cp.cpp
+@@ -36,6 +36,7 @@
+ using regs::kCpAprivCntl;
+ using regs::kRbbmInt0Mask;
+ using regs::kRbbmInt0Status;
++using regs::kRbbmInterfaceHangIntCntl;
+ using regs::kRbbmStatus;
+ using regs::kCpIntStatus;
+ using regs::kCpHwFault;
+@@ -66,6 +67,12 @@
+  * 曾错写成 0x03D0E242（多 6/14、少 7/8/28），与 irq/ 侧的掩码不一致；
+  * 现在两处都从 regs/ 的位定义推导，见 irq/A650Irq.cpp。 */
+ constexpr UINT32 kRbbmIntMaskA650   = 0x13D0E3C2u;
++/* 挂死检测门限：bit30 = enable，低 18 位 = hang_detect_cycles。本机芯片
++ * 0x06050002 对应 adreno_gpu_core_a650v2（adreno-gpulist.h:1249），其
++ * .hang_detect_cycles = 0x3ffff（adreno-gpulist.h:1273）；Linux 在 a6xx_hw_init
++ * 里写 (1 << 30) | hang_detect_cycles（adreno_a6xx.c:565-566）。
++ * 不配这一位，mask 里开着的 bit23(HANG_DETECT) 永远不会触发（门限默认 0）。 */
++constexpr UINT32 kHangDetectCycles  = 0x3ffffu;
+ 
+ } // namespace
+ 
+@@ -178,9 +185,15 @@
+     io_.Write(Window::Gpu, kCpAhbCntl * 4, 1);
+     io_.Write(Window::Gpu, kCpAprivCntl * 4, kCpAprivA650);
+     io_.Write(Window::Gpu, kRbbmInt0Mask * 4, kRbbmIntMaskA650);
++    /* 挂死检测门限必须与 mask 里的 bit23 配套：只开位不配门限 = 该位永不触发。 */
++    io_.Write(Window::Gpu, kRbbmInterfaceHangIntCntl * 4, (1u << 30) | kHangDetectCycles);
+     io_.Barrier();
+     LOG_S_INFO(TAG_GPU, "cp", "hw_init done: gbif=0 int_mask=0x%x apriv=0x%x\n",
+                kRbbmIntMaskA650, kCpAprivA650);
++    /* 回读校验（写后读是唯一能证明"寄存器真的落了"的证据；此时 GX 已开，读安全）。 */
++    LOG_S_INFO(TAG_GPU, "cp", "hw_init readback: int_mask=0x%x hang_int_cntl=0x%x\n",
++               (UINT32)io_.Read(Window::Gpu, kRbbmInt0Mask * 4),
++               (UINT32)io_.Read(Window::Gpu, kRbbmInterfaceHangIntCntl * 4));
+     return Result::Ok;
+ }
+ 
+--- a/package/Gpu/ring/A650Ring.cpp
++++ b/package/Gpu/ring/A650Ring.cpp
+@@ -15,6 +15,7 @@
+ using regs::kCpIntStatus;
+ using regs::kCpHwFault;
+ using regs::kRbbmInt0Status;
++using regs::kRbbmIntClearCmd;
+ using regs::kRbbmStatus;
+ using layout::kRingBytes;
+ } // namespace
+@@ -68,7 +69,11 @@
+                 (UINT32)((cb_fsynr0 >> 6) & 1u), (UINT32)((cb_fsynr0 >> 5) & 1u),
+                 (UINT32)((cb_fsynr0 >> 4) & 1u));
+     io_.Write(Window::Smmu, 0x8058, 0xffffffffu);   /* FSR 是 W1C */
+-    io_.Write(Window::Gpu, kCpIntStatus * 4, 0xffffffffu);  /* 清 CP 错误位，便于下次分辨 */
++    /* RBBM_INT_0_STATUS(0x201) 不能用写清，唯一清位口是 RBBM_INT_CLEAR_CMD(0x37)。
++     * 不在这里清，每个 fence 包带的 IRQ 位（kEventIrq）会永久粘在状态寄存器里，
++     * 接上 GIC 后电平不掉 → 中断风暴（参考 GpuProbe.cpp:1006-1011）。
++     * CP_INTERRUPT_STATUS(0x823) 只读，原先那行 0xffffffff 写没有先例，删掉。 */
++    if (rbbm_st) io_.Write(Window::Gpu, kRbbmIntClearCmd * 4, rbbm_st);
+     io_.Barrier();
+     return Result::Timeout;
+ }

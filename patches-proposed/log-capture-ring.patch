@@ -1,0 +1,709 @@
+--- a/package/BootLog.cpp
++++ b/package/BootLog.cpp
+@@ -1,10 +1,32 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
+-// BootLog minimal: persistent kernel message log on UFS.
+-// Writes msgbufp (the kernel message buffer dmesg reads) to the log window every 2 s;
+-// the panic path flushes the buffer with the panic text appended. The format matches
+-// sheng's read-sheng-log.py --decode (header v5, message area at blocks 1..32).
+-// Only the writer and the message stream are kept; text slots, export and diagnostics
+-// are not in this minimal version.
++// BootLog: persistent kernel message log on UFS.
++//
++// 两条持久流，都写在同一块 32 MiB 日志窗口里（NativeUfs.cpp 的 kLogReserveBlocks = 8192
++// 块，窗口位置 = unixnu 分区最后 32 MiB；pull-bootlog.py 的 dd skip 也是这个位置）：
++//
++//   1. msg 流（16 MiB，块 1..4096）：内核 msgbuf 的**增量**追加。每轮只写「自上次提交以来
++//      新增的字节」，不再每 400 ms 重抄一遍整个缓冲（旧版实测在 1 MiB 满时 ≈ 2.5 MB/s 的
++//      重复写）。覆盖容量由**磁盘区**决定：16 MiB ÷ 实测 2.2 KB/s ≈ 2 小时，与内核 msgbuf
++//      多大无关 —— 内核 msgbuf 只是两轮之间的中转站，400 ms 只产生 ~0.9 KiB。
++//
++//   2. gpu 流（8 MiB，块 4097..6144）：只留含 `GPU::` 的行（`[I GPU::…`/`[W GPU::…`/
++//      `[E GPU::…`/`[D GPU::…`/裸 `GPU::probe …`）。实测 GPU 行占总量 9.6%~54.1%，速率
++//      239 B/s（安静）~1 601 B/s（插件忙），所以 8 MiB 覆盖 ≈ 9.7 h ~ 1.5 h；同样 8 MiB 的
++//      全量流只能覆盖 ≈ 1 h ~ 37 min。
++//
++// 跨重启：新启动**不把 head 归零**，而是用 native_ufs_log_read 读回上一次的头部继续追加，
++// 并在流里写一行 boot 标记。因此「上一启动崩溃前最后几十秒」不会被新启动的头几轮覆盖 ——
++// 旧实现里这段只能靠「新启动写得少、旧尾巴还留在块尾」偶然存活，而现有解码器又不看它
++// （见 _work/reports/log-capture-analysis.md §1）。
++//
++// 判活：每轮先在头部写 state=7（本轮开始，带 uptime 与两路 head），写完再写 state=2。
++// 写盘卡死时盘上留下 state=7，直接给出「卡在哪一轮、当时的 uptime 与 head」。
++// 空闲时头部仍每 ≤5 s 刷新一次 uptime，所以「机器最后一次活着」不需要任何 boot arg。
++//
++// 头部版本 6：只在 v5 的逻辑尾部（偏移 164）之后追加字段，旧解码器读到 164 就停
++// （read-sheng-log.py 的 HEADER/EXPORT/EXPORT3/DIAG4/MSG5 偏移全部不变）。
++//
++// 16 KiB 内核栈：所有块缓冲都走 IOMallocAligned，任何函数都不把 4 KiB 缓冲放栈上。
+ #include <kern/startup.h>
+ #include <kern/thread.h>
+ #include <kern/clock.h>
+@@ -29,6 +51,7 @@
+ // The UFS log window primitives (NativeUfs.cpp). Weak: the writer must link even
+ // without them and refuse cleanly.
+ extern "C" int native_ufs_log_open(uint64_t *, uint64_t *, const char **) __attribute__((weak_import));
++extern "C" int native_ufs_log_read(uint64_t, uint32_t, void *) __attribute__((weak_import));
+ extern "C" int native_ufs_log_write(uint64_t, uint32_t, const void *) __attribute__((weak_import));
+ extern "C" int native_ufs_log_sync(void) __attribute__((weak_import));
+ extern "C" int native_ufs_log_panic(void) __attribute__((weak_import));
+@@ -39,16 +62,39 @@
+ 
+ enum {
+   LogBlock = 4096,
++  LogHeaderBlock = 0,
++  // Message stream: 16 MiB. 4096 blocks × 4 KiB ÷ 2.2 KB/s ≈ 2 h of continuous log.
+   LogMsgFirst = 1,
+-  LogMsgBlocks = 256,   // 1 MiB: MAX_MSG_BSIZE (bsd/sys/msgbuf.h:68) is the kernel cap;
+-                        // a larger msgbuf boot-arg is rejected with EINVAL and leaves the
+-                        // 128 KiB static default in place.
+-
+-  LogPeriodMs = 400,    // 1 MiB every round at 50 ms would be 20 MB/s of forced-unit writes;
+-                        // 400 ms keeps the media traffic the 32-block version had.
++  LogMsgBlocks = 4096,
++  // GPU-only stream: 8 MiB, right after the message stream. Measured 239 B/s when the plugin
++  // is quiet ⇒ ≈ 9.7 h; 1 601 B/s when it is busy ⇒ ≈ 1.5 h.
++  LogGpuFirst = LogMsgFirst + LogMsgBlocks,
++  LogGpuBlocks = 2048,
++  LogSlotFirst = LogGpuFirst + LogGpuBlocks,
++  LogSlotBlocks = 16,
++  LogPeriodMs = 400,
++  LogIdleHeaderSeconds = 5,     // idle rounds still refresh uptime_s: the window's liveness clock
+   LogMaxErrors = 3,
++  // Longest kernel log line seen on this board is 37 337 bytes; 8 KiB carries every GPU line
++  // whole (max 6 859 B seen) and lets an over-long line continue without losing its tail.
++  LogLineCarry = 8 * 1024,
++  // "GPU::" is the tag every Adreno/Metal driver line carries (package/Gpu writes
++  // "[I GPU::…"; GPU::probe lines carry no level letter).
++  LogGpuTagLen = 5,
+ };
+ 
++// state: what the reader should conclude about the boot that wrote the header.
++enum {
++  LogStateBlank = 0,
++  LogStateBoot = 1,       // boot started, nothing committed yet
++  LogStateRound = 2,      // last round committed
++  LogStateError = 3,      // writer gave up (3 consecutive write errors)
++  LogStatePanicEnter = 4, // panic entered, flush started (written before the payload)
++  LogStatePanic = 5,      // panic text appended
++  LogStatePanicText = 6,  // second-phase panic text appended
++  LogStateBusy = 7,       // a round started and did not commit: the writer is stuck inside UFS
++};
++
+ struct boot_log_header {
+   char magic[8];                 // "SHLOG001"
+   uint32_t version, header_bytes;
+@@ -61,13 +107,40 @@
+   uint32_t export_below;
+   uint32_t diag_first, diag_bytes;
+   uint32_t msg_mode, msg_resyncs, msg_head_lo, msg_head_hi;
++  // ---- version 6 (byte offset 164); append-only, never reorder or resize ----
++  uint32_t gpu_first, gpu_blocks, gpu_head_lo, gpu_head_hi;
++  uint32_t gpu_bytes, gpu_lines, gpu_resyncs, gpu_generation;
++  uint32_t msg_written_lo, msg_written_hi;
++  uint32_t boot_index, prev_boot_lo, prev_boot_hi;
++  uint32_t prev_state, prev_uptime_s, panic_attempts;
++  uint32_t sys_msg_bytes;        // the msgbuf the kernel actually got (boot-arg or static default)
+ };
+ 
++// One append-only ring in the window: `head` counts bytes ever appended (monotonic, kept
++// across boots), `fill` is how many bytes of the current block are already in `stage`.
++struct log_ring {
++  uint32_t first, blocks;
++  uint64_t head;
++  uint32_t fill;
++  uint8_t *stage;                // LogBlock bytes
++};
++
+ static int boot_log_started;
+-static uint8_t *boot_log_buffer;
+-static uint8_t *boot_log_panic_buffer;
++static uint8_t *boot_log_header_block;
++static uint8_t *boot_log_line;   // LogLineCarry bytes
++static uint32_t boot_log_line_len, boot_log_line_matched, boot_log_line_overflow;
++// dagu-log-gpu=0 turns the GPU-only channel off at runtime (the msg stream then carries
++// everything, at 10x less coverage). Absent means on: package/Gpu is the reason the log exists.
++static int boot_log_gpu_enabled = 1;
++static struct log_ring boot_log_msg = {LogMsgFirst, LogMsgBlocks, 0, 0, nullptr};
++static struct log_ring boot_log_gpu = {LogGpuFirst, LogGpuBlocks, 0, 0, nullptr};
+ static struct boot_log_header *volatile boot_log_live;
+ static volatile int boot_log_panicked;
++// The msgbuf cursor is global, not per-caller: boot_log_flush_now() (called from a spinning
++// thread, DebugUtil.cpp) and the writer both drain the same ring, and two independent cursors
++// would append the same bytes twice.
++static int boot_log_msgbuf_x, boot_log_msgbuf_size = -1;
++static volatile int boot_log_drain_busy;
+ /* The header is written last in every round ("Header last so the reader never trusts an
+  * incomplete round"), so it doubles as the round's commit record. It lives at file scope
+  * because boot_log_prepare/flush_now/mark_boot must be able to commit a round from any
+@@ -84,30 +157,175 @@
+   return t;
+ }
+ 
+-// The message buffer, oldest byte first, NUL-padded to LogMsgBlocks blocks; returns bytes copied.
+-static uint32_t copy_msgbuf(uint8_t *out) {
+-  memset(out, 0, LogMsgBlocks * LogBlock);
++static uint64_t log_freq(void) {
++  uint64_t f = 0;
++  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
++  return f ? f : 19200000;
++}
++
++static void set_head_lo_hi(uint64_t v, uint32_t *lo, uint32_t *hi) {
++  *lo = (uint32_t)(v & 0xffffffffu);
++  *hi = (uint32_t)(v >> 32);
++}
++
++static int drain_begin(void) {
++  return __sync_bool_compare_and_swap(&boot_log_drain_busy, 0, 1) ? 1 : 0;
++}
++
++static void drain_end(void) {
++  boot_log_drain_busy = 0;
++}
++
++// Copy the live struct into the block-sized header block and write that one block. The tail of
++// the block is zeroed in prepare, so a reader never sees a previous boot's fields.
++static int commit_header(void) {
++  struct boot_log_header *live = boot_log_live;
++  if (!live || !boot_log_header_block || !native_ufs_log_write) return 0;
++  memcpy(boot_log_header_block, live, sizeof *live);
++  return native_ufs_log_write(LogHeaderBlock, 1, boot_log_header_block) ? 1 : 0;
++}
++
++// Append len bytes to a ring and keep the disk in step: a full staging block goes out at once, a
++// partial one is written zero-padded. The bytes past `head` inside the last block are outside
++// the retained window, so zero-padding them is safe — and it costs one block per round instead
++// of re-copying the whole area.
++static int ring_append(struct log_ring *r, const uint8_t *src, uint32_t len) {
++  while (len) {
++    const uint32_t room = LogBlock - r->fill;
++    const uint32_t take = len < room ? len : room;
++    memcpy(r->stage + r->fill, src, take);
++    r->fill += take;
++    r->head += take;
++    src += take;
++    len -= take;
++    if (r->fill == LogBlock) {
++      const uint64_t at = (r->head - LogBlock) / LogBlock;
++      if (!native_ufs_log_write(r->first + (uint32_t)(at % r->blocks), 1, r->stage)) return 0;
++      r->fill = 0;
++    }
++  }
++  return 1;
++}
++
++static int ring_flush(struct log_ring *r) {
++  if (!r->fill) return 1;
++  const uint64_t at = (r->head - r->fill) / LogBlock;
++  memset(r->stage + r->fill, 0, LogBlock - r->fill);
++  return native_ufs_log_write(r->first + (uint32_t)(at % r->blocks), 1, r->stage) ? 1 : 0;
++}
++
++// ---- GPU line filter ----------------------------------------------------------------------
++// The stream is fed byte by byte; complete `GPU::` lines go to the GPU ring. A line longer than
++// the carry is emitted in pieces rather than dropped once its tag has been seen.
++static int boot_log_is_gpu_tag(const uint8_t *p, uint32_t n) {
++  static const char tag[LogGpuTagLen] = {'G', 'P', 'U', ':', ':'};
++  return n >= LogGpuTagLen && memcmp(p + n - LogGpuTagLen, tag, LogGpuTagLen) == 0;
++}
++
++static int line_emit(uint32_t len) {
++  struct boot_log_header *live = boot_log_live;
++  if (!boot_log_line_matched) return 1;
++  if (!ring_append(&boot_log_gpu, boot_log_line, len)) return 0;
++  if (live) live->gpu_lines++;
++  return 1;
++}
++
++static int line_put(uint8_t c) {
++  if (!boot_log_gpu_enabled) return 1;
++  if (boot_log_line_len == LogLineCarry) {
++    // hand out the piece we have and keep going: the tag, if any, was already seen
++    const int ok = line_emit(boot_log_line_len);
++    boot_log_line_len = 0;
++    boot_log_line_overflow++;
++    if (!ok) return 0;
++  }
++  boot_log_line[boot_log_line_len++] = c;
++  if (!boot_log_line_matched && boot_log_is_gpu_tag(boot_log_line, boot_log_line_len))
++    boot_log_line_matched = 1;
++  if (c == '\n') {
++    const int ok = line_emit(boot_log_line_len);
++    boot_log_line_len = 0;
++    boot_log_line_matched = 0;
++    return ok;
++  }
++  return 1;
++}
++
++// ---- message stream ----------------------------------------------------------------------
++static void publish_ring_stats(void) {
++  struct boot_log_header *live = boot_log_live;
++  if (!live) return;
++  const uint64_t msg_cap = (uint64_t)LogMsgBlocks * LogBlock;
++  const uint64_t gpu_cap = (uint64_t)LogGpuBlocks * LogBlock;
++  set_head_lo_hi(boot_log_msg.head, &live->msg_head_lo, &live->msg_head_hi);
++  set_head_lo_hi(boot_log_gpu.head, &live->gpu_head_lo, &live->gpu_head_hi);
++  live->msg_written_lo = live->msg_head_lo;
++  live->msg_written_hi = live->msg_head_hi;
++  live->gpu_bytes = (uint32_t)(boot_log_gpu.head < gpu_cap ? boot_log_gpu.head : gpu_cap);
++  live->msg_bytes = (uint32_t)(boot_log_msg.head < msg_cap ? boot_log_msg.head : msg_cap);
++}
++
++// Drain what the kernel ring collected since the last drain. Returns 0 on a write error.
++static int consume_msgbuf(uint32_t *consumed) {
++  *consumed = 0;
+   struct boot_log_msgbuf *m = msgbufp;
++  struct boot_log_header *live = boot_log_live;
+   if (!m || !m->msg_bufc || m->msg_size <= 0) return 0;
+-  int size = m->msg_size, x = m->msg_bufx;
+-  if (x < 0 || x >= size) x = 0;
+-  uint32_t n = 0;
+-  int i = size > (int)(LogMsgBlocks * LogBlock) ? size - (int)(LogMsgBlocks * LogBlock) : 0;
+-  for (; i < size && n < LogMsgBlocks * LogBlock; ++i) {
+-    char c = m->msg_bufc[(x + i) % size];
+-    if (c) out[n++] = (uint8_t)c;
++  const int size = m->msg_size, x = m->msg_bufx;
++  if (x < 0 || x >= size) return 0;
++  if (size != boot_log_msgbuf_size) {
++    // First observation, or the buffer was (re)sized under us. On the first observation the
++    // ring still holds everything this boot printed (it cannot have wrapped: 1 MiB at 2.2 KB/s
++    // lasts ~470 s and the writer starts in the first minute), so start at 0 and keep the early
++    // boot log. After a resize the stream order is unknown, so skip to the write pointer.
++    if (boot_log_msgbuf_size < 0) boot_log_msgbuf_x = 0;
++    else { boot_log_msgbuf_x = x; if (live) live->msg_resyncs++; }
++    boot_log_msgbuf_size = size;
+   }
+-  return n;
++  uint32_t delta = (uint32_t)((x - boot_log_msgbuf_x + size) % size);
++  if (delta > (uint32_t)size / 2) {
++    // More than half the ring in one period: a burst we cannot order. Do not guess.
++    if (live) live->msg_resyncs++;
++    delta = 0;
++  }
++  for (uint32_t i = 0; i < delta; i++) {
++    const uint8_t c = (uint8_t)m->msg_bufc[(boot_log_msgbuf_x + (int)i) % size];
++    if (!ring_append(&boot_log_msg, &c, 1)) { boot_log_msgbuf_x = x; return 0; }
++    if (!line_put(c)) { boot_log_msgbuf_x = x; return 0; }
++  }
++  boot_log_msgbuf_x = x;
++  *consumed = delta;
++  return 1;
+ }
+ 
++// Reattach a ring's staging block to the partially filled block on disk after a reboot.
++// Called only from boot_log_prepare, before the writer runs.
++static void restore_tail(struct log_ring *r) {
++  const uint32_t fill = (uint32_t)(r->head % LogBlock);
++  if (!fill) return;
++  const uint64_t at = r->head / LogBlock;
++  if (native_ufs_log_read && native_ufs_log_read(r->first + (uint32_t)(at % r->blocks), 1, r->stage))
++    r->fill = fill;
++  else
++    r->head += LogBlock - fill;   // cannot read it back: start a fresh block
++}
++
+ /* Open the window and initialise the header. Idempotent, safe from any thread context.
+  * Split out of writer() so a stuck thread can commit a round itself: with smp=0 and a
+  * `while(1) spins++` breakpoint there is no scheduling point, so the boot_log thread never
+  * runs and nothing this boot reaches the window. */
+ extern "C" int boot_log_prepare(void) {
+   if (boot_log_prepared && boot_log_live) return 1;
+-  if (!boot_log_buffer) boot_log_buffer = (uint8_t *)IOMallocAligned(LogMsgBlocks * LogBlock, LogBlock);
+-  if (!boot_log_buffer) return 0;
++  if (!boot_log_msg.stage) boot_log_msg.stage = (uint8_t *)IOMallocAligned(LogBlock, LogBlock);
++  if (!boot_log_gpu.stage) boot_log_gpu.stage = (uint8_t *)IOMallocAligned(LogBlock, LogBlock);
++  if (!boot_log_header_block) boot_log_header_block = (uint8_t *)IOMallocAligned(LogBlock, LogBlock);
++  if (!boot_log_line) boot_log_line = (uint8_t *)IOMallocAligned(LogLineCarry, LogBlock);
++  if (!boot_log_msg.stage || !boot_log_gpu.stage || !boot_log_header_block || !boot_log_line) return 0;
++  memset(boot_log_msg.stage, 0, LogBlock);
++  memset(boot_log_gpu.stage, 0, LogBlock);
++  memset(boot_log_header_block, 0, LogBlock);
++  boot_log_msg.fill = boot_log_gpu.fill = 0;
++  boot_log_line_len = boot_log_line_matched = boot_log_line_overflow = 0;
+   uint64_t first = 0, blocks = 0;
+   const char *why = "";
+   if (!native_ufs_log_open || !native_ufs_log_open(&first, &blocks, &why)) return 0;
+@@ -115,48 +333,87 @@
+   struct boot_log_header &h = boot_log_header_store;
+   memset(&h, 0, sizeof h);
+   memcpy(h.magic, "SHLOG001", 8);
+-  h.version = 5;
++  h.version = 6;
+   h.header_bytes = sizeof h;
+   h.boot_id = log_ticks();
+   h.first_lba = first;
+   h.window_blocks = (uint32_t)blocks;
+   h.msg_first = LogMsgFirst;
+   h.msg_blocks = LogMsgBlocks;
+-  h.slot_first = LogMsgFirst + LogMsgBlocks;
+-  h.slot_blocks = 16;
++  h.msg_mode = 1;                       // 1 = append-only stream ring, newest msg_head bytes
++  h.slot_first = LogSlotFirst;
++  h.slot_blocks = LogSlotBlocks;
+   h.slot_count = 0;
+-  h.msg_mode = 0;
++  h.gpu_first = LogGpuFirst;
++  h.gpu_blocks = LogGpuBlocks;
++  {
++    uint32_t off = 0;
++    if (PE_parse_boot_argn("dagu-log-gpu", &off, sizeof off) && !off) boot_log_gpu_enabled = 0;
++  }
++  h.sys_msg_bytes = msgbufp && msgbufp->msg_size > 0 ? (uint32_t)msgbufp->msg_size : 0;
+   boot_log_live = &h;
++  // Continue the stream where the previous boot left it instead of restarting at 0: that is what
++  // keeps a crashed boot's last minutes readable after the automatic reboot. A fresh window
++  // (all zeros) or an unreadable one falls through with head 0.
++  if (native_ufs_log_read && native_ufs_log_read(LogHeaderBlock, 1, boot_log_header_block) &&
++      memcmp(boot_log_header_block, "SHLOG001", 8) == 0) {
++    static struct boot_log_header prev;
++    memcpy(&prev, boot_log_header_block, sizeof prev);
++    if (prev.version >= 6 && prev.msg_mode == 1 && prev.msg_blocks == LogMsgBlocks &&
++        prev.gpu_blocks == LogGpuBlocks && prev.boot_id != h.boot_id) {
++      h.prev_boot_lo = (uint32_t)(prev.boot_id & 0xffffffffu);
++      h.prev_boot_hi = (uint32_t)(prev.boot_id >> 32);
++      h.prev_state = prev.state;
++      h.prev_uptime_s = prev.uptime_s;
++      h.panic_attempts = prev.panic_attempts;
++      h.boot_index = prev.boot_index + 1;
++      boot_log_msg.head = (uint64_t)prev.msg_head_lo | ((uint64_t)prev.msg_head_hi << 32);
++      boot_log_gpu.head = (uint64_t)prev.gpu_head_lo | ((uint64_t)prev.gpu_head_hi << 32);
++      // The partially filled block lives on disk; read it back so the next append rewrites it
++      // whole instead of zeroing bytes the reader still needs. Both rings need it: a ring whose
++      // head is mid-block and whose staging buffer is empty would write at the wrong block
++      // offset and leave zeros inside its own content.
++      restore_tail(&boot_log_msg);
++      restore_tail(&boot_log_gpu);
++    }
++    // Drop the previous boot's bytes past our struct: a reader must not see stale fields.
++    memset(boot_log_header_block + sizeof h, 0, LogBlock - sizeof h);
++  }
++  set_head_lo_hi(boot_log_msg.head, &h.msg_head_lo, &h.msg_head_hi);
++  set_head_lo_hi(boot_log_gpu.head, &h.gpu_head_lo, &h.gpu_head_hi);
+   boot_log_prepared = 1;
+   return 1;
+ }
+ 
++/* One round: drain the kernel ring into the message stream (and the GPU tag filter), flush the
++ * partial blocks, refresh the head fields. Returns 0 on a write error, and also returns 0 when
++ * another context is already draining (so the caller does not double-append). */
++extern "C" int boot_log_round(uint32_t *consumed) {
++  *consumed = 0;
++  if (!boot_log_prepare()) return 0;
++  struct boot_log_header *live = boot_log_live;
++  if (!live || !native_ufs_log_write || !native_ufs_log_sync) return 0;
++  if (!drain_begin()) return 0;
++  uint32_t n = 0;
++  int ok = consume_msgbuf(&n);
++  if (ok && n) ok = ring_flush(&boot_log_msg) && ring_flush(&boot_log_gpu);
++  publish_ring_stats();
++  drain_end();
++  *consumed = n;
++  return ok;
++}
++
+ /* Commit one round from the calling thread: message area, then the header, then a sync.
+- * Uses the panic path so it never waits on the host-lock the writer may hold, and it keeps
+- * the ordinary writer working afterwards (the buffer is shared but rewritten in full). */
++ * Uses the panic-capable path so it never waits on the host-lock the writer may hold, and it
++ * keeps the ordinary writer working afterwards. */
+ extern "C" int boot_log_flush_now(void) {
+-  if (!boot_log_panic_buffer) boot_log_panic_buffer =
+-      (uint8_t *)IOMallocAligned(LogMsgBlocks * LogBlock, LogBlock);
+-  if (!boot_log_panic_buffer) return 0;
+   if (!boot_log_prepare()) return 0;
+   struct boot_log_header *live = boot_log_live;
+   if (!live || !native_ufs_log_write || !native_ufs_log_sync) return 0;
+-  const uint32_t n = copy_msgbuf(boot_log_panic_buffer);
+-  const uint32_t msgBlocks = n ? (n + LogBlock - 1) / LogBlock : 0;
+-  int ok = 1;
+-  for (uint32_t at = 0; ok && at < msgBlocks;) {
+-    uint32_t chunk = msgBlocks - at;
+-    if (chunk > 32) chunk = 32;
+-    if (chunk > LogMsgBlocks - at) chunk = LogMsgBlocks - at;
+-    if (!native_ufs_log_write(LogMsgFirst + at, chunk,
+-                              boot_log_panic_buffer + (uint64_t)at * LogBlock)) ok = 0;
+-    at += chunk;
+-  }
+-  if (!ok) return 0;
+-  live->msg_bytes = n;
+-  live->rounds++;
+-  live->state = 2;
+-  if (!native_ufs_log_write(0, 1, live)) return 0;
++  uint32_t consumed = 0;
++  if (!boot_log_round(&consumed)) return 0;
++  live->state = LogStateRound;
++  if (!commit_header()) return 0;
+   return native_ufs_log_sync() ? 1 : 0;
+ }
+ 
+@@ -167,10 +424,20 @@
+   if (!boot_log_prepare() || !native_ufs_log_write) return;
+   struct boot_log_header *live = boot_log_live;
+   if (!live) return;
+-  live->state = 1;
++  live->state = LogStateBoot;
+   live->rounds = 0;
+-  live->msg_bytes = 0;
+-  (void)native_ufs_log_write(0, 1, live);
++  // A boot boundary inside the stream: after a panic reboot the reader sees this marker right
++  // after the last line the previous boot managed to persist.
++  {
++    char line[192];
++    const uint64_t prev = (uint64_t)live->prev_boot_lo | ((uint64_t)live->prev_boot_hi << 32);
++    const int len = snprintf(line, sizeof line,
++                             "\n[boot_log] === boot %u started; previous boot %llx state %u uptime %us ===\n",
++                             live->boot_index, (unsigned long long)prev,
++                             live->prev_state, live->prev_uptime_s);
++    if (len > 0) (void)ring_append(&boot_log_msg, (const uint8_t *)line, (uint32_t)len);
++  }
++  (void)commit_header();
+   (void)native_ufs_log_sync();
+ }
+ 
+@@ -186,14 +453,11 @@
+   struct boot_log_header &h = boot_log_header_store;
+   boot_log_state = 2;
+   uint32_t errors = 0;
+-  uint64_t f = 0;
+-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+-  if (!f) f = 19200000;
++  const uint64_t f = log_freq();
+   const uint64_t start = log_ticks();
+-  int lastBufx = -1, lastSize = -1;
+-  // dagu-watch=1: a heartbeat every five seconds. The writer only flushes when the ring changed,
+-  // so without one a boot that stops printing leaves the window frozen at its last line and there
+-  // is no way to tell a quiet kernel from a hung one.
++  uint32_t lastCommit = 0;
++  // dagu-watch=1: a heartbeat every five seconds. The heartbeat is an ordinary log line, so it
++  // also proves in the stream itself that the writer was scheduled.
+   uint32_t watch = 0;
+   (void)PE_parse_boot_argn("dagu-watch", &watch, sizeof watch);
+   uint64_t nextBeat = 0;
+@@ -201,40 +465,34 @@
+     if (boot_log_panicked) return;
+     const uint64_t began = log_ticks();
+     h.uptime_s = (uint32_t)((began - start) / f);
+-    h.rounds++;
+-    if (watch) {
+-      const uint64_t seconds = (began - start) / f;
+-      if (seconds >= nextBeat) {
+-        nextBeat = seconds + 5;
+-        IOLog("[dagu] beat t=%llu rounds=%u\n", (unsigned long long)seconds, h.rounds);
+-      }
++    if (watch && h.uptime_s >= nextBeat) {
++      nextBeat = h.uptime_s + 5;
++      IOLog("[dagu] beat t=%u rounds=%u\n", h.uptime_s, h.rounds);
+     }
+-    // Nothing was added to the ring since the last round, so the linear copy would be byte for byte
+-    // the same: skip the writes and the cache flush (the whole transcript shifts whenever a byte is
+-    // appended, so a changed buffer is always rewritten in full).
+     const int bufx = msgbufp ? msgbufp->msg_bufx : -1;
+     const int msize = msgbufp ? msgbufp->msg_size : -1;
+-    if (bufx == lastBufx && msize == lastSize) {IOSleep(LogPeriodMs); continue;}
+-    lastBufx = bufx;
+-    lastSize = msize;
+-    int ok = 1;
+-    // Message buffer: copy and write the blocks that carry bytes. 32 blocks (128 KiB) per call keeps
+-    // one transfer at the size the store has always handled; the round ends with one cache flush.
+-    uint32_t n = copy_msgbuf(boot_log_buffer);
+-    h.msg_bytes = n;
+-    const uint32_t msgBlocks = n ? (n + LogBlock - 1) / LogBlock : 0;
+-    for (uint32_t at = 0; ok && at < msgBlocks;) {
+-      uint32_t chunk = msgBlocks - at;
+-      if (chunk > 32) chunk = 32;
+-      if (chunk > LogMsgBlocks - at) chunk = LogMsgBlocks - at;
+-      if (!native_ufs_log_write(LogMsgFirst + at, chunk, boot_log_buffer + (uint64_t)at * LogBlock)) ok = 0;
+-      at += chunk;
++    // Nothing was added to the ring and the header was refreshed recently: skip the writes.
++    // Otherwise an idle kernel still moves uptime_s forward every LogIdleHeaderSeconds, which
++    // is what makes "when did this machine die" answerable from the window alone.
++    if (bufx == boot_log_msgbuf_x && msize == boot_log_msgbuf_size &&
++        h.uptime_s < lastCommit + LogIdleHeaderSeconds) {
++      IOSleep(LogPeriodMs);
++      continue;
+     }
++    // Phase 1: record on disk that a round started. If the write below wedges (the host lock is
++    // held by a dying thread, the media stalls) the window keeps state=7 with this uptime —
++    // the one fact the old implementation could never record.
++    h.state = LogStateBusy;
++    int ok = commit_header();
++    uint32_t consumed = 0;
++    if (ok) ok = boot_log_round(&consumed);
++    h.rounds++;
+     // Header last so the reader never trusts an incomplete round.
+-    h.state = ok ? 2 : 3;
++    h.state = ok ? LogStateRound : LogStateError;
+     h.write_errors = errors;
+-    if (ok && !native_ufs_log_write(0, 1, &h)) ok = 0;
++    if (ok && !commit_header()) ok = 0;
+     if (ok && !native_ufs_log_sync()) ok = 0;
++    lastCommit = h.uptime_s;
+     if (!ok) {
+       if (++errors >= LogMaxErrors) {boot_log_errors = errors; boot_log_state = 3; return;}
+     } else {
+@@ -244,9 +502,9 @@
+   }
+ }
+ 
+-// Called by the panic screen: the message buffer with the panic text appended, then a
+-// state-5 header. Only the first call writes; a panic before the writer opened its
+-// window writes nothing.
++// Called by the panic screen: the ordinary stream is drained (typically a few hundred bytes,
++// not a 1 MiB re-copy) and a marker appended. The attempt is written to the header FIRST, so a
++// flush that dies inside UFS still leaves "a panic was entered at T" on disk.
+ extern "C" void boot_log_panic_flush(void) {
+   static volatile int done;
+   if (done) return;
+@@ -255,38 +513,26 @@
+    * this point used to write nothing at all. Open the window here instead. */
+   if (!boot_log_live && !boot_log_prepare()) return;
+   struct boot_log_header *live = boot_log_live;
+-  if (!live || !boot_log_panic_buffer || !&native_ufs_log_panic || !native_ufs_log_panic()) return;
++  if (!live || !&native_ufs_log_panic || !native_ufs_log_panic()) return;
+   done = 1;
+   boot_log_panicked = 1;
+-  uint32_t n = copy_msgbuf(boot_log_panic_buffer);
+-  const uint32_t cap = LogMsgBlocks * LogBlock;
+-  // Append the panic state line so the decoder shows when the writer died.
++  live->panic_attempts++;
++  live->state = LogStatePanicEnter;
++  (void)commit_header();
++  (void)native_ufs_log_sync();
++  uint32_t consumed = 0;
++  (void)boot_log_round(&consumed);
+   {
+-    uint64_t f = 0;
+-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+-    if (!f) f = 19200000;
+     char line[200];
+-    int len = snprintf(line, sizeof line, "\n[boot_log] panic flush: round %u, uptime %us\n",
+-                       live->rounds, live->uptime_s);
+-    if (len > 0) {
+-      uint32_t l = (uint32_t)len;
+-      if (n > cap - l - 64) {uint32_t drop = n - (cap - l - 64); memmove(boot_log_panic_buffer, boot_log_panic_buffer + drop, n - drop); n -= drop;}
+-      memcpy(boot_log_panic_buffer + n, line, l);
+-      n += l;
+-    }
++    const int len = snprintf(line, sizeof line, "\n[boot_log] panic flush: round %u, uptime %us\n",
++                             live->rounds, live->uptime_s);
++    if (len > 0) (void)ring_append(&boot_log_msg, (const uint8_t *)line, (uint32_t)len);
+   }
+-  // Write the message area and the state-5 header.
+-  const uint32_t msgBlocks = n ? (n + LogBlock - 1) / LogBlock : 0;
+-  for (uint32_t at = 0; at < msgBlocks;) {
+-    uint32_t chunk = msgBlocks - at;
+-    if (chunk > LogMsgBlocks - at) chunk = LogMsgBlocks - at;
+-    native_ufs_log_write(LogMsgFirst + at, chunk, boot_log_panic_buffer + (uint64_t)at * LogBlock);
+-    at += chunk;
+-  }
+-  live->msg_bytes = n;
+-  live->state = 5;
+-  native_ufs_log_write(0, 1, live);
+-  native_ufs_log_sync();
++  (void)ring_flush(&boot_log_msg);
++  publish_ring_stats();
++  live->state = LogStatePanic;
++  (void)commit_header();
++  (void)native_ufs_log_sync();
+ }
+ 
+ // dagu: second flush, after the panic header, reason and backtrace have been written
+@@ -297,14 +543,13 @@
+ extern "C" void boot_log_panic_flush_text(int phase) {
+   static volatile int flushed;
+   struct boot_log_header *live = boot_log_live;
+-  if (!live || !boot_log_panic_buffer || !&native_ufs_log_panic) return;
++  if (!live || !&native_ufs_log_panic) return;
+   if (flushed && phase <= flushed) return;   // later phases overwrite earlier ones
+   if (!native_ufs_log_panic()) return;
+   flushed = phase;
+   boot_log_panicked = 1;
+-  const uint32_t cap = LogMsgBlocks * LogBlock;
+-  uint32_t n = copy_msgbuf(boot_log_panic_buffer);
+-  // The panic text channel: panic header, reason and the frame-pointer backtrace.
++  // The panic text channel: panic header, reason and the frame-pointer backtrace, appended to
++  // the same stream so it stays ordered with the last kernel lines.
+   const char *text = nullptr;
+   uint32_t textLen = 0;
+   if (debug_buf_base && debug_buf_ptr && debug_buf_ptr > debug_buf_base) {
+@@ -323,33 +568,15 @@
+   int ml = snprintf(mark, sizeof mark, "\n[boot_log] panic flush: phase %d, round %u, uptime %us\n",
+                     phase, live->rounds, live->uptime_s);
+   if (ml < 0) ml = 0;
+-  uint32_t extra = (uint32_t)hl + textLen + (uint32_t)ml;
+-  if (n + extra > cap) {
+-    uint32_t drop = n + extra - cap;
+-    if (drop > n) drop = n;
+-    memmove(boot_log_panic_buffer, boot_log_panic_buffer + drop, n - drop);
+-    n -= drop;
+-  }
+-  memcpy(boot_log_panic_buffer + n, head, (uint32_t)hl);
+-  n += (uint32_t)hl;
+-  if (textLen) {
+-    memcpy(boot_log_panic_buffer + n, text, textLen);
+-    n += textLen;
+-  }
+-  memcpy(boot_log_panic_buffer + n, mark, (uint32_t)ml);
+-  n += (uint32_t)ml;
+-  const uint32_t msgBlocks = n ? (n + LogBlock - 1) / LogBlock : 0;
+-  for (uint32_t at = 0; at < msgBlocks;) {
+-    uint32_t chunk = msgBlocks - at;
+-    if (chunk > LogMsgBlocks - at) chunk = LogMsgBlocks - at;
+-    native_ufs_log_write(LogMsgFirst + at, chunk, boot_log_panic_buffer + (uint64_t)at * LogBlock);
+-    at += chunk;
+-  }
+-  live->msg_bytes = n;
+-  live->state = 6;
++  (void)ring_append(&boot_log_msg, (const uint8_t *)head, (uint32_t)hl);
++  if (textLen) (void)ring_append(&boot_log_msg, (const uint8_t *)text, textLen);
++  (void)ring_append(&boot_log_msg, (const uint8_t *)mark, (uint32_t)ml);
++  (void)ring_flush(&boot_log_msg);
++  publish_ring_stats();
++  live->state = LogStatePanicText;
+   live->slots_written = (uint32_t)phase;
+-  native_ufs_log_write(0, 1, live);
+-  native_ufs_log_sync();
++  (void)commit_header();
++  (void)native_ufs_log_sync();
+ }
+ 
+ // Called by the board page's monitor once a second; starts the writer when log=1.
+@@ -360,10 +587,6 @@
+   uint32_t mode = 0;
+   if (!PE_parse_boot_argn("log", &mode, sizeof mode) || mode != 1) return;
+   if (!&native_ufs_log_open || !&native_ufs_log_write || !&native_ufs_log_sync) return;
+-  boot_log_buffer = (uint8_t *)IOMallocAligned(LogMsgBlocks * LogBlock, LogBlock);
+-  if (!boot_log_buffer) return;
+-  boot_log_panic_buffer = (uint8_t *)IOMallocAligned(LogMsgBlocks * LogBlock, LogBlock);
+-  if (!boot_log_panic_buffer) return;
+   thread_t thread;
+   if (kernel_thread_start(writer, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);
+ }
+--- a/package/NativeUfs-dagu/NativeUfs.cpp
++++ b/package/NativeUfs-dagu/NativeUfs.cpp
+@@ -1814,6 +1814,23 @@
+   return 1;
+ }
+ 
++// Read back a part of the log window. BootLog uses it on a new boot to learn where the previous
++// boot left the stream (package/BootLog.cpp) instead of restarting at offset 0 and overwriting
++// the window a crashed boot left behind. Polled like every other root-window read, so it works
++// after boot with interrupts masked.
++extern "C" int native_ufs_log_read (uint64_t rel, uint32_t blocks, void *dst)
++{
++  if (!gLogRegionBlocks || !dst || !blocks || rel >= gLogRegionBlocks || blocks > gLogRegionBlocks - rel) return 0;
++  while (blocks) {
++    uint32_t chunk = blocks > kDataMax / 4096 ? static_cast<uint32_t> (kDataMax / 4096) : blocks;
++    if (hostRead4k (0, gLogRegionFirst + rel, chunk, dst) != kIOReturnSuccess) return 0;
++    dst = static_cast<uint8_t *> (dst) + chunk * 4096ULL;
++    rel += chunk;
++    blocks -= chunk;
++  }
++  return 1;
++}
++
+ // The export region below the log window: its size in blocks once the log is open, else 0; writes at a block offset inside it.
+ extern "C" uint64_t native_ufs_export_blocks (void) { return gLogRegionBlocks ? kExportBlocks : 0; }
+ 

@@ -46,6 +46,9 @@ check_deps() {
 # === 单步构建 ===
 build_kernel() {
     echo "== ① kernel =="
+    # Finder leaves .DS_Store inside the corecrypto reference worktree; the archive
+    # rejects any untracked file there ("The crypto reference must stay immutable").
+    find "$OUT/../feeds" "$OUT/tree/refer" -name .DS_Store -delete 2>/dev/null || true
     # .config is only read by the build, never regenerated. If its inputs changed since
     # it was produced, compiling here would silently use the old CONFIG_* set.
     python3 "$SCRIPT_DIR/config-freshness.py" --device "$DEV_ROOT" --out "$OUT" || {

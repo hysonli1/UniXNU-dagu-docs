@@ -1,0 +1,47 @@
+--- a/package/Gpu/submit/A650Submit.cpp	2026-12-04 02:45:02
++++ b/package/Gpu/submit/A650Submit.cpp	2026-12-04 02:45:12
+@@ -8,6 +8,7 @@
+ #include "DebugUtil/DebugUtil.h"
+ #ifdef DAGU_GPU_KERNEL
+ #include <mach/mach_time.h>
++#include <kern/clock.h>                 /* absolutetime_to_nanoseconds()：tick→ns 的唯一正解 */
+ #endif
+ 
+ namespace dagu_gpu {
+@@ -108,17 +109,31 @@
+     if (!timeout_ns) {   /* 0 = 只轮询一次，不睡眠 */
+         return mp[kFenceOffset / 4] >= seq ? Result::Ok : Result::Timeout;
+     }
++    /* 上限钳制：timeout_ns 是客户端给的 u64，UINT64_MAX 表示"无限等"。
++     * 直接拿它和当前时间相加会 u64 回绕 → 立刻判超时（GAP-02），所以先封顶。
++     * 10 s 远大于任何一次正常提交（fence 正常是毫秒级），也不会让客户端线程
++     * 无限期占着 IOKit 调用不放。 */
++    constexpr UINT64 kMaxWaitNs = 10ull * 1000ull * 1000ull * 1000ull;
++    const UINT64 wait_ns = timeout_ns > kMaxWaitNs ? kMaxWaitNs : timeout_ns;
+ #ifdef DAGU_GPU_KERNEL
+-    /* 用 CPU 纳秒时钟做截止时间；每次只睡 kPollDelayUs，和普通等待同一节奏。 */
+-    const UINT64 deadline = (mach_absolute_time() / 1000u) + timeout_ns;
++    /* 用 CPU 纳秒时钟做截止时间；每次只睡 kPollDelayUs，和普通等待同一节奏。
++     * mach_absolute_time() 返回的是 timebase tick，**不是纳秒**：tick→ns 必须过
++     * absolutetime_to_nanoseconds()（本包 service/A650UserClient.cpp:246 已在用）。
++     * 旧代码的 `/1000u` 既不是换算，也把等待时间整体放大（1:1 timebase 下 1000 倍，
++     * 125/3 ns/tick 下 ~41667 倍），100 ms 的 fence 等待会变成数十秒到数十分钟。 */
++    UINT64 now_ns = 0;
++    absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
++    const UINT64 deadline = now_ns + wait_ns;
+     for (;;) {
+         if (mp[kFenceOffset / 4] >= seq) return Result::Ok;
+-        if ((mach_absolute_time() / 1000u) >= deadline) return Result::Timeout;
++        absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
++        if (now_ns >= deadline) return Result::Timeout;
+         io_.DelayUs(kPollDelayUs);
+     }
+ #else
+-    /* host：没有 mach 时钟，按轮询节奏折算次数（只用于测试，不追求精度）。 */
+-    const UINT64 rounds = timeout_ns / (UINT64)kPollDelayUs / 1000u + 1u;
++    /* host：没有 mach 时钟，按轮询节奏折算次数（只用于测试，不追求精度）。
++     * 用钳制后的 wait_ns：否则 UINT64_MAX 会折算成 ~1.8e13 轮，测试直接挂死。 */
++    const UINT64 rounds = wait_ns / (UINT64)kPollDelayUs / 1000u + 1u;
+     for (UINT64 i = 0; i < rounds; i++) {
+         if (mp[kFenceOffset / 4] >= seq) return Result::Ok;
+         io_.DelayUs(kPollDelayUs);

@@ -1,0 +1,22 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     '/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/UniXNU-dagu/_work/tools/gpu-user/gpu-user-test'
+relocations:
+  - { offset: 0x26, size: 0x8, addend: 0x0, symName: _main, symObjAddr: 0x0, symBinAddr: 0x100004000, symSize: 0x180C }
+  - { offset: 0x4D, size: 0x8, addend: 0x0, symName: _g_pass, symObjAddr: 0xEEBC, symBinAddr: 0x100010000, symSize: 0x0 }
+  - { offset: 0x69, size: 0x8, addend: 0x0, symName: _g_fail, symObjAddr: 0xEEC0, symBinAddr: 0x100010004, symSize: 0x0 }
+  - { offset: 0x72, size: 0x8, addend: 0x0, symName: _now_ns, symObjAddr: 0x180C, symBinAddr: 0x10000580C, symSize: 0x40 }
+  - { offset: 0x91, size: 0x8, addend: 0x0, symName: _now_ns.tb, symObjAddr: 0xEEC4, symBinAddr: 0x100010008, symSize: 0x0 }
+  - { offset: 0x100, size: 0x8, addend: 0x0, symName: _kMatchTries, symObjAddr: 0x3FD0, symBinAddr: 0x10000C170, symSize: 0x0 }
+  - { offset: 0x638, size: 0x8, addend: 0x0, symName: _main, symObjAddr: 0x0, symBinAddr: 0x100004000, symSize: 0x180C }
+  - { offset: 0x1743, size: 0x8, addend: 0x0, symName: _report, symObjAddr: 0x184C, symBinAddr: 0x10000584C, symSize: 0x134 }
+  - { offset: 0x1A77, size: 0x8, addend: 0x0, symName: _print_property, symObjAddr: 0x24C0, symBinAddr: 0x1000064C0, symSize: 0x1A8 }
+  - { offset: 0x1F24, size: 0x8, addend: 0x0, symName: _bo_alloc, symObjAddr: 0x1D30, symBinAddr: 0x100005D30, symSize: 0x298 }
+  - { offset: 0x20A6, size: 0x8, addend: 0x0, symName: _close_client, symObjAddr: 0x1AC8, symBinAddr: 0x100005AC8, symSize: 0x268 }
+  - { offset: 0x21EB, size: 0x8, addend: 0x0, symName: _bo_cpu_map, symObjAddr: 0x1FC8, symBinAddr: 0x100005FC8, symSize: 0x298 }
+  - { offset: 0x23B4, size: 0x8, addend: 0x0, symName: _map_memory, symObjAddr: 0x2260, symBinAddr: 0x100006260, symSize: 0x260 }
+  - { offset: 0x2511, size: 0x8, addend: 0x0, symName: _kr_name, symObjAddr: 0x1980, symBinAddr: 0x100005980, symSize: 0x148 }
+  - { offset: 0x2576, size: 0x8, addend: 0x0, symName: _unmap_memory, symObjAddr: 0x2668, symBinAddr: 0x100006668, symSize: 0x258 }
+  - { offset: 0x26A8, size: 0x8, addend: 0x0, symName: _bo_cpu_unmap, symObjAddr: 0x28C0, symBinAddr: 0x1000068C0, symSize: 0x1E8 }
+  - { offset: 0x27F4, size: 0x8, addend: 0x0, symName: _bo_free, symObjAddr: 0x2AA8, symBinAddr: 0x100006AA8, symSize: 0x244 }
+...

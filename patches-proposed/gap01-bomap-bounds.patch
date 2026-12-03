@@ -1,0 +1,29 @@
+--- a/package/Gpu/service/A650BoArena.cpp	2026-12-04 02:45:02
++++ b/package/Gpu/service/A650BoArena.cpp	2026-12-04 02:45:06
+@@ -132,8 +132,24 @@
+     if (!handle) DAGU_MAP_REFUSE("zero handle");
+     if (!(permissions & 1u)) DAGU_MAP_REFUSE("not readable");
+     if ((iova & (kPageSize - 1)) || !iova) DAGU_MAP_REFUSE("iova misaligned or zero");
+-    if (iova < WindowStart() || iova + entries_[HandleSlot(handle)].bytes >
+-                                WindowStart() + WindowBytes()) DAGU_MAP_REFUSE("outside va window");
++    /* **先解析句柄，再索引 entries_**：handle 是客户端给的 u64，HandleSlot()
++     * 只取低 32 位减 1，可以得到 0xFFFFFFFF。旧代码把这个值直接拿去索引
++     * entries_[kMaxBo = 128]（GAP-01），等于让客户端决定越界偏移。
++     * 判据与 Lookup/Free/Unmap 一致：整 64 位（含 generation）逐项比较，
++     * 既挡住越界，也挡住槽位复用后残留的悬空句柄。 */
++    UINT32 slot = kMaxBo;
++    for (UINT32 i = 0; i < kMaxBo; i++) {
++        if (entries_[i].handle == handle) { slot = i; break; }
++    }
++    if (slot == kMaxBo) DAGU_MAP_REFUSE("unknown handle");
++    const BYTES bo_bytes = entries_[slot].bytes;
++    /* 窗口用减法比较：iova 也是客户端给的 u64，`iova + bo_bytes` 会回绕
++     * （例如 iova = 0xFFFFFFFFFFFFF000），回绕后仍可能"落在窗口内"，于是
++     * 垃圾地址进了 MapUnpriv，建出一片乱页表（页表池 DoS）。减法不回绕。 */
++    if (iova < WindowStart()) DAGU_MAP_REFUSE("outside va window");
++    const UINT64 window_offset = iova - WindowStart();
++    if (window_offset >= WindowBytes() || bo_bytes > WindowBytes() - window_offset)
++        DAGU_MAP_REFUSE("outside va window");
+     /* 官方只定义 0/1 与 2/3；其它值视为错误，不静默取默认。 */
+     if (writeback > 1 || shareability < 2 || shareability > 3) DAGU_MAP_REFUSE("bad attribute");
+ 
