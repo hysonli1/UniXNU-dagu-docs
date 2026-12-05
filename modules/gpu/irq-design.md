@@ -16,15 +16,15 @@
 **必须先说这件事**，否则下面每个 `文件:行` 都对不上。
 
 - **code_fact**：已归档的 `irq-timer` 与 `cp-ring` 模块审计报告引用的是
-  **重构前**的 `package/Gpu/cp/A650Cp.cpp`（666 行）。当前 HEAD（`0271417 GPU driver bringup`）
+  **重构前**的 `package/Adreno650/cp/A650Cp.cpp`（666 行）。当前 HEAD（`0271417 GPU driver bringup`）
   已经把它拆成三层：`cp/A650Cp.cpp` 357 行（init/hw_init，无 fence 逻辑）、
-  `ring/A650Ring.cpp` 89 行（`RingSubmit`）、`submit/A650Submit.cpp` 213 行（fence/等待/时间戳/Status）。
+  `cp/A650Ring.cpp` 89 行（`RingSubmit`）、`cp/A650Submit.cpp` 213 行（fence/等待/时间戳/Status）。
 - 因此审计里的 `A650Cp.cpp:533 WaitFence`、`A650Cp.cpp:554 /1000`、`A650Cp.cpp:456 写 0x823`
-  **现在分别位于** `submit/A650Submit.cpp:87`（`WaitFence`）、`submit/A650Submit.cpp:113`（`/1000`）、
-  `ring/A650Ring.cpp:71`（写 0x823）。本文件一律给**当前 HEAD** 的行号，并在括号里注明审计出处。
-- **code_fact**：`package/Gpu/irq/A650Irq.{h,cpp}` 未变（127 行），审计行号仍然有效。
-- **inference**：两个补丁是打在**当前 HEAD** 上的；若重构继续推进（`cp/` + `ring/` + `submit/`
-  刚在 12-04 02:22 落地，见文件 mtime），`submit/A650Submit.cpp` 那个 hunk 需要重定位。
+  **现在分别位于** `cp/A650Submit.cpp:87`（`WaitFence`）、`cp/A650Submit.cpp:113`（`/1000`）、
+  `cp/A650Ring.cpp:71`（写 0x823）。本文件一律给**当前 HEAD** 的行号，并在括号里注明审计出处。
+- **code_fact**：`package/Adreno650/irq/A650Irq.{h,cpp}` 未变（127 行），审计行号仍然有效。
+- **inference**：两个补丁是打在**当前 HEAD** 上的；若重构继续推进（`cp/`（含 ring/submit）
+  刚在 12-04 02:22 落地，见文件 mtime），`cp/A650Submit.cpp` 那个 hunk 需要重定位。
 
 当前 HEAD 的相关文件与关键行（全部亲读）：
 
@@ -32,12 +32,12 @@
 |---|---|---|
 | `irq/A650Irq.cpp` | 63、74、89、96、102-103、115、116、122 | Configure 写 mask；**74 / 115 / 122 写 0x201 当 W1C**；**116 写 0x823**；Poll 读 0x201/0x823/0x821 |
 | `cp/A650Cp.cpp` | 168-185（HwInit）、180 | hw_init 写 int mask；**无 HANG_INT_CNTL** |
-| `ring/A650Ring.cpp` | 49-52、71 | 超时诊断读 4 个寄存器；**71 写 0x823 0xffffffff** |
-| `submit/A650Submit.cpp` | 68-85、87-104、105-127、113/116、80/187 | SubmitFence / WaitFence 忙等 / WaitFenceTimeout `mach_absolute_time()/1000` / 提交前清 fence |
+| `cp/A650Ring.cpp` | 49-52、71 | 超时诊断读 4 个寄存器；**71 写 0x823 0xffffffff** |
+| `cp/A650Submit.cpp` | 68-85、87-104、105-127、113/116、80/187 | SubmitFence / WaitFence 忙等 / WaitFenceTimeout `mach_absolute_time()/1000` / 提交前清 fence |
 | `core/GpuDevice.cpp` | 48、62、96、208-215、217、224、235、256、268-280 | MakeIrq、Configure(true)、FaultDetectInit、Enable、cp Init、SelfTest、Poll、Publish、Stop |
 | `include/A650Regs.h` | 29/30/39/41，无 0x37/0x824/0x1f | 寄存器偏移唯一来源（该文件 :6 自述） |
 | `irq/A650Irq.h` | 4-8 | 过时注释：「本端口还没有 GIC 驱动…UFS 也是纯轮询」 |
-| `board/a650/A650Board.cpp` | 48 | 过时注释：「本端口没有 GIC」 |
+| `board/A650Board.cpp` | 48 | 过时注释：「本端口没有 GIC」 |
 
 ---
 
@@ -166,7 +166,7 @@ if (gMode >= 11 && irq && publish()) { ... }                          // :1426  
    `DaguGpuBringUpService`（`IOProviderClass = IOResources`，`kernel/DaguGpuBringUpService.cpp:80/83/90`）
    → `dagu_gpu_bring_up()`（`kernel/DaguPlatformLateInit.cpp:37-45`）→ `dagu_gpu_start_run()`
    （`kernel/DaguGpuEntry.cpp:89-114`）。整条链**没有任何地方读 IORegistry / DT 的 `interrupts`**。
-4. **平台数据也是硬编码的**：`board/a650/A650PlatformData.cpp:22-45` 逐行写死 `base`/`bytes`
+4. **平台数据也是硬编码的**：`board/A650PlatformData.cpp:22-45` 逐行写死 `base`/`bytes`
    （注释 :22 "SM8250 DTS ranges, the same constants the kit uses"）。
 5. **参考实现同样硬编码**：`GpuProbe.cpp:1025` `armcpu_spi_attach(32 + 300, false, gpuIrq, nullptr, &readback, &router)`；
    注释 :1005-1006 写明 "DT kgsl_3d0_irq: SPI 300, level high = INTID 332"。
@@ -202,7 +202,7 @@ if (gMode >= 11 && irq && publish()) { ... }                          // :1426  
 剩下的位会让电平一直高着。所以：**整字清**（与参考实现 `GpuProbe.cpp:1011` 一致）。
 代价写清楚：`bit1` 若真的置位，我们在没有"清 AHB 错误源"实现的情况下会清掉它、
 失去"还在坏"的信号。可接受的理由：现在连故障上报都还没有（`A650Cp::Status` 恒 0，
-`submit/A650Submit.cpp:143-149`），先保证线能掉。
+`cp/A650Submit.cpp:143-149`），先保证线能掉。
 
 ### 3.2 位分类
 
@@ -210,7 +210,7 @@ if (gMode >= 11 && irq && publish()) { ... }                          // :1426  
 
 | 位 | 名字 | ISR 动作 | 依据 |
 |---|---|---|---|
-| 20 | `CP_CACHE_FLUSH_TS` | `gIrqFenceWakes++`，`thread_wakeup(&gFenceEvent)` 唤醒 fence 等待者 | `A650Irq.cpp:26`；fence 包就是 `CP_EVENT_WRITE(CACHE_FLUSH_TS\|IRQ)`（`A650Pm4.h:25-26`），由 `submit/A650Submit.cpp:74`（SubmitFence）与 `:181`（SubmitIbs）发出 |
+| 20 | `CP_CACHE_FLUSH_TS` | `gIrqFenceWakes++`，`thread_wakeup(&gFenceEvent)` 唤醒 fence 等待者 | `A650Irq.cpp:26`；fence 包就是 `CP_EVENT_WRITE(CACHE_FLUSH_TS\|IRQ)`（`A650Pm4.h:25-26`），由 `cp/A650Submit.cpp:74`（SubmitFence）与 `:181`（SubmitIbs）发出 |
 | 9 | `CP_HW_ERROR` | 读 `0x823`(CP_INTERRUPT_STATUS) / `0x821`(CP_HW_FAULT) / `0x824`(CP_PROTECT_STATUS) 存快照，计数 | `A650Irq.cpp:22`；kgsl `a6xx_cp_hw_err_callback` 正是读这三个（`adreno_a6xx.c:1177`、`:1190`、`:1195`），且**只读不写** |
 | 23 | `RBBM_HANG_DETECT` | 计数 + **关 mask**（写 `0x38=0` + `armcpu_spi_mask(332,true)`） | `A650Irq.cpp:28`；kgsl hang 回调先 `adreno_irqctrl(dev, 0)` 再报硬故障（`adreno.c:608-617`） |
 | 1,6,7,8,13,14,15,22,24,25,28 | AHB/ATB/GPC/CP_SW/IB/RB/UCHE/TSB 等 | 只累计到 `gIrqSeen` 位图；**不做逐位处理** | 逐位回调表 `a6xx_irq_funcs[32]`（`adreno_a6xx.c:1441-1475`）需要上下文恢复/hangcheck 支撑，属 GAP-36/后续 FL，见 §8.3 |
@@ -246,11 +246,11 @@ if (gMode >= 11 && irq && publish()) { ... }                          // :1426  
 
 ### 4.1 现在是什么
 
-- **code_fact**：`WaitFence`（`submit/A650Submit.cpp:87-104`）与 `WaitFenceTimeout`（:105-127）
+- **code_fact**：`WaitFence`（`cp/A650Submit.cpp:87-104`）与 `WaitFenceTimeout`（:105-127）
   都是 `io_.DelayUs(kPollDelayUs)` 忙等；`kPollCount=1000`、`kPollDelayUs=100`（`cp/A650Pm4.h:29-30`）
-  → 固定 100 ms 上限。`DelayUs` 实现是 `IODelay(microseconds)`（`board/a650/A650KernelIo.cpp:49-52`）。
+  → 固定 100 ms 上限。`DelayUs` 实现是 `IODelay(microseconds)`（`board/A650KernelIo.cpp:49-52`）。
 - **code_fact**：fence 完成判据是 CP 写 `memptrs+4`、CPU 读它（`A650Pm4.h:27` `kFenceOffset=4`；
-  读点在 `submit/A650Submit.cpp:94/109/115`）。
+  读点在 `cp/A650Submit.cpp:94/109/115`）。
 - **code_fact**：`WaitFenceTimeout` 的截止时间用 `mach_absolute_time() / 1000u` 当纳秒（:113、:116）——
   单位错误 + `UINT64_MAX` 时 deadline 回绕（审计 cp-ring §4-2，P0）。**补丁草案顺手修掉**
   （改 `nanoseconds_to_absolutetime` / `absolutetime_to_nanoseconds`；声明在
@@ -283,7 +283,7 @@ UFS 的完成等待是这套模式（行号全部 code_fact）：
 **GPU 侧对应实现（补丁草案 `irq-attach.patch`）**：
 
 ```cpp
-/* submit/A650Submit.cpp，kernel 构建 */
+/* cp/A650Submit.cpp，kernel 构建 */
 constexpr UINT32 kFenceSleepUs     = 1000;                                    /* 1 ms 一片 */
 constexpr UINT32 kFenceSleepSlices = (kPollCount * kPollDelayUs) / kFenceSleepUs; /* 预算守恒：100 片 = 100 ms */
 
@@ -349,9 +349,9 @@ bool FenceSleepOnce(const volatile UINT32 *fence, UINT32 seq, UINT32 slice_us)
 
 ## 6. 需要新增的寄存器偏移，加到哪里
 
-**答案：`package/Gpu/include/A650Regs.h`**。理由（code_fact）：该文件 :6 自述
+**答案：`package/Adreno650/include/A650Regs.h`**。理由（code_fact）：该文件 :6 自述
 "现在所有 GPU 侧寄存器偏移只在本文件定义，且每个值都标注来源"，且
-`cp/A650Cp.cpp:21`、`irq/A650Irq.cpp:12-15`、`ring/A650Ring.cpp:13-18` 都 `using regs::...`。
+`cp/A650Cp.cpp:21`、`irq/A650Irq.cpp:12-15`、`cp/A650Ring.cpp:13-18` 都 `using regs::...`。
 
 | 偏移 | 名字 | 用在哪 | 来源 |
 |---|---|---|---|
@@ -383,7 +383,7 @@ bool FenceSleepOnce(const volatile UINT32 *fence, UINT32 seq, UINT32 slice_us)
 | `include/A650Regs.h` | 新增 `kRbbmInterfaceHangIntCntl(0x1f)`、`kRbbmIntClearCmd(0x37)`；把 `0x201` 的注释改成"只读，写它不清位" |
 | `irq/A650Irq.cpp` | ① `FaultDetectInit` 不再写 `0x201`（整个函数不碰寄存器，见 §5.2）；② `Poll()` 错误路径与正常路径的 ack 由 `0x201` 改 `0x37`；③ **删掉** `0x823 = 0xffffffff`（kgsl/参考都只读不写） |
 | `cp/A650Cp.cpp` | `HwInit` 补写 `0x1f = (1<<30) \| 0x3ffff`；新增 `kHangDetectCycles = 0x3ffff` 常量 + 写后回读日志（FL-04 的验收项就是"寄存器 dump 确认 0x1f 写入"） |
-| `ring/A650Ring.cpp` | 超时诊断里删掉 `0x823=0xffffffff`，改为**用 `0x37` 清掉读到的 `0x201`**（顺带解掉 GAP-36 的"状态位永久累积"） |
+| `cp/A650Ring.cpp` | 超时诊断里删掉 `0x823=0xffffffff`，改为**用 `0x37` 清掉读到的 `0x201`**（顺带解掉 GAP-36 的"状态位永久累积"） |
 
 **为什么这批能立刻落地**：改的全是"读状态 / 写命令寄存器"，与有没有 GIC 无关；
 在轮询路径上同样正确（今天唯一一次 `Poll()` 也会因此从"清不掉"变成"清得掉"）。
@@ -400,9 +400,9 @@ bool FenceSleepOnce(const volatile UINT32 *fence, UINT32 seq, UINT32 slice_us)
 | `irq/A650IrqShared.h`（**新文件**） | ISR ↔ 提交路径的共享：`gFenceEvent` 令牌 + `gIrqCount/gIrqSeen/gIrqFenceWakes/gIrqCpHwErrors/gIrqHangs/gIrqMasked/gIrqCpInt/gIrqCpHwFault/gIrqCpProtect`。不引 IOKit/kern 头（host 也编译这两个 TU） |
 | `irq/A650Irq.h` | 头注释重写（真中断三层：ISR / Start / Poll）；新增 `Start()`、`Attached()`、`Masked()`、`IrqCount()`，成员 `attached_`/`masked_` |
 | `irq/A650Irq.cpp` | ① weak_import `armcpu_spi_attach`/`armcpu_spi_mask`（照 `NativeUfs.cpp:1033-1034`）；② `kGpuSpi=300`/`kGpuIntId=332`/`kIrqStormRepeat=100000`；③ 静态 `A650IsrState` + `A650IrqIsr`（§3、§5）；④ `Enable()` 接线并立刻 mask、失败返回 Ok 降级；⑤ `Start()` drain + unmask；⑥ `Release()` 先关线再置 inactive 再关 GPU mask |
-| `board/a650/A650Board.cpp` | 修掉"本端口没有 GIC"的过时注释 |
+| `board/A650Board.cpp` | 修掉"本端口没有 GIC"的过时注释 |
 | `core/GpuDevice.cpp` | ① `SelfTest` 之后调 `irq_->Start()`；② `Stop()` 开头补 `if (irq_) irq_->Release();`（**现在 `Release()` 从来没人调用**，`io_` 在 :279 被删而 handler 还挂着） |
-| `submit/A650Submit.cpp` | `WaitFence` / `WaitFenceTimeout` 改睡眠（§4.3）；顺带修 `/1000` 单位错误与 `UINT64_MAX` 回绕（`infinite` 分支） |
+| `cp/A650Submit.cpp` | `WaitFence` / `WaitFenceTimeout` 改睡眠（§4.3）；顺带修 `/1000` 单位错误与 `UINT64_MAX` 回绕（`infinite` 分支） |
 
 **为什么 ISR 目标不是 `this`（重要）**：`armcpu` 没有 detach（§1.2），
 `GpuDevice::Stop()` 会 `delete irq_`（`core/GpuDevice.cpp:272`）、随后 `delete io_`（:279）。
@@ -421,13 +421,13 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
 | 组合（先后） | 结果 |
 |---|---|
 | `gap02-waitfence-time.patch` → `irq-clear-and-hang.patch` | **OK** |
-| `gap02-waitfence-time.patch` → `irq-clear-and-hang.patch` → `irq-attach.patch` | **冲突**：`error: patch failed: package/Gpu/submit/A650Submit.cpp:8` |
+| `gap02-waitfence-time.patch` → `irq-clear-and-hang.patch` → `irq-attach.patch` | **冲突**：`error: patch failed: package/Adreno650/cp/A650Submit.cpp:8` |
 | `hwcg.patch` → `irq-clear-and-hang.patch` → `irq-attach.patch` | **OK**（`hwcg` 只动 `cp/A650Cp.cpp` 的 include 与 `HwInit` 前半段，与本文件的两处 hunk 上下文不相交） |
 
-**冲突范围只有 `submit/A650Submit.cpp`，两个 hunk**：
+**冲突范围只有 `cp/A650Submit.cpp`，两个 hunk**：
 
 1. `#include` 区（两个补丁都 `+#include <kern/clock.h>`）；
-2. `WaitFenceTimeout()` 整个函数体（`submit/A650Submit.cpp:105-127`）——`gap02` 改的是
+2. `WaitFenceTimeout()` 整个函数体（`cp/A650Submit.cpp:105-127`）——`gap02` 改的是
    「deadline 用 ns + `UINT64_MAX` 钳到 10 s」，我这份改的是「deadline 用 tick + `UINT64_MAX` 走
    `infinite` 分支 + 期间睡眠」。**两版互斥，只能取一。**
 
@@ -502,7 +502,7 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
 ## 9. 验证计划（落地时按序做）
 
 1. **静态**：`git apply --check` 两个补丁（已在 `/tmp` 验证过一遍，见 §7 前言）。
-2. **host**：`package/Gpu/tests/run-host-tests.sh`——它编译 `irq/A650Irq.cpp`、`submit/A650Submit.cpp`
+2. **host**：`package/Adreno650/tests/run-host-tests.sh`——它编译 `irq/A650Irq.cpp`、`cp/A650Submit.cpp`
    且开 `-Wall -Wextra -Werror`（脚本 :60-75）。新增代码全部在 `#ifdef DAGU_GPU_KERNEL` 内，
    host 路径行为不变；`GpuIrq::Start()` 默认实现保证 `MockIrq` 不用改。
 3. **内核编译**：`scripts/dagu/dagu-gpu-kernel.py`（**不要**跑 `build-all.sh`）。
@@ -541,21 +541,21 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
 | `iokit/Kernel/IOUserClient.cpp` | 608-613 / 6463-6478 | `ipcEnter(kIPCLockWrite)` = `IORWLockWrite`；`callExternalMethod` 全程持锁 |
 | `out/feeds/UniXNU-sm8250-common-a7c5a8ff/dts/sm8250.dtsi` | 71-77（:75）/ 80-89 / 91 | gpu 节点 `interrupts = <0 300 4 0>`；gmu 304/305；gpu_smmu |
 | `dts/dagu.dts` | 102-115 | gpu/gmu/gpu_smmu 仍 disabled（启用行被注释） |
-| `package/Gpu/kernel/DaguGpuBringUpService.cpp` | 39-55 / 80 / 83 / 90 | IOService + `IOProviderClass=IOResources` + addDrivers |
-| `package/Gpu/kernel/DaguPlatformLateInit.cpp` | 37-45 | `dagu_gpu_bring_up()` 分发 |
-| `package/Gpu/kernel/DaguGpuEntry.cpp` | 82-95 / 97-113 | device 故意永久保留；ProbeDevices→Init→StartGmu→StartEngine |
-| `package/Gpu/board/a650/A650PlatformData.cpp` | 22-45 | 窗口地址/大小全部硬编码（不读 DT） |
-| `package/Gpu/include/A650Regs.h` | 6 / 29 / 30 / 39 / 41 | "所有偏移只在本文件"；0x821/0x823/0x038/0x201 |
-| `package/Gpu/irq/A650Irq.cpp` | 18-31 / 35-39 / 63-66 / 70-77 / 79-92 / 94-125 | 位定义 / 掩码 / Configure / FaultDetectInit / Enable+Release / Poll |
-| `package/Gpu/irq/A650Irq.h` | 4-8 | 过时注释（"没有 GIC / UFS 纯轮询"） |
-| `package/Gpu/board/a650/A650Board.cpp` | 48 | 过时注释（"本端口没有 GIC"） |
-| `package/Gpu/cp/A650Cp.cpp` | 68 / 168-185 / 180 | 掩码常量 / HwInit（GX 已开）/ 写 int mask，**无 0x1f** |
-| `package/Gpu/cp/A650Pm4.h` | 25-27 / 29-30 | CACHE_FLUSH_TS+IRQ 事件值 / `kFenceOffset=4` / `kPollCount=1000`、`kPollDelayUs=100` |
-| `package/Gpu/ring/A650Ring.cpp` | 22-73 / 71 | `RingSubmit`；**71 写 0x823 0xffffffff** |
-| `package/Gpu/submit/A650Submit.cpp` | 68-85 / 87-104 / 105-127 / 113/116 / 80/187 | SubmitFence / WaitFence 忙等 / WaitFenceTimeout `/1000` / 提交前清 fence |
-| `package/Gpu/core/GpuDevice.cpp` | 26-27 / 48 / 62 / 95-96 / 208-215 / 217-230 / 232-240 / 256 / 268-280 | 见 §1.3 表 |
-| `package/Gpu/service/A650UserClient.cpp` | 377 / 414 | `WaitFenceTimeout` 的 externalMethod 调用点 |
-| `package/Gpu/tests/run-host-tests.sh` | 60-75 | host 编译 `-Wall -Wextra -Werror`，含 `A650Irq.cpp`/`A650Submit.cpp` |
+| `package/Adreno650/kernel/DaguGpuBringUpService.cpp` | 39-55 / 80 / 83 / 90 | IOService + `IOProviderClass=IOResources` + addDrivers |
+| `package/Adreno650/kernel/DaguPlatformLateInit.cpp` | 37-45 | `dagu_gpu_bring_up()` 分发 |
+| `package/Adreno650/kernel/DaguGpuEntry.cpp` | 82-95 / 97-113 | device 故意永久保留；ProbeDevices→Init→StartGmu→StartEngine |
+| `package/Adreno650/board/A650PlatformData.cpp` | 22-45 | 窗口地址/大小全部硬编码（不读 DT） |
+| `package/Adreno650/include/A650Regs.h` | 6 / 29 / 30 / 39 / 41 | "所有偏移只在本文件"；0x821/0x823/0x038/0x201 |
+| `package/Adreno650/irq/A650Irq.cpp` | 18-31 / 35-39 / 63-66 / 70-77 / 79-92 / 94-125 | 位定义 / 掩码 / Configure / FaultDetectInit / Enable+Release / Poll |
+| `package/Adreno650/irq/A650Irq.h` | 4-8 | 过时注释（"没有 GIC / UFS 纯轮询"） |
+| `package/Adreno650/board/A650Board.cpp` | 48 | 过时注释（"本端口没有 GIC"） |
+| `package/Adreno650/cp/A650Cp.cpp` | 68 / 168-185 / 180 | 掩码常量 / HwInit（GX 已开）/ 写 int mask，**无 0x1f** |
+| `package/Adreno650/cp/A650Pm4.h` | 25-27 / 29-30 | CACHE_FLUSH_TS+IRQ 事件值 / `kFenceOffset=4` / `kPollCount=1000`、`kPollDelayUs=100` |
+| `package/Adreno650/cp/A650Ring.cpp` | 22-73 / 71 | `RingSubmit`；**71 写 0x823 0xffffffff** |
+| `package/Adreno650/cp/A650Submit.cpp` | 68-85 / 87-104 / 105-127 / 113/116 / 80/187 | SubmitFence / WaitFence 忙等 / WaitFenceTimeout `/1000` / 提交前清 fence |
+| `package/Adreno650/core/GpuDevice.cpp` | 26-27 / 48 / 62 / 95-96 / 208-215 / 217-230 / 232-240 / 256 / 268-280 | 见 §1.3 表 |
+| `package/Adreno650/service/A650UserClient.cpp` | 377 / 414 | `WaitFenceTimeout` 的 externalMethod 调用点 |
+| `package/Adreno650/tests/run-host-tests.sh` | 60-75 | host 编译 `-Wall -Wextra -Werror`，含 `A650Irq.cpp`/`A650Submit.cpp` |
 | `scripts/dagu/dagu-gpu-kernel.py` | 24 / 84-108 / 126-136 | 编译 flags、源文件清单（新增 .cpp 必须登记） |
 | `refs/.../drivers/Adreno650/NativeAdrenoIrq.cpp` | 11-15 / 50-55 / 111-113 / 124 / 126 | 0x37/0x824 偏移；kEnableA6xx；先 ack 后解码；只读 0x823 |
 | `refs/.../package/Tb371fcGpu/GpuProbe.cpp` | 498 / 1005-1018 / 1021-1025 / 1064-1066 / 1424-1426 | ISR 全文 / attach(32+300) / publish / 顺序：cp→irq→publish |

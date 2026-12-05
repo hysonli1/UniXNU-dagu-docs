@@ -1,7 +1,7 @@
 # DRAFT (M6 GIC SPI 300): part 7.1 already landed; do not git apply directly — regenerate against current tree before use.
 # Only for reference when packaging irq-attach; the diff base is stale relative to HEAD.
---- a/package/Gpu/include/GpuIrq.h
-+++ b/package/Gpu/include/GpuIrq.h
+--- a/package/Adreno650/include/GpuIrq.h
++++ b/package/Adreno650/include/GpuIrq.h
 @@ -15,6 +15,9 @@
      virtual Result Configure(const GpuPlatformData &data, BOOL request_only) = 0;
      virtual Result FaultDetectInit() = 0;
@@ -12,8 +12,8 @@
      virtual VOID Release() = 0;
      /* 读一次中断状态寄存器并按位解码；无故障 Ok。GIC 未就位前用它。 */
      virtual Result Poll(UINT32 *status_out) { (void)status_out; return Result::Unsupported; }
---- a/package/Gpu/include/A650Regs.h
-+++ b/package/Gpu/include/A650Regs.h
+--- a/package/Adreno650/include/A650Regs.h
++++ b/package/Adreno650/include/A650Regs.h
 @@ -28,6 +28,9 @@
  constexpr UINT32 kCpSqeInstrBaseHi = 0x831;
  constexpr UINT32 kCpHwFault        = 0x821;
@@ -24,8 +24,8 @@
  constexpr UINT32 kCpAprivCntl      = 0x844;
  constexpr UINT32 kCpRoqThresholds1 = 0x8c1;
  constexpr UINT32 kCpRoqThresholds2 = 0x8c2;
---- a/package/Gpu/irq/A650Irq.h
-+++ b/package/Gpu/irq/A650Irq.h
+--- a/package/Adreno650/irq/A650Irq.h
++++ b/package/Adreno650/irq/A650Irq.h
 @@ -1,11 +1,21 @@
  /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 -/* A650Irq: RBBM/CP 中断状态机（状态寄存器轮询版）。
@@ -82,8 +82,8 @@
  };
  
  } // namespace dagu_gpu
---- a/package/Gpu/irq/A650Irq.cpp
-+++ b/package/Gpu/irq/A650Irq.cpp
+--- a/package/Adreno650/irq/A650Irq.cpp
++++ b/package/Adreno650/irq/A650Irq.cpp
 @@ -1,11 +1,25 @@
  /* SPDX-License-Identifier: BSD-2-Clause-Patent */
  /* Adapted from: vendor drivers/gpu/msm/adreno_a6xx.c (A6XX_INT_MASK /
@@ -254,7 +254,7 @@
 +
 +    /* 广播唤醒。fence 等待者用 assert_wait_timeout / thread_block 睡在自己的
 +     * 1 ms 片上，这里一广播就立刻醒来复查 memptrs.fence（提交侧
-+     * submit/A650Submit.cpp 的 FenceSleepOnce）。错误/挂死也唤醒，否则等待者只能
++     * cp/A650Submit.cpp 的 FenceSleepOnce）。错误/挂死也唤醒，否则等待者只能
 +     * 干等到超时才发现坏了（参考实现也是无条件唤醒，GpuProbe.cpp:1017）。 */
 +    if (status) thread_wakeup((event_t)(uintptr_t)&irq::gFenceEvent);
 +}
@@ -356,8 +356,8 @@
  Result A650Irq::Poll(UINT32 *status_out)
  {
      const UINT32 status = io_.Read(Window::Gpu, kRbbmInt0Status * 4);
---- a/package/Gpu/board/a650/A650Board.cpp
-+++ b/package/Gpu/board/a650/A650Board.cpp
+--- a/package/Adreno650/board/A650Board.cpp
++++ b/package/Adreno650/board/A650Board.cpp
 @@ -45,7 +45,8 @@
  GpuIrq *A650Board::MakeIrq() { return gIrq; }   /* 需先经 MakeIrq(io) 建好 */
  GpuIrq *A650Board::MakeIrq(GpuIo &io)
@@ -368,8 +368,8 @@
      gIrq = new A650Irq(io);
      return gIrq;
  }
---- a/package/Gpu/core/GpuDevice.cpp
-+++ b/package/Gpu/core/GpuDevice.cpp
+--- a/package/Adreno650/core/GpuDevice.cpp
++++ b/package/Adreno650/core/GpuDevice.cpp
 @@ -229,8 +229,17 @@
          return r;
      }
@@ -400,8 +400,8 @@
      delete irq_; irq_ = nullptr;
      delete zap_; zap_ = nullptr;
      delete cp_; cp_ = nullptr;
---- a/package/Gpu/submit/A650Submit.cpp
-+++ b/package/Gpu/submit/A650Submit.cpp
+--- a/package/Adreno650/cp/A650Submit.cpp
++++ b/package/Adreno650/cp/A650Submit.cpp
 @@ -8,6 +8,11 @@
  #include "DebugUtil/DebugUtil.h"
  #ifdef DAGU_GPU_KERNEL
@@ -520,8 +520,8 @@
      }
  #else
      /* host：没有 mach 时钟，按轮询节奏折算次数（只用于测试，不追求精度）。 */
---- a/package/Gpu/irq/A650IrqShared.h
-+++ b/package/Gpu/irq/A650IrqShared.h
+--- a/package/Adreno650/irq/A650IrqShared.h
++++ b/package/Adreno650/irq/A650IrqShared.h
 @@ -0,0 +1,38 @@
 +/* SPDX-License-Identifier: BSD-2-Clause-Patent */
 +/* ISR ↔ 提交路径之间的事件令牌与记账。
@@ -534,7 +534,7 @@
 + *   解引用 A650Irq/GpuIo 的宿主对象。
 + *
 + * 本头文件不引任何 IOKit/kern 头：host 测试也编译 A650Irq.cpp 与 A650Submit.cpp
-+ * （package/Gpu/tests/run-host-tests.sh:67），事件类型只在各自 TU 内部转换。 */
++ * （package/Adreno650/tests/run-host-tests.sh:67），事件类型只在各自 TU 内部转换。 */
 +#ifndef DAGU_GPU_A650_IRQ_SHARED_H
 +#define DAGU_GPU_A650_IRQ_SHARED_H
 +#include "GpuTypes.h"

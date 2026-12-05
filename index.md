@@ -8,8 +8,8 @@
 - **A6 证据（`fl55`，`boot-fl55-20261205-2310.img` sha256 `2ec3aef7`）**：`backboardd`(slot 0) / `SpringBoard`(slot 1) / `WidgetRenderer_Default`(slot 2) 并发用 GPU，18 次 `DAGU-SWAP` 1600×2560 全 `accepted=1`，`crashed=0` / `ring timeout=0` / SMMU fault=0。真机日志 `gen/bootlog/boot-fl55-20261205-2310/untagged-232200/msgbuf.txt`。
 - **关键教训**：CP 上电默认在**安全模式**（`RBBM_SECVID_TRUST_CNTL(0xf400)=0x1`）；不加载 ZAP 时提交要么 `CP_OPCODE_ERROR` 要么 `ring timeout`——这是 `fl53`/`fl54` 两轮失败的真因。
 - **下一阶段 M5**：异步 `Submit`（Job 表）、每进程 GPU 页表、GIC SPI 300 真中断、`GetSurfaceGen`(20)。
-- **计划与进度（单一事实来源）**：[`../package/Gpu/PLAN.md`](../package/Gpu/PLAN.md)（§0 现状、§1 验收阶梯、§5.2 镜像谱系、§7 变更记录）
-- **架构与判据**：[`../package/Gpu/ARCHITECTURE.md`](../package/Gpu/ARCHITECTURE.md)
+- **计划与进度（单一事实来源）**：[`../package/Adreno650/PLAN.md`](../package/Adreno650/PLAN.md)（§0 现状、§1 验收阶梯、§5.2 镜像谱系、§7 变更记录）
+- **架构与判据**：[`../package/Adreno650/ARCHITECTURE.md`](../package/Adreno650/ARCHITECTURE.md)
 - **GPU 参考文档（现行）**：[`modules/gpu/`](modules/gpu/) —— `hardware/`（硬件事实：`power-clock`、`smmu-programming`、`smmu-initcontext`、`gmu-hfi`、`cp-sqe-zap`、`agx-abi`）、`evidence/`（取证：`vendor-boot-trace`、`vendor-kernel-rev`、`xnu-io`、`reverse/`）、`known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` + `irq-attach.patch`
 
 ## 路由
@@ -26,8 +26,8 @@
 | 官方 UniXNU 流程 | `knowledge/unixnu-official-flow.md` |
 | 环境/工具就绪状态 | `modules/env/status.md` |
 | 真机启动状态/卡点分析 | `modules/bringup/status.md`、`modules/bringup/notes.md` |
-| **GPU 计划与进度** | `../package/Gpu/PLAN.md` |
-| **GPU 架构与判据** | `../package/Gpu/ARCHITECTURE.md` |
+| **GPU 计划与进度** | `../package/Adreno650/PLAN.md` |
+| **GPU 架构与判据** | `../package/Adreno650/ARCHITECTURE.md` |
 | **GPU 硬件/取证参考** | `modules/gpu/`（目录布局见上「焦点」末条） |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md` |
@@ -73,8 +73,8 @@ _work/
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
 - 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`gpu`）。
-- GPU 的**进度**只写 `../package/Gpu/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
+- GPU 的**进度**只写 `../package/Adreno650/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
 - 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓共 **15 个**随代码提交的构建脚本，分两处：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属脚本（`dagu-<module>.py` 命名；`__pycache__` 不入库）。`board.toml` 里 dagu 脚本写 `dagu/<name>.py`（相对 `tree/scripts/`），另一类写 `scripts/dagu/<name>.py`（相对树根）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。
 - **临时产物一律写 `tmp/`**：`_work/tmp/` 为跨模块共用，模块专属用 `_work/modules/<m>/tmp/`；两者都在 `.gitignore` 内，不提交、不放参考材料。
-- 本仓 `_work/` 不再保留草稿区：`patch-work/`、`patches-draft/`、`tools/gpu-user/`、`bootlog-tools/hosted/` 已于 2026-12-06 删除（需要时查本仓 git 历史），实验性补丁草案只放 `tmp/` 或直接按 `package/Gpu/PLAN.md` 的正式补丁路径落地。
+- 本仓 `_work/` 不再保留草稿区：`patch-work/`、`patches-draft/`、`tools/gpu-user/`、`bootlog-tools/hosted/` 已于 2026-12-06 删除（需要时查本仓 git 历史），实验性补丁草案只放 `tmp/` 或直接按 `package/Adreno650/PLAN.md` 的正式补丁路径落地。

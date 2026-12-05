@@ -5,7 +5,7 @@
 > 输入：共享上下文 + 10 份模块报告（core-bringup / power-clock / smmu-vm / gmu-hfi / memory-bo / cp-ring /
 > irq-timer / service-abi / platform-io / metal-contract），全部逐字读完，非摘要。
 > **历史材料（2026-12-06 归档说明）**：那 10 份模块报告与共享上下文已在 fl55 后清理（结论已落进代码与
-> `package/Gpu/ARCHITECTURE.md`），需要原文时查 `_work` 的 git 历史（`chore: pre-cleanup snapshot` 之前的提交）。
+> `package/Adreno650/ARCHITECTURE.md`），需要原文时查 `_work` 的 git 历史（`chore: pre-cleanup snapshot` 之前的提交）。
 > 背景决定（用户拍板，硬约束）：
 > 1. 允许移植参考实现（tb371fc，MIT）——移植件必须保留 license 头并标注 adapted-from；
 > 2. **先修正/完善大体代码架构，再填充代码实现**（架构是地基）；
@@ -30,23 +30,23 @@
 
 ---
 
-## 1. 目标架构：package/Gpu 模块骨架
+## 1. 目标架构：package/Adreno650 模块骨架
 
 ### 1.1 保留 / 拆分 / 新建总表
 
-| 现状（package/Gpu） | 动作 | 目标骨架 | 移植参考（tb371fc，MIT） |
+| 现状（package/Adreno650） | 动作 | 目标骨架 | 移植参考（tb371fc，MIT） |
 |---|---|---|---|
 | core/GpuDevice.cpp | **保留**（编排器；fill 期修复双 SMMU Start、失败可见性） | core/GpuDevice.cpp | —（保留自研，删除阶段机双份序列已由 core-bringup 证实） |
-| board/a650/A650KernelIo / A650Io | **保留**（窗口映射与参考逐位一致，platform-io 已证实） | 同左（fill 期补 Read64/Write64、window 校验） | GpuProbe.cpp:123-152（mapWindow/wr 白名单，仅借鉴接口） |
-| board/a650/A650PlatformData | **保留**（fill 期把 cmd-db 快照迁回运行时读取） | 同左 | GpuProbe.cpp:184-221（commandDb） |
-| board/a650/A650BootArgs | **删除**（生产零调用方，core-bringup 已证实） | — | — |
+| board/A650KernelIo / A650Io | **保留**（窗口映射与参考逐位一致，platform-io 已证实） | 同左（fill 期补 Read64/Write64、window 校验） | GpuProbe.cpp:123-152（mapWindow/wr 白名单，仅借鉴接口） |
+| board/A650PlatformData | **保留**（fill 期把 cmd-db 快照迁回运行时读取） | 同左 | GpuProbe.cpp:184-221（commandDb） |
+| board/A650BootArgs | **删除**（生产零调用方，core-bringup 已证实） | — | — |
 | power/A650Power | **保留**（fill 期补 GxOff/CxOff 硬件序列、掉电） | 同左 | kgsl_gmu.c:1446-1490（msm 基准） |
 | smmu/A650Smmu | **保留**（寄存器编程与 msm 逐位对齐，smmu-vm 已证实） | 同左（fill 期修 ID2 位段/TTBR1/TLB sync/回读校验） | ArmSmmu4K/ArmSmmu4KContext.c:36-90（kit 权威） |
-| smmu/A650SmmuPageTable | **保留实现、换主人**：并入新建 vm/ 模块（先包壳不动行为） | vm/A650Vm（页表生命周期、映射 record、TLB 维护、quarantine） | drivers/Adreno650/NativeAdrenoVm.cpp（602 行，**整模块移植参考**） |
+| smmu/A650SmmuPageTable | **保留实现、换主人**：并入新建 vm/ 模块（先包壳不动行为；2026-12-06 起 vm/ 并入 smmu/） | smmu/A650Vm（页表生命周期、映射 record、TLB 维护、quarantine） | drivers/Adreno650/NativeAdrenoVm.cpp（602 行，**整模块移植参考**） |
 | gmu/A650GmuColdStart | **保留**（真机验证过的冷启动；fill 期修 FENCE_RANGE、超时、诊断） | 同左 | adreno_a6xx_gmu.c:1048-1153（msm 基准） |
 | gmu/A650GmuAdapter | **保留主体、删死代码**（LoadAndStartHfi/PowerGx/CleanRegion/ColdStart 零调用） | 同左 | — |
 | memory/A650Memory | **保留**（GMU 四区域分配，职责收敛为"GMU 域内存"） | 同左 | NativeAdrenoGmuMemory.cpp |
-| cp/A650Cp | **拆分**：hwInit/RingProgram/SubmitMeInit/SelfTest 留 cp/；ring 空间管理 + WPTR 掉写重试 + fence 语义 → 新 ring/；IB 提交/Job 表/hold-retire → 新 submit/ | cp/A650Cp + ring/A650Ring + submit/A650Submit | NativeAdrenoRing.cpp（381 行）+ NativeAdrenoSubmit.cpp（422 行），**整模块移植参考** |
+| cp/A650Cp | **拆分**：hwInit/RingProgram/SubmitMeInit/SelfTest 留 cp/；ring 空间管理 + WPTR 掉写重试 + fence 语义 → 新 ring/；IB 提交/Job 表/hold-retire → 新 submit/（2026-12-06 起 ring/submit 均并入 cp/） | cp/A650Cp + cp/A650Ring + cp/A650Submit | NativeAdrenoRing.cpp（381 行）+ NativeAdrenoSubmit.cpp（422 行），**整模块移植参考** |
 | irq/A650Irq | **保留**（fill 期接 armcpu_spi_attach + 0x37 ack 路径） | 同左 | NativeAdrenoIrq.cpp（138 行）+ GpuProbe.cpp:1006-1025 |
 | service/A650Accelerator.cpp（1196 行，9 类职责混杂） | **拆分**：发布/多槽连接/mailbox poller → service/A650Publish；20 方法 dispatch → service/A650UserClientCore；取证/属性读计数 → diag/A650Diag；内核自测移 diag/ | 三个新文件 + 保留 A650Abi.h | NativeAdrenoPublish.cpp（761 行）+ NativeAdrenoUserClient.cpp（675 行），**整模块移植参考** |
 | service/AGXAccelerator.cpp | **保留**（真 IOAcceleratorES 子类 staging，真机已验证） | 同左（fill 期去重与 A650Accelerator 的重复探针） | —（本仓自研补丁堆，勿动构建脚本钉符号路径） |
@@ -58,9 +58,9 @@
 | 新建 | **新建** | irq 旁挂 timer/A650Timer | NativeAdrenoTimer.cpp（55 行，high-low-high 重试） |
 
 **新建模块的参考文件映射（骨架阶段只建壳）**：
-- `vm/A650Vm` ← `refs/other/SM8250_UniXNU-tb371fc/drivers/Adreno650/NativeAdrenoVm.{cpp,h}`（每上下文地址空间、mapping record、16 类 aliasClass、invalidateTlb/publishMapped/acquireImported、quarantine）
-- `ring/A650Ring` ← `NativeAdrenoRing.{cpp,h}`（空间双检查、fenced-write 掉写重试 :104-130、fence==0/越界拒绝 :351-375）
-- `submit/A650Submit` ← `NativeAdrenoSubmit.{cpp,h}`（异步 submitFramed、Job 表 hold/retire :118-130/246-276、stall 三级恢复 :296-330）
+- `smmu/A650Vm` ← `refs/other/SM8250_UniXNU-tb371fc/drivers/Adreno650/NativeAdrenoVm.{cpp,h}`（每上下文地址空间、mapping record、16 类 aliasClass、invalidateTlb/publishMapped/acquireImported、quarantine）
+- `cp/A650Ring` ← `NativeAdrenoRing.{cpp,h}`（空间双检查、fenced-write 掉写重试 :104-130、fence==0/越界拒绝 :351-375）
+- `cp/A650Submit` ← `NativeAdrenoSubmit.{cpp,h}`（异步 submitFramed、Job 表 hold/retire :118-130/246-276、stall 三级恢复 :296-330）
 - `service/A650Publish` ← `NativeAdrenoPublish.cpp`（mailbox poller :183-212、多槽挂载 :112-114/223-274、scanout handoff :47-62/330-336）
 - `service/A650UserClientCore` ← `NativeAdrenoUserClient.cpp`（per-client 句柄表 :35-61、importBo :218-297、租约 :294-320）
 - BO 池 ← `NativeAdrenoMemory.cpp`（reservePool :72-101、poolTake/poolGive :26-62、importTask 阶段诊断 :177-226）
@@ -74,7 +74,7 @@
 Phase skeleton（纯结构，零行为变化）
   1. SK-01 cp 拆分（代码原样搬移）
   2. SK-02 service 拆分（代码原样搬移）
-  3. SK-03 vm/ 壳（A650Vm 包住 A650SmmuPageTable，不改实现）
+  3. SK-03 vm/ 壳（现 smmu/A650Vm）（A650Vm 包住 A650SmmuPageTable，不改实现）
   4. SK-04 死代码删除（每个都有"零调用方"grep 证据）
   5. SK-05 注释与实现矛盾修正（不触寄存器行为）
   → 出口判据：构建通过 + host 测试全绿 + 真机 bring-up 日志与上一版逐行 diff 一致
@@ -96,7 +96,7 @@ Phase verify（真机，见 §4 VF-01..10）
 |---|---|---|---|---|
 | 1 | 触发链：bsd_init（vfsinit 后弱符号）→ dagu_platform_late_init（IOCatalogue 登记 IOResources）→ DaguGpuBringUpService::start → dagu_gpu_bring_up | patches/xnu/dagu-gpu-bringup-register.patch:12-14；kernel/DaguGpuBringUpService.cpp:48-102；kernel/DaguPlatformLateInit.cpp:37-45 | —（自研解耦，四层已断） | ✅ |
 | 2 | boot arg 分发 → dagu_gpu_start_run（gDevice 堆分配故意泄漏） | kernel/DaguGpuStubs.cpp:153-194；kernel/DaguGpuEntry.cpp:89-114 | — | ✅（⚠️空壳入口 + 头注释与代码相反，GAP-39） |
-| 3 | 平台数据 + 窗口映射（12 窗，IODeviceMemory+kIOMapInhibitCache） | board/a650/A650PlatformData.cpp:22-51；A650KernelIo.cpp:21-41 | GpuProbe.cpp:123-130 | ✅ 逐位一致 |
+| 3 | 平台数据 + 窗口映射（12 窗，IODeviceMemory+kIOMapInhibitCache） | board/A650PlatformData.cpp:22-51；A650KernelIo.cpp:21-41 | GpuProbe.cpp:123-130 | ✅ 逐位一致 |
 | 4 | CX GDSC 上电 | power/A650Power.cpp:44-57 → kit A650GmuPower.c:193-222 | kgsl_gmu.c:1465-1476（gmu_enable_gdsc；**缺 AP 侧 RPMh CX 轨投票**） | ✅（方式②） |
 | 5 | GMU 时钟（GPLL0 → RCG2 200 MHz → 5 分支 + memnoc/snoc） | A650Power.cpp:58-92 → kit A650GmuPower.c:359-437 | kgsl_gmu.c:1417-1443；kgsl_gmu.h:12 | ✅（频率/分支集合等价） |
 | 6 | 固件预分配 + GMU 四区域 + HFI 表构建 | core/GpuDevice.cpp:73-103；gmu/A650GmuAdapter.cpp:95-201；memory/A650Memory.cpp | kgsl_gmu.c:430-453（gmu_prealloc_req）；GpuProbe.cpp:305-341 | ✅（⚠️块表 type=1/7 语义丢弃 + 区域双份硬编码，GAP-21） |
@@ -107,8 +107,8 @@ Phase verify（真机，见 §4 VF-01..10）
 | 11 | CP hwInit（GBIF halt×2/MEM_POOL/ROQ×2/AHB/APRIV/INT_MASK） | cp/A650Cp.cpp:213-235 | adreno_a6xx.c:425-505（a6xx_start）+ GpuProbe.cpp:630-685 | ⚠️ 缺 setHwcg（GAP-04）、UCHE trap（GAP-20）、UBWC/CP_PROTECT/HANG_INT（GAP-20/36） |
 | 12 | SQE 载入+读回 → CP_SQE_INSTR_BASE → CP_SQE_CNTL=1 → ring 编程 → CP_ME_INIT → 消费验证 | cp/A650Cp.cpp:237-355, 461-508 | adreno_a6xx.c:868-895（rb_start）；NativeAdrenoCpInit.cpp:44-58 | ✅（⚠️ME_INIT 8 词/0x2F 与 kgsl 树 11 词不同、与参考/上游一致，真机验证——登记为已知差异，不判错） |
 | 13 | CP 自检：CP_MEM_WRITE 0x5AFE1234 → scratch 回读；fence 0xF00D0001 → memptrs+4 | cp/A650Cp.cpp:466-508 | GpuProbe.cpp:773-847（cpStart，自检值 0xA6500C0D） | ✅ |
-| 14 | ZAP（PAS13/SCM）→ CP_SET_SECURE_MODE(0) | board/a650/A650Board.cpp:56（MakeZap=nullptr，死分支） | adreno_a6xx.c:895-906；GpuProbe.cpp:904-1004 | ⏭ 明示跳过（XNU 无 SCM/PIL，走非安全启动，ARCHITECTURE.md:59） |
-| 15 | 真中断：armcpu_spi_attach(32+300) | 无（轮询：board/a650/A650Board.cpp:48；Poll 单次调用 core/GpuDevice.cpp:233-240） | GpuProbe.cpp:1021-1039；ArmCpu.cpp:1319-1347（本内核 API 已存在、UFS 已在用 NativeUfs.cpp:1149-1156） | ❌ 缺失（GAP-13） |
+| 14 | ZAP（PAS13/SCM）→ CP_SET_SECURE_MODE(0) | board/A650Board.cpp:56（MakeZap=nullptr，死分支） | adreno_a6xx.c:895-906；GpuProbe.cpp:904-1004 | ⏭ 明示跳过（XNU 无 SCM/PIL，走非安全启动，ARCHITECTURE.md:59） |
+| 15 | 真中断：armcpu_spi_attach(32+300) | 无（轮询：board/A650Board.cpp:48；Poll 单次调用 core/GpuDevice.cpp:233-240） | GpuProbe.cpp:1021-1039；ArmCpu.cpp:1319-1347（本内核 API 已存在、UFS 已在用 NativeUfs.cpp:1149-1156） | ❌ 缺失（GAP-13） |
 | 16 | rpmhVoteDdr（apps RSC TCS0：MC0/SH0/ACV） | 无（全树无 0x18220000 访问） | GpuProbe.cpp:387-460（默认开，实测帧率 38→44） | ❌ 缺失（GAP-14） |
 | 17 | 运行时 DCVS（gmu_dcvs_set 纯 HFI vote） | 无（PowerGx 死代码；SetPriority 只记账 A650Accelerator.cpp:635-642） | kgsl_gmu.c:492-543 | ❌ 缺失（GAP-15） |
 | 18 | IOKit 发布（NativeAdrenoGpu 普通服务 + AGXAccelerator:IOAcceleratorES 真继承 + 手工 addInstance） | service/A650Accelerator.cpp:931-1194 | GpuProbe.cpp:1064-1078（publishMetal 单服务） | ✅（方式②，Metal 发现 `matching IOAcceleratorES -> 1`） |
@@ -177,9 +177,9 @@ Phase verify（真机，见 §4 VF-01..10）
 
 | ID | 标题 | depends_on | verification |
 |---|---|---|---|
-| SK-01 | 拆分 cp/A650Cp.cpp：hwInit/RingProgram/SubmitMeInit/SelfTest 留 cp/；ring 空间管理+fence 语义 → 新 ring/A650Ring；IB 提交+自检路径 → 新 submit/A650Submit（代码原样搬移、函数名不改） | — | 构建通过；host 测试全绿；真机 bring-up 日志（寄存器写序列）与拆分前逐行 diff 一致 |
+| SK-01 | 拆分 cp/A650Cp.cpp：hwInit/RingProgram/SubmitMeInit/SelfTest 留 cp/；ring 空间管理+fence 语义 → 新 cp/A650Ring；IB 提交+自检路径 → 新 cp/A650Submit（代码原样搬移、函数名不改） | — | 构建通过；host 测试全绿；真机 bring-up 日志（寄存器写序列）与拆分前逐行 diff 一致 |
 | SK-02 | 拆分 service/A650Accelerator.cpp 按 9 类职责 → service/A650Publish（发布/连接管理/mailbox 页）+ service/A650UserClientCore（20 方法 dispatch）+ diag/A650Diag（取证/属性读计数）；内核自测 SelfTestSubmitPath 移 diag | — | 同上；真机插件连接 + 方法集 + 打点流与拆分前一致 |
-| SK-03 | 新建 vm/ 模块壳：A650Vm 类接管 A650SmmuPageTable 的生命周期与调用（先做一层转发，内部实现零改动）；service 对页表的访问改经 A650Vm | — | 构建 + host 测试；真机 6 MiB BO 映射行为不变 |
+| SK-03 | 新建 vm/ 模块壳（现 smmu/）：A650Vm 类接管 A650SmmuPageTable 的生命周期与调用（先做一层转发，内部实现零改动）；service 对页表的访问改经 A650Vm | — | 构建 + host 测试；真机 6 MiB BO 映射行为不变 |
 | SK-04 | 删除已证实零调用方的死代码：DaguGpuStubs 两个空壳（保留 dagu_gmu_probe_run 的 cmd-db/SMMU dump，移 diag）、A650BootArgs.cpp 整个文件、A650GmuAdapter::LoadAndStartHfi/PowerGx/CleanRegion/ColdStart、A650KernelIo::descs_ 死成员、死窗口 Tcu/PdcSeq 映射（保留枚举防 ABI 断）、DaguTrace::Note | — | 全仓 grep 每个被删符号零调用方（含 tests）；`nm kernel.macho` 无残留；真机 bring-up 回归 |
 | SK-05 | 修正头注释与实现矛盾（不触行为）：GpuDevice.h:27/29、A650Power.h:5-8、A650KernelIo.h:2、A650Irq.h:4-8（"没有 GIC"→"GIC API 已存在未接线"）、A650GmuAdapter.h:5-6、RSC 注释块（287-320）、SptpracEnable 论证、ARCHITECTURE.md:159、A650Smmu.cpp:138-144（"可缓存 VA 写"矛盾）、槽位注释"16 个"→96 | — | 每条修正与源码逐行对照复核；无任何 .cpp 行为行改动（diff 仅注释） |
 

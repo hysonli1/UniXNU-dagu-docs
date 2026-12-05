@@ -98,10 +98,10 @@ phdr[1] NULL: offset 0x1000, vaddr 0x6000, filesz 0x1a38, memsz 0x2000
 ## 5. XNU 侧实际路径（2026-12-05 落地，fl55 真机通过）
 
 Android 的 `subsystem_get` + PIL 在 XNU 不存在，我们改用 **SCM（Secure Monitor Call）直接走 PAS 13**，
-实现见 `package/Gpu/zap/A650Zap.cpp`（`ZapLoadPil`），流程：
+实现见 `package/Adreno650/zap/A650Zap.cpp`（`ZapLoadPil`），流程：
 
 1. 读 `RBBM_SECVID_TRUST_CNTL(0xf400)`（真机启动态 = `0x1`，即 CP 处于 secure 模式）；
-2. 解析 `package/Gpu/firmware/a650_zap.elf`（13964 B / 3 phdr / 1 reloc，span `0x1000`），
+2. 解析 `package/Adreno650/firmware/a650_zap.elf`（13964 B / 3 phdr / 1 reloc，span `0x1000`），
    元数据放 `0xd4e91000`（8192 B）；
 3. `PAS_INIT_IMAGE(pas=13)` → `PAS_MEM_SETUP(pas=13, pa=0x8681a000, len=0x1000)` →
    `PAS_AUTH_AND_RESET(pas=13)`（三次均 `a0=0 a1=0 resumes=0`）；

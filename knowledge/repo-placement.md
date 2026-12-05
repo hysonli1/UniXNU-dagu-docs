@@ -24,7 +24,7 @@
 | 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/dagu/dagu-gop-display.py` 的 `BOARD_PATCHES` 应用，不走 series） |
 | 板级内核/驱动构建脚本 | `scripts/`：根 3 个与官方同名的入口（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属（`dagu-<module>.py` 命名）；`dual_sys/` 已迁 `_work/tools/dual_sys/` |
 | **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/dagu/dagu-ufs-native.py`） |
-| GPU（A650）驱动/诊断 | `package/Gpu/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Gpu/ARCHITECTURE.md`）；进度见 `package/Gpu/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
+| GPU（A650）驱动/诊断 | `package/Adreno650/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Adreno650/ARCHITECTURE.md`）；进度见 `package/Adreno650/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
 | 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py` |
 | 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`（`DaguLogDxe` 与 `Include/DaguLogBuffer.h`，2026-12-06 从 `package/DaguPkg/` 迁入）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
 | 双系统分区工具 | `_work/tools/dual_sys/` |

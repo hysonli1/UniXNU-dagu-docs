@@ -21,7 +21,7 @@ base：设备仓 `534343f`（display/GPU 调试改动均未提交）
 | `scripts/dagu/dagu-gop-display.py` | 调试 | 174/242 槽声明 | 随补丁整理 |
 | `package/A650/firmware/FIRMWARE.md` | 文档/GPU | 设备导出 hash 核对 | 随 GPU 文档一起提交 |
 | `board.toml`（剩余） | 调试（共享） | `kdp_match_name=disabled` 等；GPU 调试同样需要 | 暂不 stash，GPU 阶段继续用 |
-| `package/Gpu/`（untracked） | 新架构 | GPU 重写骨架 | 不随 display 提交 |
+| `package/Adreno650/`（untracked） | 新架构 | GPU 重写骨架 | 不随 display 提交 |
 
 ## 用户自己的文件（不要动）
 
@@ -36,7 +36,7 @@ base：设备仓 `534343f`（display/GPU 调试改动均未提交）
 ## 恢复方式
 
 - 继续 display：先读 `status.md` 的「下一步」，再按需恢复上面的调试文件；
-- 继续 GPU：直接用 `package/Gpu/`，旧调试补丁保持原样，不要混提。
+- 继续 GPU：直接用 `package/Adreno650/`，旧调试补丁保持原样，不要混提。
 
 ## 封存命令（需要时）
 
