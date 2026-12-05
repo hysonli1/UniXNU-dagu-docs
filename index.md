@@ -53,10 +53,28 @@
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
 
+## `_work/` 目录布局（2026-12-06 清理后）
+
+```
+_work/
+├── index.md  decisions.md  assets.md        顶层：路由 / 决策 / 资产
+├── knowledge/                                现行通用知识（6 份）
+├── modules/                                 单模块：env/ bringup/ display/ gpu/
+│   └── <m>/tmp/                             ← 模块专属临时产物（gitignore）
+├── tools/                                    build/ dual_sys/ forensics/ + README.md
+├── third-party/LLM-Docs/                    上游文档副本
+├── log/                                      当天工作记录（只追加）
+└── tmp/                                      ← 跨模块临时产物（gitignore）
+```
+
+> 已删除（git 历史可取回）：`patch-work/`、`patches-draft/`、`tools/gpu-user/`、`tools/forensics/bootlog-tools/hosted/`、空文件 `pdev`。
+
 ## 规则（2026-11-30 起）
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
 - 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`gpu`）。
 - GPU 的**进度**只写 `../package/Gpu/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
-- 构建入口统一是 `_work/tools/build/build-all.sh`；`scripts/` 只留 9 个随代码提交的构建脚本。
+- 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓 `scripts/` 只留 **15 个**随代码提交的构建脚本（12 个 `build-*.py` + `prepare-dagu-firmware.py` + `seed-data-dagu-prefs.py` + `package.sh`；`__pycache__` 不入库）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。
+- **临时产物一律写 `tmp/`**：`_work/tmp/` 为跨模块共用，模块专属用 `_work/modules/<m>/tmp/`；两者都在 `.gitignore` 内，不提交、不放参考材料。
+- 本仓 `_work/` 不再保留草稿区：`patch-work/`、`patches-draft/`、`tools/gpu-user/`、`bootlog-tools/hosted/` 已于 2026-12-06 删除（需要时查本仓 git 历史），实验性补丁草案只放 `tmp/` 或直接按 `package/Gpu/PLAN.md` 的正式补丁路径落地。

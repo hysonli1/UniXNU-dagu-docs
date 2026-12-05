@@ -87,8 +87,9 @@
 - `[ui] scale=4`、`trust_cache_sha256` 非 null 是启动必需项；`verify-boot-artifacts.py` 已把这些做成门禁。
 - 本机 `out/` 很大且含**不可重建**的 owner 密钥（`tree/build/verified-root-host/keys/`），清理前单独备份。
 
-## 8. `scripts/` 现状（2026-11-30 整理后）
+## 8. `scripts/` 现状（2026-12-06 重校）
 
-- 设备仓 `scripts/` 只保留 **9 个与构建配置强绑定**的脚本：`build-arm-driver.py`、`build-native-ufs-dagu.py`、`build-dagu-a650-gmu.py`、`build-platform-power-dagu.py`、`build-gop-display-dagu.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh`、`build-owner-systemos-policy.py`（被 `board.toml`/`configs`/bootstrap 引用）。
+- 设备仓 `scripts/` 现有 **15 个**脚本：12 个 `build-*.py`（`arm-driver`、`dagu-a650-gmu`、`dagu-accelerator`、`dagu-bridge-variant`、`dagu-common`、`dagu-gpu-kernel`、`dagu-owner-trust`、`dagu-plugin-variant`、`gop-display-dagu`、`native-ufs-dagu`、`owner-systemos-policy`、`platform-power-dagu`）+ `prepare-dagu-firmware.py` + `seed-data-dagu-prefs.py` + `package.sh`（被 `board.toml`/`configs`/bootstrap 引用或按名加载；逐项用途见 `_work/knowledge/scripts-catalog.md`）。
+- 2026-11-30 整理时是 9 个；此后 GPU 阶段新增的 `build-dagu-*.py` 系列把数量推到 15。
 - 其余封装与工具已迁到 `_work/tools/`（`build/`、`forensics/`、`dual_sys/`），索引见 `_work/tools/README.md`。
-- 迁移后 `tree/scripts/` 仍是「官方 383 + 设备 9」；上面 §1 的构建结果就是迁移后复跑验证的。
+- 迁移后 `tree/scripts/` 是「官方 383 + 设备 15」；上面 §1 的构建结果就是迁移后复跑验证的。

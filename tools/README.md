@@ -1,6 +1,6 @@
 # `_work/tools` —— 客制化构建封装与工具
 
-> `scripts/`（设备仓）只保留 9 个被 `board.toml`/`configs`/bootstrap 直接引用、必须随代码提交的构建脚本。
+> 设备仓 `scripts/` 只保留 15 个被 `board.toml`/`configs`/bootstrap 直接引用、必须随代码提交的构建脚本。
 > 人用的封装、取证、设备操作工具放这里（`_work` 独立仓），入口统一是 `tools/build/build-all.sh`。
 
 ## 1. 工具清单与用法
@@ -26,6 +26,8 @@
 | `abi-scripts/{trace-slots,wide-slots,compare-original-table,find-callsite7}.py` | 从 kernelcache 调用点反推 vtable 布局 | 人工分析，方法见 `knowledge/project-mechanics.md` |
 | `bootlog-tools/pull-bootlog.py` | 一键取 BootLog（TWRP boot → adb dd → pull → 解码） | `ADB=adb FASTBOOT=fastboot TWRP_IMG=… pull-bootlog.py` |
 | `bootlog-tools/read-sheng-log.py` | msgbuf 解码器 | `read-sheng-log.py --decode bootlog.bin --out bootlog/` |
+| `bootlog-tools/decode-window.py`、`read-state-block.py` | 按时间窗解读 msgbuf / 读状态块 | 人工排查用，见脚本头注释 |
+| `data-store/dump-data-store.py`、`rebuild-data-image.py` | Data 卷离线取证：dump store → 重建可挂载镜像 | 见 `modules/display/notes.md` §4 |
 | `fdt_inventory.py` | 原厂 FDT → Markdown 硬件清单（`knowledge/hardware.md` 由此而来） | `UNIXNU_STOCK_FDT=inputs/stock.fdt fdt_inventory.py > hardware.md` |
 
 ### 1.3 `dual_sys/` —— 双系统分区（**写操作，先备份**）
@@ -60,7 +62,8 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://ghproxy.net/https://gith
 
 首次安装资产（Data seed、trust bundle）与一次性 bootstrap 见 `knowledge/build-chain-2026-11-30.md`。
 
-## 4. 2026-11-30 清理说明
+## 4. 清理说明
 
-- 删除：`forensics/dump-data-store.py`、`forensics/rebuild-data-image.py`、`forensics/tests/`（旧 Data 卷离线分析路线，未再使用；需要时从设备仓 git 历史取回）。
+- 2026-11-30：`forensics/tests/`（旧 Data 卷冒烟测试）删除；`dump-data-store.py`/`rebuild-data-image.py` **保留**，已移到 `forensics/data-store/`，仍是 `modules/display/notes.md` §4 的现役 Data 卷取证路线。
+- 2026-12-06：删除 `forensics/bootlog-tools/hosted/`（默认路径已坏且跟踪了 `last-run.log`）与 `gpu-user/`（陈旧 ABI 二进制/dSYM），需要时查 `_work` 仓 git 历史。
 - 路径：`build/*.sh` 的 `SCRIPT_DIR` = `_work/tools/build`，设备仓由 `$SCRIPT_DIR/../../..` 推得；同级脚本用 `$SCRIPT_DIR` 互相调用。

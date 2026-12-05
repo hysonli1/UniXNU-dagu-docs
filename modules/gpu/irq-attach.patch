@@ -1,3 +1,5 @@
+# DRAFT (M6 GIC SPI 300): part 7.1 already landed; do not git apply directly — regenerate against current tree before use.
+# Only for reference when packaging irq-attach; the diff base is stale relative to HEAD.
 --- a/package/Gpu/include/GpuIrq.h
 +++ b/package/Gpu/include/GpuIrq.h
 @@ -15,6 +15,9 @@

@@ -63,9 +63,9 @@
 
 位置与用途见 [`tools/README.md`](tools/README.md) 与 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md)。要点：
 
-- **设备仓 `scripts/` 保留 9 个（配置/bootstrap 直接引用）**：`build-{arm-driver,native-ufs-dagu,dagu-a650-gmu,platform-power-dagu,gop-display-dagu}.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh` —— **删/改名会让 `board.toml`/`configs` 悬空**。
+- **设备仓 `scripts/` 现有 15 个**（12 个 `build-*.py` + `prepare-dagu-firmware.py` + `seed-data-dagu-prefs.py` + `package.sh`）：`build-{arm-driver,dagu-a650-gmu,dagu-accelerator,dagu-bridge-variant,dagu-common,dagu-gpu-kernel,dagu-owner-trust,dagu-plugin-variant,gop-display-dagu,native-ufs-dagu,owner-systemos-policy,platform-power-dagu}.py` —— **删/改名会让 `board.toml`/`configs` 悬空**。
 - 构建封装与门禁：`_work/tools/build/`（`build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`verify-boot-artifacts.py`、`inject-menu-ui.py`、`make-sparse.py`）。
-- 取证：`_work/tools/forensics/`（`abi-scripts/`、`bootlog-tools/`、`fdt_inventory.py`、`dump-data-store.py`、`rebuild-data-image.py`、`tests/`）。
+- 取证：`_work/tools/forensics/`（`abi-scripts/`、`bootlog-tools/`、`data-store/`（`dump-data-store.py`、`rebuild-data-image.py`，现役）、`fdt_inventory.py`；`tests/` 与 `bootlog-tools/hosted/` 已于 2026-12-06 删除）。
 - 双系统：`_work/tools/dual_sys/`。
 - 2026-11-30 已删除：`dagu_build.py`、`parse_fdt.py`、`audit-storage-interface.py`、`pull-bootlog.ps1`（理由见 catalog §5）。
 

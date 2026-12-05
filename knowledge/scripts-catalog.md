@@ -1,21 +1,21 @@
-# `scripts/` 目录手册（2026-11-30 整理后的现状）
+# `scripts/` 目录手册（2026-12-06 重校后的现状）
 
-> 这份文件替代原来的「脚本散在目录里、靠注释互相解释」。**`scripts/` 本身不能整体删除**：其中 8 个文件被 `board.toml`/`configs`/`unixnu.local.toml` 直接引用（见 §1），删掉会让构建配置悬空。
+> 这份文件替代原来的「脚本散在目录里、靠注释互相解释」。**`scripts/` 本身不能整体删除**：其中 15 个文件被 `board.toml`/`configs`/`unixnu.local.toml` 直接引用或按名加载（见 §1），删掉会让构建配置悬空。
 > 用途：知道某个脚本该不该跑、被谁调用、要什么输入。完整构建流程见 `knowledge/build-chain-2026-11-30.md`；组合选择见 `tools/README.md`。
 
-## 0. 位置（2026-11-30 迁移后）
+## 0. 位置（2026-11-30 迁移、2026-12-06 重校）
 
 | 位置 | 内容 |
 |---|---|
-| 设备仓 `scripts/`（9 个，随代码提交） | `build-{arm-driver,native-ufs-dagu,dagu-a650-gmu,platform-power-dagu,gop-display-dagu}.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh`、`build-owner-systemos-policy.py` |
+| 设备仓 `scripts/`（15 个，随代码提交） | 12 个 `build-*.py`（`arm-driver`、`dagu-a650-gmu`、`dagu-accelerator`、`dagu-bridge-variant`、`dagu-common`、`dagu-gpu-kernel`、`dagu-owner-trust`、`dagu-plugin-variant`、`gop-display-dagu`、`native-ufs-dagu`、`owner-systemos-policy`、`platform-power-dagu`）、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh` |
 | `_work/tools/build/` | `build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`make-sparse.py`、`verify-boot-artifacts.py` |
 | `_work/tools/dual_sys/` | 双系统分区/恢复工具 |
 
-本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 只复制设备仓 `scripts/` 的 9 个 + 官方脚本。
+本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 复制设备仓 `scripts/` 的 15 个 + 官方脚本（`__pycache__`/`*.pyc` 不入库）。
 
 ## 0. 实测状态（2026-11-30）
 
-整条链在本机实跑到 firmware 成功；这 8 个脚本全部实际执行过，调用点与产物见 `build-chain-2026-11-30.md` §5。
+整条链在本机实跑到 firmware 成功；§1 的脚本全部实际执行过，调用点与产物见 `build-chain-2026-11-30.md` §5。
 
 ## 1. 构建链必需（被配置直接引用，不要删/改名）
 
@@ -29,8 +29,9 @@
 | `prepare-dagu-firmware.py` | 固件构建 preflight：把 `Binaries/pipa` 拷成 `Binaries/dagu`（已知偏差） | `board.toml [firmware] preflight` |
 | `seed-data-dagu-prefs.py` | `--skip-setup` 的板级 wrapper：跑官方 skip-setup 工具后追加一个偏好（`--no-auto-dim` 相关） | `board.toml [payload] skip_setup_tool` |
 | `package.sh` | 官方打包入口（`unixnu release` 的板级壳），读 `[package] unixnu` | `board.toml [package]` |
+| 其余组件构建器（`build-dagu-common.py`、`build-dagu-gpu-kernel.py`、`build-dagu-accelerator.py`、`build-dagu-bridge-variant.py`、`build-dagu-owner-trust.py`、`build-dagu-plugin-variant.py` 等） | GPU / accelerator / bridge / plugin 变体的 archive 构建器；完整 12 个 `build-*.py` 清单见 §0 表 | `board.toml [kernel] archives` / 对应组件 recipe |
 
-> `build-owner-systemos-policy.py` 不在这 8 个里，但 bootstrap 步骤会从 `tree/scripts` 里跑到它（设备脚本覆盖 kit 版本）；签名/校验 SystemOS 虚拟介质，别删。
+> `build-owner-systemos-policy.py` 也在 §0 的 15 个里；bootstrap 步骤会从 `tree/scripts` 里跑到它（设备脚本覆盖 kit 版本）；签名/校验 SystemOS 虚拟介质，别删。
 
 ## 2. 构建辅助入口（人工跑，或 §1/§2 互相调用）
 
@@ -53,12 +54,14 @@
 | `abi-scripts/{trace-slots,wide-slots,compare-original-table,find-callsite7}.py` | 从 kernelcache 调用点反推 vtable 布局（方法：对 kernelcache 调用点反推，历史说明已清理） |
 | `bootlog-tools/pull-bootlog.py` | 一键取 BootLog：`fastboot boot TWRP` → `adb dd` → `adb pull` → 解码；`ADB`/`FASTBOOT`/`TWRP_IMG`/`SHENG_DECODER` 环境变量可覆盖 |
 | `bootlog-tools/read-sheng-log.py` | msgbuf 解码器（`--decode`） |
+| `bootlog-tools/decode-window.py`、`read-state-block.py` | 按时间窗解读 msgbuf / 读状态块 |
+| `data-store/dump-data-store.py`、`rebuild-data-image.py` | Data 卷离线取证（dump store → 重建可挂载镜像）；**现役**，用法见 `modules/display/notes.md` §4 |
 | `fdt_inventory.py` | 把原厂 FDT 导成 Markdown 硬件清单；`UNIXNU_STOCK_FDT` 指定 FDT（默认 `inputs/stock.fdt`） |
 
 ## 4. 双系统（设备操作，写分区前先备份并记录当前 GPT/槽位）
 
 `dual_sys/` 内的脚本：`gpt.py`（GPT 校验/预留）、`partition.py`（inspect/plan/apply/verify）、`write_gpt.sh`（只写表）、`restore_gpt.py`+`restore.sh`（回滚 GPT，不回滚 F2FS）、`f2fs-shrink.c`（F2FS 缩容，需交叉编译）、`twrp.sh`（bundle 内运行）、`test_dual_sys.py`（离线测试）。
-`tests/test-data-store-dump.sh`：Data store dump 的冒烟测试。
+> 旧 `tests/test-data-store-dump.sh` 随 `forensics/tests/` 一起删除，目录已不存在；Data store 取证脚本仍在 `_work/tools/forensics/data-store/`（见 §3）。
 
 ## 5. 2026-11-30 删除的脚本（不可用，历史在 git）
 
