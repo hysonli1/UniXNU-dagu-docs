@@ -17,4 +17,4 @@
 - 本次 panic 现场：`_Assert` ← `panic_with_data` ← `pmap_destroy_internal.cold.3` ← `pmap_destroy_internal` ← `pmap_destroy` ← `vm_map_destroy` ← `posix_spawn` ← `unix_syscall` — 已实测（用 kernel.macho 符号表逐帧符号化）— 日志 panic 帧 + `/tmp` 符号化输出
 - Data volume 本次是 `disk2s1`（32 GiB packed seed + overlay），mount-complete 68.23 s；`disk0` 只是初始化阶段读 seed — 已实测 — `msgbuf.txt:1670-1687`
 - `DAGU-FRAMEINFO` 由 UI 在 137.7 s 调用并返回成功 → frame-info 补丁路径已被真实会话验证 — 已实测 — `msgbuf.txt:1872`
-- 已知失败链（显示会话停滞 → watchdog stackshot → 二次崩溃）写在显示脚本注释里，本次二次表现变为 pmap 断言 — 已读取 — `scripts/build-gop-display-dagu.py:72-80`
+- 已知失败链（显示会话停滞 → watchdog stackshot → 二次崩溃）写在显示脚本注释里，本次二次表现变为 pmap 断言 — 已读取 — `scripts/dagu/dagu-gop-display.py:72-80`

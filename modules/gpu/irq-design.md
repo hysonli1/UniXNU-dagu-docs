@@ -446,7 +446,7 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
   想切回来只需改一行：把 `const bool infinite = (timeout_ns == ~0ull);` 换成
   「`timeout_ns > 10s ? 10s : timeout_ns`」并删掉 `infinite` 分支。
 - **`hwcg.patch` 与本文件两个补丁无冲突**，任意先后都可以；它新增的 `A650Hwcg.cpp` 要记得已经在
-  `scripts/build-dagu-gpu-kernel.py` 的源文件清单里登记过（它自己那个 hunk 做了这件事）。
+  `scripts/dagu/dagu-gpu-kernel.py` 的源文件清单里登记过（它自己那个 hunk 做了这件事）。
 
 ---
 
@@ -505,7 +505,7 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
 2. **host**：`package/Gpu/tests/run-host-tests.sh`——它编译 `irq/A650Irq.cpp`、`submit/A650Submit.cpp`
    且开 `-Wall -Wextra -Werror`（脚本 :60-75）。新增代码全部在 `#ifdef DAGU_GPU_KERNEL` 内，
    host 路径行为不变；`GpuIrq::Start()` 默认实现保证 `MockIrq` 不用改。
-3. **内核编译**：`scripts/build-dagu-gpu-kernel.py`（**不要**跑 `build-all.sh`）。
+3. **内核编译**：`scripts/dagu/dagu-gpu-kernel.py`（**不要**跑 `build-all.sh`）。
    新增头文件不需要登记；**没有新增 .cpp**（`A650IrqShared.h` 只是声明，定义在已有的 `A650Irq.cpp`）。
 4. **真机**：见 §8.2 的六行验收。
 5. **回归重点**：`GpuDevice::Stop()` 现在会调 `Release()`——host 测试 `StartEngineOrder` 里
@@ -556,7 +556,7 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
 | `package/Gpu/core/GpuDevice.cpp` | 26-27 / 48 / 62 / 95-96 / 208-215 / 217-230 / 232-240 / 256 / 268-280 | 见 §1.3 表 |
 | `package/Gpu/service/A650UserClient.cpp` | 377 / 414 | `WaitFenceTimeout` 的 externalMethod 调用点 |
 | `package/Gpu/tests/run-host-tests.sh` | 60-75 | host 编译 `-Wall -Wextra -Werror`，含 `A650Irq.cpp`/`A650Submit.cpp` |
-| `scripts/build-dagu-gpu-kernel.py` | 24 / 84-108 / 126-136 | 编译 flags、源文件清单（新增 .cpp 必须登记） |
+| `scripts/dagu/dagu-gpu-kernel.py` | 24 / 84-108 / 126-136 | 编译 flags、源文件清单（新增 .cpp 必须登记） |
 | `refs/.../drivers/Adreno650/NativeAdrenoIrq.cpp` | 11-15 / 50-55 / 111-113 / 124 / 126 | 0x37/0x824 偏移；kEnableA6xx；先 ack 后解码；只读 0x823 |
 | `refs/.../package/Tb371fcGpu/GpuProbe.cpp` | 498 / 1005-1018 / 1021-1025 / 1064-1066 / 1424-1426 | ISR 全文 / attach(32+300) / publish / 顺序：cp→irq→publish |
 | `refs/dagu/.../msm/a6xx_reg.h` | 55-57 / 99-100 / 123 / 445-447 | 0x821/0x823/0x824；SQE_STAT；0x201；0x1f/0x37/0x38 |

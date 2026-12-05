@@ -74,7 +74,7 @@ _work/
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
 - 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`gpu`）。
 - GPU 的**进度**只写 `../package/Gpu/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
-- 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓 `scripts/` 只留 **15 个**随代码提交的构建脚本（12 个 `build-*.py` + `prepare-dagu-firmware.py` + `seed-data-dagu-prefs.py` + `package.sh`；`__pycache__` 不入库）。
+- 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓共 **15 个**随代码提交的构建脚本，分两处：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属脚本（`dagu-<module>.py` 命名；`__pycache__` 不入库）。`board.toml` 里 dagu 脚本写 `dagu/<name>.py`（相对 `tree/scripts/`），另一类写 `scripts/dagu/<name>.py`（相对树根）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。
 - **临时产物一律写 `tmp/`**：`_work/tmp/` 为跨模块共用，模块专属用 `_work/modules/<m>/tmp/`；两者都在 `.gitignore` 内，不提交、不放参考材料。
 - 本仓 `_work/` 不再保留草稿区：`patch-work/`、`patches-draft/`、`tools/gpu-user/`、`bootlog-tools/hosted/` 已于 2026-12-06 删除（需要时查本仓 git 历史），实验性补丁草案只放 `tmp/` 或直接按 `package/Gpu/PLAN.md` 的正式补丁路径落地。

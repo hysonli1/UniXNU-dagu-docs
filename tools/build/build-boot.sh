@@ -96,7 +96,7 @@ if [ "$skip_payload" -eq 0 ]; then
         if [ -n "${GPU_EXTRA_CDHASH:-}" ]; then
             for h in ${GPU_EXTRA_CDHASH}; do extra+=(--extra-cdhash "$h"); done
         fi
-        python3 "$ROOT/scripts/build-dagu-owner-trust.py" \
+        python3 "$ROOT/scripts/dagu/build-dagu-owner-trust.py" \
             --bundle "$BUNDLE" \
             --trust "$UNIXNU/build/adreno-metal-plugin/trust.json" \
             ${extra[@]+"${extra[@]}"} \

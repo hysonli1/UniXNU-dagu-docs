@@ -21,13 +21,13 @@
 | 板级开关 / 组件 / archives / ADT / 存储几何 / 内核参数 | `board.toml`、`configs/dagu_defconfig` |
 | 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，详见 `knowledge/build-chain-2026-11-30.md` 的教训汇总） |
 | XNU 板级补丁 | `patches/xnu/*.patch` + 登记进 `patches/xnu/series` |
-| 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/build-gop-display-dagu.py` 的 `BOARD_PATCHES` 应用，不走 series） |
-| 板级内核/驱动构建脚本 | `scripts/`（含 `dual_sys/`） |
-| **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/build-native-ufs-dagu.py`） |
+| 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/dagu/dagu-gop-display.py` 的 `BOARD_PATCHES` 应用，不走 series） |
+| 板级内核/驱动构建脚本 | `scripts/`：根 3 个与官方同名的入口（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属（`dagu-<module>.py` 命名）；`dual_sys/` 已迁 `_work/tools/dual_sys/` |
+| **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/dagu/dagu-ufs-native.py`） |
 | GPU（A650）驱动/诊断 | `package/Gpu/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Gpu/ARCHITECTURE.md`）；进度见 `package/Gpu/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
-| 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/build-gop-display-dagu.py` |
+| 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py` |
 | 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
-| 双系统分区工具 | `scripts/dual_sys/` |
+| 双系统分区工具 | `_work/tools/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
 | 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/modules/gpu/`（GPU 硬件事实与取证）、`_work/tools/`（工具） |
 | 工作记录/状态 | `_work/`（独立 git；状态唯一来源） |

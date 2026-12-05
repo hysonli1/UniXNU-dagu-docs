@@ -29,7 +29,7 @@
 | Apple 显示族（预链接） | `IOMobileGraphicsFamily` / `IOMobileFramebufferLegacy`（kernelcache 内） |
 | 官方板级组件 | `UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp` |
 | 设备 glue（我们实现） | `UniXNU-dagu/package/DaguDisplayGlue.cpp` |
-| ABI 生成器 | `UniXNU-dagu/scripts/build-gop-display-dagu.py`（`named` 槽表） |
+| ABI 生成器 | `UniXNU-dagu/scripts/dagu/dagu-gop-display.py`（`named` 槽表） |
 | 帧信息补丁 | `patches/dagu-display-frameinfo.patch`（槽 213 `supportedFrameInfo`） |
 | soft-guard 补丁 | `patches/dagu-display-softguard.patch`（槽 211/306） |
 | default-surface 补丁 | `patches/dagu-display-defaultfb.patch`（槽 174 override；当前含 242 stub） |

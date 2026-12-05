@@ -7,11 +7,12 @@
 
 | 位置 | 内容 |
 |---|---|
-| 设备仓 `scripts/`（15 个，随代码提交） | 12 个 `build-*.py`（`arm-driver`、`dagu-a650-gmu`、`dagu-accelerator`、`dagu-bridge-variant`、`dagu-common`、`dagu-gpu-kernel`、`dagu-owner-trust`、`dagu-plugin-variant`、`gop-display-dagu`、`native-ufs-dagu`、`owner-systemos-policy`、`platform-power-dagu`）、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`、`package.sh` |
+| 设备仓 `scripts/`（根 3 个，随代码提交） | `build-arm-driver.py`（同名覆盖官方）、`build-owner-systemos-policy.py`、`package.sh` |
+| 设备仓 `scripts/dagu/`（12 个设备专属，`dagu-<module>.py` 命名） | `dagu-ufs-native.py`、`dagu-common.py`、`dagu-gpu-kernel.py`、`dagu-gpu-a650-gmu.py`、`dagu-gpu-accelerator.py`、`dagu-gpu-metal-bridge-variant.py`、`dagu-gpu-metal-plugin-variant.py`、`dagu-power-platform.py`、`dagu-gop-display.py`、`build-dagu-owner-trust.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py` |
 | `_work/tools/build/` | `build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`make-sparse.py`、`verify-boot-artifacts.py` |
 | `_work/tools/dual_sys/` | 双系统分区/恢复工具 |
 
-本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 复制设备仓 `scripts/` 的 15 个 + 官方脚本（`__pycache__`/`*.pyc` 不入库）。
+本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 递归复制设备仓 `scripts/`（含 `dagu/` 子目录）的 15 个 + 官方脚本（`__pycache__`/`*.pyc` 不入库）。**引用写法有两套**：`board.toml [kernel] archives` 里的 dagu 条目写 `dagu/<name>.py`（解析到 `tree/scripts/<entry>`）；`[firmware] preflight` 与 `[payload] skip_setup_tool` 写 `scripts/dagu/<name>.py`（相对树根）。
 
 ## 0. 实测状态（2026-11-30）
 
@@ -22,14 +23,14 @@
 | 文件 | 作用 | 被谁引用 |
 |---|---|---|
 | `build-arm-driver.py` | **同名覆盖**官方脚本：prepend iOS `TargetConditionals.h`，拿 190 槽 ABI（`-DNATIVE_VERIFIED_BLOCK=1` 变体） | `board.toml [kernel] archives` |
-| `build-native-ufs-dagu.py` | 编译 vendored UFS 驱动（`package/NativeUfs-dagu`）+ IOBlockStorageDevice + BootLog → `libShengUfs.a`；**构建时自动应用 190 槽修正** | `archives` |
-| `build-dagu-a650-gmu.py` | 编译 A650 GMU kit / 诊断探针（`package/A650`）→ `libShengUfs.a` | `archives` |
-| `build-platform-power-dagu.py` | PMGR shim（`CONFIG_XNU_SHENG_PMGR=1` 时必需）→ `libShengPlatformPower.a` | `archives` |
-| `build-gop-display-dagu.py` | 显示 archive：`GopFramebuffer` 是 embedded 组件，必须由本脚本产出 late.a + `build-report.json`；同时应用两个显示补丁（`BOARD_PATCHES`） | `archives` + `[kernel.embedded_components]` |
-| `prepare-dagu-firmware.py` | 固件构建 preflight：把 `Binaries/pipa` 拷成 `Binaries/dagu`（已知偏差） | `board.toml [firmware] preflight` |
-| `seed-data-dagu-prefs.py` | `--skip-setup` 的板级 wrapper：跑官方 skip-setup 工具后追加一个偏好（`--no-auto-dim` 相关） | `board.toml [payload] skip_setup_tool` |
+| `dagu/dagu-ufs-native.py` | 编译 vendored UFS 驱动（`package/NativeUfs-dagu`）+ IOBlockStorageDevice + BootLog → `libShengUfs.a`；**构建时自动应用 190 槽修正** | `archives` |
+| `dagu/dagu-gpu-a650-gmu.py` | 编译 A650 GMU kit / 诊断探针（`package/A650`）→ `libShengUfs.a` | `archives` |
+| `dagu/dagu-power-platform.py` | PMGR shim（`CONFIG_XNU_SHENG_PMGR=1` 时必需）→ `libShengPlatformPower.a` | `archives` |
+| `dagu/dagu-gop-display.py` | 显示 archive：`GopFramebuffer` 是 embedded 组件，必须由本脚本产出 late.a + `build-report.json`；同时应用两个显示补丁（`BOARD_PATCHES`） | `archives` + `[kernel.embedded_components]` |
+| `dagu/prepare-dagu-firmware.py` | 固件构建 preflight：把 `Binaries/pipa` 拷成 `Binaries/dagu`（已知偏差） | `board.toml [firmware] preflight` |
+| `dagu/seed-data-dagu-prefs.py` | `--skip-setup` 的板级 wrapper：跑官方 skip-setup 工具后追加一个偏好（`--no-auto-dim` 相关） | `board.toml [payload] skip_setup_tool` |
 | `package.sh` | 官方打包入口（`unixnu release` 的板级壳），读 `[package] unixnu` | `board.toml [package]` |
-| 其余组件构建器（`build-dagu-common.py`、`build-dagu-gpu-kernel.py`、`build-dagu-accelerator.py`、`build-dagu-bridge-variant.py`、`build-dagu-owner-trust.py`、`build-dagu-plugin-variant.py` 等） | GPU / accelerator / bridge / plugin 变体的 archive 构建器；完整 12 个 `build-*.py` 清单见 §0 表 | `board.toml [kernel] archives` / 对应组件 recipe |
+| 其余组件构建器（`dagu/dagu-common.py`、`dagu/dagu-gpu-kernel.py`、`dagu/dagu-gpu-accelerator.py`、`dagu/dagu-gpu-metal-bridge-variant.py`、`dagu/build-dagu-owner-trust.py`、`dagu/dagu-gpu-metal-plugin-variant.py` 等） | GPU / accelerator / bridge / plugin 变体的 archive 构建器；完整的 12 个 `scripts/dagu/` 清单见 §0 表 | `board.toml [kernel] archives` / 对应组件 recipe |
 
 > `build-owner-systemos-policy.py` 也在 §0 的 15 个里；bootstrap 步骤会从 `tree/scripts` 里跑到它（设备脚本覆盖 kit 版本）；签名/校验 SystemOS 虚拟介质，别删。
 
