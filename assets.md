@@ -8,7 +8,7 @@
 | 仓库 | 角色 | HEAD（2026-11-30） | 能否改 |
 |---|---|---|---|
 | `UniXNU/` | 官方框架：构建系统、组件目录、OS profile、patch series | `4765758`（2026-11-29） | ❌ 零修改（上游 PR 才行） |
-| `UniXNU-dagu/` | dagu 设备仓库：board.toml、defconfig、DTS、补丁、脚本、DaguPkg、docs | `ac4c9bc`（2026-11-25） | ✅ 主修改区 |
+| `UniXNU-dagu/` | dagu 设备仓库：board.toml、defconfig、DTS、补丁、脚本、Power（PMGR shim）、docs | `ac4c9bc`（2026-11-25） | ✅ 主修改区 |
 | `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、DTB | `0e90a69`（2026-11-25） | ✅ 可改 |
 
 远端：`UniXNU-dagu` → `git@github.com:lihaisong1/UniXNU-dagu.git`；`uefi-dagu` 见其 `.git/config`（待核对）；`UniXNU` → `UniXNU/UniXNU`。**不 push**（D-006）。

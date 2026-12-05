@@ -8,7 +8,7 @@
 | 路径 | 职责 | 能改吗 |
 |---|---|---|
 | `UniXNU/`（官方） | 构建系统 `scripts/unixnu/`、组件目录 `components.toml`、OS profile、通用 UEFI 包、平台补丁 | ❌ **零修改**；需要改就提上游 PR，不在工作区落改动 |
-| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/`（DaguPkg / NativeUfs-dagu / A650 / 显示 glue）、`_work/`（唯一知识入口） | ✅ 主修改区 |
+| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/`（Power / NativeUfs-dagu / A650 / 显示 glue）、`_work/`（唯一知识入口） | ✅ 主修改区 |
 | `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、固件 DTB、SEC 入口交接 | ✅ 可改 |
 | 仓库外 `inputs/` | IPSW、原厂 FDT、交叉工具链 | ⚠️ 只读；**本机目前不存在** |
 | 仓库外 `refs/` | 参考实现（sm8250-common、小米内核、其他机型移植） | ❌ 只读 |
@@ -26,7 +26,7 @@
 | **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/dagu/dagu-ufs-native.py`） |
 | GPU（A650）驱动/诊断 | `package/Gpu/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Gpu/ARCHITECTURE.md`）；进度见 `package/Gpu/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
 | 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py` |
-| 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
+| 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`（`DaguLogDxe` 与 `Include/DaguLogBuffer.h`，2026-12-06 从 `package/DaguPkg/` 迁入）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
 | 双系统分区工具 | `_work/tools/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
 | 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/modules/gpu/`（GPU 硬件事实与取证）、`_work/tools/`（工具） |
