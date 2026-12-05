@@ -1,17 +1,16 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-12-05 21:20
+更新：2026-12-06
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-05）：Adreno 650 GPU / Metal 接入 —— A6「`SpringBoard` 首帧出桌面」（`fl51` `smp=1` 八核真机验机中）。**
-- **A1–A5 全部真机通过**：内核 GPU 上电/CP 自检/SMMU/ABI v2/sRGB+XR10 前端（fl43 `crashed: backboardd=0`）→ 首次真实 `SubmitIbs` 207 µs 无 fault（fl44 `0xF47` WB-IS）→ 根除 `uptime ≈ 80 s` UFS `TransferPoll.h` TOCTOU 假超时（fl48，commit `2c831dd`）。
-- **已打穿两道 A6 阻塞**：
-  1. `fl49`（commit `68390fc`）：接入上游 `AppleKeyStoreState`（`offline-key-events=1 aks=1`）+ `NativeSandboxGrantProcess` 补齐 `SpringBoard,CollectionsPoster,PosterBoard` → 实机 `746 s` 0 错，`liveactivitiesd` 崩溃归零，`SpringBoard` 解卡来连 GPU。
-  2. `fl50`（待验完 `fl51` 后提交）：对照 `SM8250_UniXNU-tb371fc` 实现 4 槽多客户端 GPU（`backboardd` `slot=0` 512 MiB、`SpringBoard` `slot=1` 128 MiB、`kL3Slots=512`、`kMaxBo=1024`、`kTotalQueues=32`、关闭前 `waitPendingWork`）+ 热路径日志降噪 → 实机 0 崩溃 0 fault、`transfer=8`。
-- **当前动作（`fl51` `83c98757…`）**：恢复 `smp=1`（8 核并行消除单核 ~77 s/进程 shader 编译瓶颈）并移除 `dagu-gpu-diag=1`，正在实机验机等待结果。
-- **计划与进度（单一事实来源）**：[`../package/Gpu/PLAN.md`](../package/Gpu/PLAN.md)（§0 现状、§1 验收阶梯、§5.2 镜像表、§7 变更记录）
+**焦点（2026-12-06）：Adreno 650 GPU / Metal 接入 —— A6 达成（`fl55` 出全彩桌面），转 M5。**
+- **A1–A6 全部真机通过**：内核 GPU 上电/CP 自检/SMMU/ABI v2 → 首次真实 `SubmitIbs` 207 µs 无 fault（`fl44` `0xF47` WB-IS）→ sRGB+XR10 前端跨过 `'b3a8'`（`fl43`）→ 8 槽多客户端（`fl52`）→ **ZAP 走 SCM PAS 13 退出安全模式（`fl55`）**。
+- **A6 证据（`fl55`，`boot-fl55-20261205-2310.img` sha256 `2ec3aef7`）**：`backboardd`(slot 0) / `SpringBoard`(slot 1) / `WidgetRenderer_Default`(slot 2) 并发用 GPU，18 次 `DAGU-SWAP` 1600×2560 全 `accepted=1`，`crashed=0` / `ring timeout=0` / SMMU fault=0。真机日志 `gen/bootlog/boot-fl55-20261205-2310/untagged-232200/msgbuf.txt`。
+- **关键教训**：CP 上电默认在**安全模式**（`RBBM_SECVID_TRUST_CNTL(0xf400)=0x1`）；不加载 ZAP 时提交要么 `CP_OPCODE_ERROR` 要么 `ring timeout`——这是 `fl53`/`fl54` 两轮失败的真因。
+- **下一阶段 M5**：异步 `Submit`（Job 表）、每进程 GPU 页表、GIC SPI 300 真中断、`GetSurfaceGen`(20)。
+- **计划与进度（单一事实来源）**：[`../package/Gpu/PLAN.md`](../package/Gpu/PLAN.md)（§0 现状、§1 验收阶梯、§5.2 镜像谱系、§7 变更记录）
 - **架构与判据**：[`../package/Gpu/ARCHITECTURE.md`](../package/Gpu/ARCHITECTURE.md)
-- 模块状态：[`modules/gpu/status.md`](modules/gpu/status.md)（以 `PLAN.md` 为准）
+- **GPU 参考文档（现行）**：[`modules/gpu/`](modules/gpu/) —— `hardware/`（硬件事实：`power-clock`、`smmu-programming`、`smmu-initcontext`、`gmu-hfi`、`cp-sqe-zap`、`agx-abi`）、`evidence/`（取证：`vendor-boot-trace`、`vendor-kernel-rev`、`xnu-io`、`reverse/`）、`known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` + `irq-attach.patch`
 
 ## 路由
 
@@ -28,7 +27,8 @@
 | 环境/工具就绪状态 | `modules/env/status.md` |
 | 真机启动状态/卡点分析 | `modules/bringup/status.md`、`modules/bringup/notes.md` |
 | **GPU 计划与进度** | `../package/Gpu/PLAN.md` |
-| **GPU 架构与当前卡点** | `../package/Gpu/ARCHITECTURE.md`、`modules/gpu/status.md` |
+| **GPU 架构与判据** | `../package/Gpu/ARCHITECTURE.md` |
+| **GPU 硬件/取证参考** | `modules/gpu/`（目录布局见上「焦点」末条） |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md` |
 
@@ -47,12 +47,16 @@
 | `knowledge/scripts-catalog.md` | living | 脚本增删/引用变化 |
 | `modules/env/status.md`、`notes.md` | living / 追加 | 环境状态 |
 | `modules/bringup/status.md`、`notes.md` | living / 追加 | 真机启动状态 |
+| `modules/gpu/hardware/*` | living | 硬件事实订正（寄存器/序列/ABI） |
+| `modules/gpu/evidence/*` | 只追加 | 新取证材料（trace/反编译/日志分析） |
+| `modules/gpu/known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` | living | 事实清单、骨架回归判据、审计结论、中断方案 |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
 
 ## 规则（2026-11-30 起）
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
-- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（按需建，现在是 `env` 一个）。
+- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`gpu`）。
+- GPU 的**进度**只写 `../package/Gpu/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
 - 构建入口统一是 `_work/tools/build/build-all.sh`；`scripts/` 只留 9 个随代码提交的构建脚本。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。

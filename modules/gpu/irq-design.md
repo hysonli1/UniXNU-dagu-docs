@@ -15,7 +15,7 @@
 
 **必须先说这件事**，否则下面每个 `文件:行` 都对不上。
 
-- **code_fact**：`_work/reports/gpu-audit/irq-timer.md` 与 `cp-ring.md` 引用的是
+- **code_fact**：已归档的 `irq-timer` 与 `cp-ring` 模块审计报告引用的是
   **重构前**的 `package/Gpu/cp/A650Cp.cpp`（666 行）。当前 HEAD（`0271417 GPU driver bringup`）
   已经把它拆成三层：`cp/A650Cp.cpp` 357 行（init/hw_init，无 fence 逻辑）、
   `ring/A650Ring.cpp` 89 行（`RingSubmit`）、`submit/A650Submit.cpp` 213 行（fence/等待/时间戳/Status）。
@@ -370,7 +370,7 @@ bool FenceSleepOnce(const volatile UINT32 *fence, UINT32 seq, UINT32 slice_us)
 
 ## 7. 交付的两个补丁
 
-都在 `_work/patches-proposed/`，都是 `diff -u` + `a/`、`b/` 相对路径，**已用 `git apply --check` 验证过
+都在本文件同目录（`modules/gpu/irq-attach.patch` 等），都是 `diff -u` + `a/`、`b/` 相对路径，**已用 `git apply --check` 验证过
 可以按顺序干净落地**（验证方式：把 HEAD 的对应文件拷到 `/tmp/verify`，`git init` 后
 `git apply --check p1 && git apply p1 && git apply --check p2 && git apply p2`，结果与编辑树逐文件 `diff -r` 一致）。
 
@@ -416,7 +416,7 @@ handler 若是成员函数、`context=&irq_`，删完后再来一次派发就是
 
 ### 7.3 与同目录其它并行补丁的重叠（**合并前必读**）
 
-`_work/patches-proposed/` 里还有同一时段别人产出的补丁。我用「干净副本 + `git apply`」实测了组合：
+同一时段还产出过其它补丁（已随 fl55 后的文档清理删除，原文见 `_work` git 历史）。我用「干净副本 + `git apply`」实测了组合：
 
 | 组合（先后） | 结果 |
 |---|---|

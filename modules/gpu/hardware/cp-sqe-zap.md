@@ -94,3 +94,26 @@ phdr[1] NULL: offset 0x1000, vaddr 0x6000, filesz 0x1a38, memsz 0x2000
 | `CP_INIT_MASK` 11 个 ordinal 的完整值 | ⚠️ | `_set_ordinals` 已给出条件，但 A650 的实际 `CP_INIT_MASK`/`pwrup_reglist` 需读 `adreno_a6xx.c` 的 A650 分支 |
 | `adreno_set_unsecured_mode` 的 PM4 包 | ⚠️ | 反汇编/源码逐指令 |
 | ZAP 段内容 | ❌ | Hexagon 反汇编（当前只确认 ELF 元数据） |
+
+## 5. XNU 侧实际路径（2026-12-05 落地，fl55 真机通过）
+
+Android 的 `subsystem_get` + PIL 在 XNU 不存在，我们改用 **SCM（Secure Monitor Call）直接走 PAS 13**，
+实现见 `package/Gpu/zap/A650Zap.cpp`（`ZapLoadPil`），流程：
+
+1. 读 `RBBM_SECVID_TRUST_CNTL(0xf400)`（真机启动态 = `0x1`，即 CP 处于 secure 模式）；
+2. 解析 `package/Gpu/firmware/a650_zap.elf`（13964 B / 3 phdr / 1 reloc，span `0x1000`），
+   元数据放 `0xd4e91000`（8192 B）；
+3. `PAS_INIT_IMAGE(pas=13)` → `PAS_MEM_SETUP(pas=13, pa=0x8681a000, len=0x1000)` →
+   `PAS_AUTH_AND_RESET(pas=13)`（三次均 `a0=0 a1=0 resumes=0`）；
+4. `CP_SET_SECURE_MODE(0)` 退出安全模式，再读 `RBBM_SECVID_TRUST_CNTL` 得 `0x0`（was `0x1`）。
+
+**教训**：只做第 4 步（不加载 ZAP）时 `Submit` 能进 ring 但 CP 立刻 `CP_OPCODE_ERROR` / ring timeout；
+fl55 加 ZAP 后同一 IB 全集干净消费。⇒ **ZAP 是 M4/M5 提交路径的硬前置，不是可选项**。
+真机日志（`boot-fl55-20261205-2310/untagged-232200/msgbuf.txt`）：
+
+```
+A650Zap.cpp:322 Load() before leaveSecure: RBBM_SECVID_TRUST_CNTL(0xf400)=0x1
+A650Zap.cpp:228 ZapLoadPil() parsed a650_zap.elf: size=13964 phdrs=3 reloc=1 span=0x1000 meta=0xd4e91000(8192B)
+A650Zap.cpp:245 ZapLoadPil() PAS_MEM_SETUP(pas=13 pa=0x8681a000 len=0x1000): a0=0 a1=0x0 resumes=0 ms=0
+A650Zap.cpp:332 Load() after leaveSecure: CP_SET_SECURE_MODE(0)=Ok RBBM_SECVID_TRUST_CNTL=0x0 (was 0x1)
+```

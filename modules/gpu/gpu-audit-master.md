@@ -2,7 +2,10 @@
 
 > 综合人：agent-18（总架构师）
 > 日期：2026-12-04
-> 输入：`gpu-audit-context.md`（共享上下文）+ `gpu-audit/` 下 10 份模块报告（core-bringup / power-clock / smmu-vm / gmu-hfi / memory-bo / cp-ring / irq-timer / service-abi / platform-io / metal-contract），全部逐字读完，非摘要。
+> 输入：共享上下文 + 10 份模块报告（core-bringup / power-clock / smmu-vm / gmu-hfi / memory-bo / cp-ring /
+> irq-timer / service-abi / platform-io / metal-contract），全部逐字读完，非摘要。
+> **历史材料（2026-12-06 归档说明）**：那 10 份模块报告与共享上下文已在 fl55 后清理（结论已落进代码与
+> `package/Gpu/ARCHITECTURE.md`），需要原文时查 `_work` 的 git 历史（`chore: pre-cleanup snapshot` 之前的提交）。
 > 背景决定（用户拍板，硬约束）：
 > 1. 允许移植参考实现（tb371fc，MIT）——移植件必须保留 license 头并标注 adapted-from；
 > 2. **先修正/完善大体代码架构，再填充代码实现**（架构是地基）；

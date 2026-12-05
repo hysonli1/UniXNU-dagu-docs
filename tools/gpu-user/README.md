@@ -112,13 +112,13 @@ RESULT: PASS
 `exit=0` 才算全过。任一步 FAIL 会立刻打印 `RESULT: FAIL` 并走清理，`exit=1`。
 
 关键点：**`Submit.buffers[0].bytes` 必须是 16**（4 dwords），不是整个 4 KiB BO；
-传 4096 会让 CP 读完 4 个有效词后读到全 0 → type-0 包 → `CP_OPCODE_ERROR`（`A650Accelerator.cpp:375-379` 已踩过）。
+传 4096 会让 CP 读完 4 个有效词后读到全 0 → type-0 包 → `CP_OPCODE_ERROR`（`service/A650UserClient.cpp` 的 Submit 校验已踩过）。
 
 ## 6. 失败时看内核日志
 
 日志格式是 `[级别 组名] 文件:行 函数() 消息`，组名渲染成 `GPU::publish` / `GPU::cp`
 （任务里写的 `publish:` / `cp: ib[0]` 是简写）。需要 `log=1`（board 已有）与
-`dagu-gpu-diag=1`（GPU 全量日志，见 `_work/modules/gpu/status.md`）。
+`dagu-gpu-diag=1`（GPU 全量日志，关键字判读见 `package/Gpu/ARCHITECTURE.md` §10）。
 
 | 关键字 | 典型行 | 说明 |
 |---|---|---|

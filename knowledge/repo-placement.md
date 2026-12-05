@@ -24,12 +24,12 @@
 | 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/build-gop-display-dagu.py` 的 `BOARD_PATCHES` 应用，不走 series） |
 | 板级内核/驱动构建脚本 | `scripts/`（含 `dual_sys/`） |
 | **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/build-native-ufs-dagu.py`） |
-| GPU（A650）移植与诊断 | `package/A650/`（`DaguA650Platform.cpp` 含全部探针） |
+| GPU（A650）驱动/诊断 | `package/Gpu/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Gpu/ARCHITECTURE.md`）；进度见 `package/Gpu/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
 | 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/build-gop-display-dagu.py` |
-| 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`、`DaguDebugLib`）、`package/common/bootlog/BootLog.cpp` |
+| 板级 UEFI 驱动/日志 | `package/DaguPkg/`（`DaguLogDxe`）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
 | 双系统分区工具 | `scripts/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
-| 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/tools/`（工具） |
+| 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/modules/gpu/`（GPU 硬件事实与取证）、`_work/tools/`（工具） |
 | 工作记录/状态 | `_work/`（独立 git；状态唯一来源） |
 
 ## 3. 同名覆盖（技术债，需登记）
