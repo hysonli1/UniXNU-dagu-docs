@@ -99,7 +99,7 @@ if [ "$skip_payload" -eq 0 ]; then
         python3 "$ROOT/scripts/build-dagu-owner-trust.py" \
             --bundle "$BUNDLE" \
             --trust "$UNIXNU/build/adreno-metal-plugin/trust.json" \
-            "${extra[@]}" \
+            ${extra[@]+"${extra[@]}"} \
             "$OWNER_BUNDLE"
         BUNDLE="$OWNER_BUNDLE"
         echo "== payload carries GPU addon: $GPU_ADDON =="

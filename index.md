@@ -1,19 +1,17 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-12-04
+更新：2026-12-05 21:20
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-04）：Adreno 650 GPU / Metal 接入 —— M3「设备建出后不崩」。**
-- 内核侧全链路已通（GMU 冷启动 → CP 自检 `0x5AFE1234` → fence → IOKit 发布 → ABI v2 → 隧道/mailbox → 插件连上）。
-- 插件已能**建出 Metal 设备**（打点 `0x6814 + 0x6802`），但 **backboardd 在 1.4~2.0 s 内崩溃**
-  （`Process[N] crashed: … Too many corpses`），因此 **`Submit` 从未发生**；
-  我们看到的 `clientClose` 是内核拆「死者连接」，不是客户端主动关闭。
-- **崩溃报告没有落盘**：Data 卷 `CrashReporter/` 里 100 份 stackshot（288）、34 份真实崩溃（309，全是 liveactivitiesd）、
-  **0 份 backboardd**；stackshot 中 backboardd 无一帧落在我们的 plugin/turnip 里。
-- 已排除（不要再追）：floor 拒绝、ABI 结构不一致、沙箱为主因、6 MiB 连续物理、"客户端放弃"。
-- **计划与进度（单一事实来源）**：[`../package/Gpu/PLAN.md`](../package/Gpu/PLAN.md)（§0 现状、§3 当前节点、§7 变更记录）
+**焦点（2026-12-05）：Adreno 650 GPU / Metal 接入 —— A6「`SpringBoard` 首帧出桌面」（`fl51` `smp=1` 八核真机验机中）。**
+- **A1–A5 全部真机通过**：内核 GPU 上电/CP 自检/SMMU/ABI v2/sRGB+XR10 前端（fl43 `crashed: backboardd=0`）→ 首次真实 `SubmitIbs` 207 µs 无 fault（fl44 `0xF47` WB-IS）→ 根除 `uptime ≈ 80 s` UFS `TransferPoll.h` TOCTOU 假超时（fl48，commit `2c831dd`）。
+- **已打穿两道 A6 阻塞**：
+  1. `fl49`（commit `68390fc`）：接入上游 `AppleKeyStoreState`（`offline-key-events=1 aks=1`）+ `NativeSandboxGrantProcess` 补齐 `SpringBoard,CollectionsPoster,PosterBoard` → 实机 `746 s` 0 错，`liveactivitiesd` 崩溃归零，`SpringBoard` 解卡来连 GPU。
+  2. `fl50`（待验完 `fl51` 后提交）：对照 `SM8250_UniXNU-tb371fc` 实现 4 槽多客户端 GPU（`backboardd` `slot=0` 512 MiB、`SpringBoard` `slot=1` 128 MiB、`kL3Slots=512`、`kMaxBo=1024`、`kTotalQueues=32`、关闭前 `waitPendingWork`）+ 热路径日志降噪 → 实机 0 崩溃 0 fault、`transfer=8`。
+- **当前动作（`fl51` `83c98757…`）**：恢复 `smp=1`（8 核并行消除单核 ~77 s/进程 shader 编译瓶颈）并移除 `dagu-gpu-diag=1`，正在实机验机等待结果。
+- **计划与进度（单一事实来源）**：[`../package/Gpu/PLAN.md`](../package/Gpu/PLAN.md)（§0 现状、§1 验收阶梯、§5.2 镜像表、§7 变更记录）
 - **架构与判据**：[`../package/Gpu/ARCHITECTURE.md`](../package/Gpu/ARCHITECTURE.md)
-- 模块状态：[`modules/gpu/status.md`](modules/gpu/status.md)（旧的 `modules/gpu/living-plan.md` 已过时，以 `PLAN.md` 为准）
+- 模块状态：[`modules/gpu/status.md`](modules/gpu/status.md)（以 `PLAN.md` 为准）
 
 ## 路由
 
