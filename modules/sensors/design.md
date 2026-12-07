@@ -1,6 +1,6 @@
 # `package/Sensors/` — 传感器 Hub 架构与工作拆解（设计底账）
 
-> 状态：**设计已定稿，暂未开始代码移植**（待开发流程整理与基础设施完善后启动）。
+> 状态：**✅ 已立项，进入 S0 硬件/ABI 精核与 P0 实施中**（M0 已于 2026-12-07 v10 真机验收后关门，当前焦点转至本模块 P0 四件套：Hub 骨架 / 霍尔翻盖 / BQ27Z561+SMB5 真实电量与充电 / 合成 Motion HID 原生横屏）。
 > 证据来源：Android 实机导出 `deviceinfo_20261207-12_53_07.txt`、真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`refs/dagu/kernel_devicetree/qcom/dagu-sm8250.dtsi`、21H461 `kernelcache.decompressed`。
 
 ---

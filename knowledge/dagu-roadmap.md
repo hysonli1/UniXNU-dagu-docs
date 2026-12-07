@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-07（A6 全彩桌面达成后，转入 M0 基础设施；监控 Step 1 与 DebugUtil v2 已落地归档编译/符号/烟雾测试，另新增 §5 新模块强制门禁）。
+> **更新**：2026-12-07（**M0 v10 真机验收通过并正式关门**——`DaguHud` / `DebugTrace` 等全部 PASSED，记录电源关机与长按电源键遗留项；**当前焦点转入 M1 Sensors Hub**——先做 S0 硬件/ABI 精核与 P0 四件套实现）。
 
 ---
 
@@ -18,10 +18,11 @@
 | **KeyStore & PMGR 垫片** | `AppleKeyStoreState`、`package/KeyStore/`、`package/Power/PlatformPower.cpp` | `aks=1` 解决 `liveactivitiesd` 崩溃；`ApplePMGRNub` 垫片解锁 AMFI | ✅ 稳定可用 |
 | **USB Phase 1（CDC 控制台）** | `package/UsbDagu/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道 |
 | **Adreno 650 GPU / Metal** | `package/Adreno650/`（详情见 [`PLAN.md`](../../package/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端 | ✅ **A6 达成**（`fl55` 全彩桌面；转入 M4/GPU M5） |
-| **可观测性（M0 Step 1）** | `package/common/DebugUtil/`、`package/Monitor/`、`_work/tools/monitor/` | `DebugUtil v2` 两级掩码 + USB 热控；`DaguMonitorSnapshot` 160 B 只读快照：Uptime / EPSS 3 簇 CPU 频率 / GPU OPP·fence·busy / Display copy·vsync / XNU 页 / 背光 | ✅ 归档编译/符号/烟雾测试通过 |
+| **可观测性与基础闭环（M0）** | `package/common/DebugUtil/`、`package/Monitor/`、`package/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
 
-> **当前最高焦点**：全彩桌面已跑通，当前处于 **M0 基础设施与可观测性**：Step 1（内核只读快照 + USB `stats` + Mac 仪表盘）与 `DebugUtil v2` 已完成；正在把 7 个包按 `types.h` 规范化，之后统一全量静态编译与 `boot.img` 真机联调，再进 **M1 Sensors**。≥ M1 的新模块一律先过 §5 两条硬门禁。
-> **推进顺序**：**M0 基础设施与可观测性**（进行中）→ **M1 Sensors → M2 Audio → M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
+> **当前最高焦点**：**M1 Sensors Hub（`package/Sensors/`）**——P0 四件套（Hub 骨架 / 霍尔翻盖 / BQ27Z561+SMB5 真实电量与充电 / 合成 Motion HID 原生横屏），当前处于 **S0 硬件与 ABI 精核取证** 阶段。M1 一律先过 §5 两条硬门禁。
+> **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ **M1 Sensors**（进行中）→ **M2 Audio → M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
 
 ---
 
@@ -47,8 +48,8 @@ flowchart LR
 
 | 阶段 | 大模块 | 核心目标 | 依赖关系 | 阶段完成标志 |
 |---|---|---|---|---|
-| **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（当前最高优先） | USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
-| **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0（监控出口共用） | P0 四件套真机可用；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
+| **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
+| **M1** 🔥**当前焦点** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
 | **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0（推荐）+ Android S0 取证 | 系统媒体播放四声道有声不卡顿，录音可用 |
 | **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
@@ -58,7 +59,7 @@ flowchart LR
 
 ## 3. 分模块拆解与点亮流程
 
-### M0：基础设施与可观测性（当前最高优先）
+### M0：基础设施与可观测性（✅ 已达成，2026-12-07 v10 真机验收通过）
 
 **目标**：让后续每个硬件模块的 bring-up 与性能调优都具备「低噪声可热控日志 + 实时量化指标 + 稳定一键重启」，避免靠猜和反复进 TWRP。
 
@@ -66,12 +67,12 @@ flowchart LR
   1. **`DebugUtil v2`**（`package/common/DebugUtil/`）：在现有按 Tag/Level 过滤基础上，升级为两级掩码（编译期裁剪 + 运行期按模块/子域动态掩码）、轻量 Trace 计时点、与 `pe_kprintf` 联动抑制刷屏，并接入 USB CDC 热控命令（运行期开关日志与 Trace）。
   2. **实时监控体系**：
      - **Step 1（内核只读出口 + USB/Mac 仪表盘）— ✅ 已落地**：`package/Monitor/DaguMonitor.{h,cpp}` 暴露 160 B 稳定 ABI 的 `DaguMonitorSnapshot`（Uptime / EPSS 3 簇 CPU 频率 / VM 内存页 / 背光 / GPU OPP·fence·busy ticks / Display copy·transfer·retire·vsync 与 copy 耗时），Display 与 A650 侧为只读统计 getter（弱符号调用，子系统未就绪不崩）；USB CDC 提供 `stats` / `stats.on [ms]` / `stats.off` 周期流；Mac 侧零依赖 Python 仪表盘 `_work/tools/monitor/dagu-monitor.py`（终端 TUI、`--web` SSE 曲线、`--csv` 落盘、`--mock` 离线冒烟）。
-     - **Step 2（`daguhud` 板载悬浮窗）— ⏳ 待做**：在设备上运行轻量 userspace 悬浮窗，离线脱离 Mac 也能直接看到实时帧率、GPU 负载、内存与后续 M1 电量/温度。**ABI 已冻结**：`daguhud` 直接消费同一份 `DaguMonitorSnapshot`，不改布局。
-  3. **电源与重启补齐**（`package/Power/` + `package/UsbDagu/`）：补齐内核 `PE_halt_restart` 路径，确保系统关机/重启与 USB `reboot fastboot` 行为一致可靠。✅ 命令名偏差已先收：`reboot.fastboot` 与 `reboot fastboot` 现为等价别名，两者均广播也均分发；`PE_halt_restart` 本体仍待补。
-- **大致流程**：`DebugUtil v2` 两级掩码与 USB 热控 → 内核只读监控出口 + Mac 端仪表盘 → 补齐 `PE_halt_restart` / `reboot fastboot` → 落地 `daguhud` 板载悬浮窗。
+     - **Step 2（`DaguHud` 板载悬浮窗）— ✅ 已落地**：`package/Monitor/DaguHud.{h,cpp}`（Kernel GOP Scanout Overlay，零外部 SDK / 零 TrustCache / `Keep Data` 直用）直接消费已冻结的 160 B `DaguMonitorSnapshot`，纯整数 5×7×3 位图渲染 FPS / Copy ms / GPU MHz·busy% / CPU 3 簇 / Free MEM / 背光，支持 `dagu-hud=1` 及 USB `hud.on/off/pos/status` 瞬时刷新。
+  3. **电源与重启补齐**（`package/Power/` + `package/UsbDagu/`）：✅ 已落地：`PlatformPower.cpp` + `DaguPowerDispatch.h` 原子注册 `PE_halt_restart`，按 `reboot.probe` 实证走 PSCI 1.1 `SYSTEM_OFF` / `SYSTEM_RESET`（前先无阻塞停 DWC3 `RUN_STOP`），Panic 通知类返回 `0` 不误触发；USB `reboot.fastboot` / `reboot fastboot` 互通。
+- **大致流程**：`DebugUtil v2` 两级掩码与 USB 热控 → 内核只读监控出口 + Mac 端仪表盘 → 补齐 `PE_halt_restart` / `DebugTrace` 无锁计时环 / `DaguHud` 板载悬浮窗 → v10 真机收官验收。
 - **前置依赖与验收里程碑**：
   - 依赖：基于现有 USB Phase 1（`dagu-usb=1`）与 `DebugUtil` 骨架。
-  - 验收：① ✅ 可在开机后经 USB 动态开关各模块日志级别，正常运行时 `msgbuf` 不再被高频日志淹没；② ✅ Mac 端仪表盘实时输出关键指标；③ 🔄 `reboot fastboot` 已可用且两写法互通，系统重启仍待 `PE_halt_restart` 补齐；④ ⏳ `daguhud` 可在桌面叠加显示状态。
+  - 验收：① ✅ v9 实机已验证 USB 热控日志与 Mac 仪表盘（驱动日志仅 48 行，`stats` / `dagu-monitor.py` 全通）；② ✅ **v10 真机验收全部 PASSED（2026-12-07）**：`DaguHud`（`hud.on`/`hud.off`/`hud.pos`/`hud.status`）、`DebugTrace`（`trace.on`/`trace.dump`/…）与 M0 其余检查项均按预期通过。
 
 #### M0 实施进展（2026-12-07）
 
@@ -88,19 +89,21 @@ flowchart LR
    - 全仓 Display / Backlight / Touch / Buttons / USB / KeyStore / NativeUfs（保留 `IOLog` 套 `ShouldLog`）/ Adreno650 全部迁完并完成日志瘦身（删冗余、`INFO` 极简、细节降 `D/V`）；
    - 通过 `Adreno650/tests/run-host-tests.sh`（含 `TestDebugUtilV2` 掩码契约用例）与单 TU `-Werror` 验证。
 
-**🔄 正在进行**
-- 全仓 **7 个包**（`Display` / `KeyStore` / `Monitor` / `NativeUfs-dagu` / `Power` / `Touch` / `UsbDagu`）按 `package/common/types.h` 规范化重构；完成后统一做全量静态归档编译与整合 `boot.img` 打包真机联调。
+**✅ 2026-12-07 全部收尾项已落地并通过 v10 真机验收**
+- 全仓 **7 个包** `package/common/types.h` 规范化重构已合入（commit `6971fea` / `1d21cff` / `1f90ba6`），v9 真机全链路已验收通过；
+- **`DebugTrace` 16 KiB 无锁计时环**：`package/common/DebugUtil/DebugTrace.{h,cpp}` + `DebugConsole.cpp`（`trace.on/off/clear/status/dump/help`），已埋点 Display copy/vsync 与 GPU `SubmitIbs`，28 条单测全绿；
+- **监控 Step 2 `DaguHud` 板载悬浮窗**：`package/Monitor/DaguHud.{h,cpp}`（消费冻结 160 B `DaguMonitorSnapshot`、整数定点 5×7×3 渲染、4 锚点边界裁剪、`hud.on/off/pos/status` 瞬时绘制），`hud_host_test.cpp` 全绿；
+- **`PE_halt_restart` 平台重启/关机闭环**：`package/Power/{DaguPowerDispatch.h,PlatformPower.cpp}`（PSCI 1.1 `SYSTEM_OFF`/`SYSTEM_RESET` + 无阻塞 `dagu_usb_quiesce_for_reset`），`power_host_test.cpp` 全 12 个 `kPE*` 单测全绿。
 
-**⏳ 待做（M0 剩余）**
-- `DebugUtil` Trace Ring 评估（轻量 Trace 计时点是否值得立项）；
-- 监控 Step 2：`daguhud` 板载悬浮窗；
-- `PE_halt_restart` 补齐。
+**⏸️ M0 遗留项（用户决定「当后边遗留项，后续再看」，不阻塞 M1）**
+1. **长按物理电源键无系统响应**（电源键长按未触发系统关机/重启动作；根因待查）。
+2. **设置 → 通用 → 关机（滑动关机）卡在背光灰屏**：未走 `PE_halt_restart` 的 PSCI `SYSTEM_OFF` 路径；当前可经 `~/tools/lhs-tools/usb/usb.sh reboot-fastboot` 恢复。
 
-> **门禁**：M0 完成的标准是上述三项待办全部收尾；在此之前 M1–M5 只允许只读取证与设计（不落新模块代码）。
+> **门禁结论**：v10 真机验收已通过，**M0 正式关门**（✅ 已达成，含上述电源关机遗留项）；**当前焦点转入 M1 Sensors Hub**。
 
 ---
 
-### M1：Sensors Hub（`package/Sensors/`）
+### M1：Sensors Hub（`package/Sensors/`）—— 🔥 当前焦点（S0 取证 → P0 实施）
 
 > 详细硬件盘点、目录布局与分阶段设计见 [`modules/sensors/design.md`](../modules/sensors/design.md)。
 

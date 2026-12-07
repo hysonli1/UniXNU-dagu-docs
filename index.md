@@ -3,11 +3,13 @@
 更新：2026-12-07
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-07）：M0 基础设施与可观测性 —— Step 1 与 `DebugUtil v2` 已落地，正在按 `types.h` 规范化 7 个包。**
-- ✅ **监控 Step 1**：`package/Monitor/DaguMonitor.{h,cpp}` 160 B 稳定 ABI `DaguMonitorSnapshot`（Uptime / EPSS 3 簇 CPU 频率 / VM 内存 / 背光 / GPU·Display 只读统计）；USB CDC `stats` / `stats.on` / `stats.off`；Mac 零依赖仪表盘 `_work/tools/monitor/dagu-monitor.py`。已通过归档编译 / 符号 / 烟雾测试。
-- ✅ **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**：4 文件结构、`eff[MODULE_MAX][LVL_COUNT]` 默认全 0、每模块 64 子模块强类型、去 `SUB_` 前缀、删 `LOG_BOOT`/`LOG_FATAL`/`LOG_S_*` 只留 `LOG_ALWAYS`、Release `#if` 裁剪 `V/D`；两个补丁（471 + 83 行）共同守护 `dagu_video_console_active`；USB CDC 接 `log.level/status/list/enable/screen/help`（保留 `log`/`replay`/`log.on`/`log.off`）；通过 `run-host-tests.sh`（含 `TestDebugUtilV2`）。
-- 🔄 **进行中**：`Display`/`KeyStore`/`Monitor`/`NativeUfs-dagu`/`Power`/`Touch`/`UsbDagu` 七包按 `package/common/types.h` 规范化，之后全量静态归档编译 + `boot.img` 真机联调。
-- ⏳ **M0 剩余**：`DebugUtil` Trace Ring 评估、监控 Step 2 `daguhud` 板载悬浮窗、`PE_halt_restart` 补齐。
+**焦点（2026-12-07）：M0 基础设施与可观测性 ✅ 已达成（v10 真机验收通过，正式关门）—— 当前转入 M1 Sensors Hub（P0 四件套，先 S0 取证再实现）。**
+- ✅ **M0 v10 真机验收通过（2026-12-07）**：`DaguHud`（`hud.on/off/pos/status`）、`DebugTrace`（`trace.on/dump/...`）以及 M0 其余检查项全部按预期 PASSED；M0 至此正式关门。
+- ⏸️ **M0 遗留项（用户决定「当后边遗留项，后续再看」）**：① 长按物理电源键无系统响应；② 设置 → 通用 → 关机（滑动关机）卡在背光灰屏，未走 PSCI 关机（可经 `~/tools/lhs-tools/usb/usb.sh reboot-fastboot` 恢复）。
+- ✅ **监控 Step 1 & Step 2（`DaguHud`）**：`package/Monitor/DaguMonitor.{h,cpp}` 160 B 稳定 ABI（v9 真机已通）+ `DaguHud.{h,cpp}` 板载 GOP 悬浮窗（`hud.on/off/pos/status` 零外部 SDK 瞬时绘制，Host 单测全绿）；Mac 仪表盘与 USB 工具箱已整合至 `~/tools/lhs-tools/usb/` 并接入 DoWork 侧栏。
+- ✅ **`DebugUtil v2` + `DebugTrace` 计时环 + `pe_kprintf` 快路径 + 全仓 7 包 `types.h`**：v9 真机已验（全程驱动日志 48 行，USB 热控全通）；新增 16 KiB 无锁 `DebugTrace` 计时环（`trace.on/off/clear/status/dump`），已埋点 Display copy/vsync 与 GPU `SubmitIbs`。
+- ✅ **`PE_halt_restart` 补齐**：`package/Power/{DaguPowerDispatch.h,PlatformPower.cpp}` 原子注册 PSCI 1.1 关机/重启（实机 `reboot.probe` 已验 `psci=v10001 reset=0 off=0`），前先无阻塞停 DWC3 `RUN_STOP`，Host 单测全绿。
+- 🔄 **当前焦点（M1）**：**M1 Sensors Hub（`package/Sensors/`）P0 四件套** —— Hub 骨架 / 霍尔翻盖 / BQ27Z561+SMB5 真实电量与充电 / 合成 Motion HID 原生横屏；先做 S0 硬件与 ABI 精核取证，再进 P0 实现。
 - ❗ **新模块硬门禁**（用户硬性要求，见 `decisions.md` D-019）：后续所有新模块点亮必须按 `package/common/types.h` 写类型、并链接 `package/common/DebugUtil`（v2）按统一日志规范打印——细则 [`knowledge/bringup-playbook.md`](knowledge/bringup-playbook.md) §3，阶段门禁 [`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md) §5。
 - **全机路线图（M0→M5）**：[`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md)。
 
