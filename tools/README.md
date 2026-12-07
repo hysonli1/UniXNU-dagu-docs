@@ -35,6 +35,12 @@
 `gpt.py`（校验/预留）、`partition.py`（inspect/plan/apply/verify）、`write_gpt.sh`（只写表）、`restore_gpt.py`+`restore.sh`（回滚 GPT，不回滚文件系统）、`f2fs-shrink.c`（需交叉编译）、`twrp.sh`、`test_dual_sys.py`（离线测试）。
 设备写操作前必须：记录当前 GPT/槽位、备份到本机、确认回滚路径。
 
+### 1.4 `monitor/` —— 实时性能监控（零依赖 Python 3）
+
+| 脚本 | 用途 | 用法示例 |
+|---|---|---|
+| `monitor/dagu-monitor.py` | 经 USB CDC `stats.on` 实时监控 CPU 3 簇频率、Adreno 650 负载/OPP、Display FPS/copy 耗时、XNU 内存页与背光；支持终端 TUI、本地 Web+Canvas SSE 曲线与 CSV 落盘 | `python3 _work/tools/monitor/dagu-monitor.py`；`--web 8765`；`--csv out.csv`；`--mock`（离线演示/冒烟测试） |
+
 ## 2. 改动 → 编译/打包组合（核心）
 
 入口：`_work/tools/build/build-all.sh <target...>`，多目标按依赖顺序执行。

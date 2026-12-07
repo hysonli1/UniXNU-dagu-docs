@@ -1,13 +1,21 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-12-06
+更新：2026-12-07
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-06）：Adreno 650 GPU / Metal 接入 —— A6 达成（`fl55` 出全彩桌面），转 M5。**
+**焦点（2026-12-07）：M0 基础设施与可观测性 —— Step 1 与 `DebugUtil v2` 已落地，正在按 `types.h` 规范化 7 个包。**
+- ✅ **监控 Step 1**：`package/Monitor/DaguMonitor.{h,cpp}` 160 B 稳定 ABI `DaguMonitorSnapshot`（Uptime / EPSS 3 簇 CPU 频率 / VM 内存 / 背光 / GPU·Display 只读统计）；USB CDC `stats` / `stats.on` / `stats.off`；Mac 零依赖仪表盘 `_work/tools/monitor/dagu-monitor.py`。已通过归档编译 / 符号 / 烟雾测试。
+- ✅ **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**：4 文件结构、`eff[MODULE_MAX][LVL_COUNT]` 默认全 0、每模块 64 子模块强类型、去 `SUB_` 前缀、删 `LOG_BOOT`/`LOG_FATAL`/`LOG_S_*` 只留 `LOG_ALWAYS`、Release `#if` 裁剪 `V/D`；两个补丁（471 + 83 行）共同守护 `dagu_video_console_active`；USB CDC 接 `log.level/status/list/enable/screen/help`（保留 `log`/`replay`/`log.on`/`log.off`）；通过 `run-host-tests.sh`（含 `TestDebugUtilV2`）。
+- 🔄 **进行中**：`Display`/`KeyStore`/`Monitor`/`NativeUfs-dagu`/`Power`/`Touch`/`UsbDagu` 七包按 `package/common/types.h` 规范化，之后全量静态归档编译 + `boot.img` 真机联调。
+- ⏳ **M0 剩余**：`DebugUtil` Trace Ring 评估、监控 Step 2 `daguhud` 板载悬浮窗、`PE_halt_restart` 补齐。
+- ❗ **新模块硬门禁**（用户硬性要求，见 `decisions.md` D-019）：后续所有新模块点亮必须按 `package/common/types.h` 写类型、并链接 `package/common/DebugUtil`（v2）按统一日志规范打印——细则 [`knowledge/bringup-playbook.md`](knowledge/bringup-playbook.md) §3，阶段门禁 [`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md) §5。
+- **全机路线图（M0→M5）**：[`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md)。
+
+**上一阶段（2026-12-06，已完成留档）：Adreno 650 GPU / Metal 接入 —— A6 达成（`fl55` 出全彩桌面）。**
 - **A1–A6 全部真机通过**：内核 GPU 上电/CP 自检/SMMU/ABI v2 → 首次真实 `SubmitIbs` 207 µs 无 fault（`fl44` `0xF47` WB-IS）→ sRGB+XR10 前端跨过 `'b3a8'`（`fl43`）→ 8 槽多客户端（`fl52`）→ **ZAP 走 SCM PAS 13 退出安全模式（`fl55`）**。
 - **A6 证据（`fl55`，`boot-fl55-20261205-2310.img` sha256 `2ec3aef7`）**：`backboardd`(slot 0) / `SpringBoard`(slot 1) / `WidgetRenderer_Default`(slot 2) 并发用 GPU，18 次 `DAGU-SWAP` 1600×2560 全 `accepted=1`，`crashed=0` / `ring timeout=0` / SMMU fault=0。真机日志 `gen/bootlog/boot-fl55-20261205-2310/untagged-232200/msgbuf.txt`。
 - **关键教训**：CP 上电默认在**安全模式**（`RBBM_SECVID_TRUST_CNTL(0xf400)=0x1`）；不加载 ZAP 时提交要么 `CP_OPCODE_ERROR` 要么 `ring timeout`——这是 `fl53`/`fl54` 两轮失败的真因。
-- **下一阶段 M5**：异步 `Submit`（Job 表）、每进程 GPU 页表、GIC SPI 300 真中断、`GetSurfaceGen`(20)。
+- **GPU 下一阶段（归入路线图 M4）**：异步 `Submit`（Job 表）、每进程 GPU 页表、GIC SPI 300 真中断、`GetSurfaceGen`(20)——见 [`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md) §M4。
 - **计划与进度（单一事实来源）**：[`../package/Adreno650/PLAN.md`](../package/Adreno650/PLAN.md)（§0 现状、§1 验收阶梯、§5.2 镜像谱系、§7 变更记录）
 - **架构与判据**：[`../package/Adreno650/ARCHITECTURE.md`](../package/Adreno650/ARCHITECTURE.md)
 - **GPU 参考文档（现行）**：[`modules/gpu/`](modules/gpu/) —— `hardware/`（硬件事实：`power-clock`、`smmu-programming`、`smmu-initcontext`、`gmu-hfi`、`cp-sqe-zap`、`agx-abi`）、`evidence/`（取证：`vendor-boot-trace`、`vendor-kernel-rev`、`xnu-io`、`reverse/`）、`known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` + `irq-attach.patch`
@@ -16,6 +24,11 @@
 
 | 想知道 | 去哪 |
 |---|---|
+| **全机硬件模块后续点亮规划大纲（M0→M5）** | `knowledge/dagu-roadmap.md` |
+| **驱动移植通用流程与验收门禁** | `knowledge/bringup-playbook.md` |
+| **新模块两条硬门禁（类型 `types.h` + 日志 `DebugUtil` v2）** | `knowledge/bringup-playbook.md` §3、`knowledge/dagu-roadmap.md` §5、`decisions.md` D-019 |
+| **日志框架用法与热控命令** | `../package/common/README.md` |
+| **实时监控仪表盘（Mac 端 TUI / Web）** | `tools/monitor/dagu-monitor.py`、`../package/Monitor/DaguMonitor.h` |
 | 构建链命令、环境、bootstrap、产物哈希 | `knowledge/build-chain-2026-11-30.md` |
 | **改了什么之后该编译/打包哪些**（组合与预设） | `tools/README.md` §2 |
 | 每个脚本的用途/用法 | `tools/README.md` §1 |
@@ -26,11 +39,14 @@
 | 官方 UniXNU 流程 | `knowledge/unixnu-official-flow.md` |
 | 环境/工具就绪状态 | `modules/env/status.md` |
 | 真机启动状态/卡点分析 | `modules/bringup/status.md`、`modules/bringup/notes.md` |
+| 显示子系统状态与暂停留项 | `modules/display/status.md`、`modules/display/notes.md` |
 | **GPU 计划与进度** | `../package/Adreno650/PLAN.md` |
 | **GPU 架构与判据** | `../package/Adreno650/ARCHITECTURE.md` |
 | **GPU 硬件/取证参考** | `modules/gpu/`（目录布局见上「焦点」末条） |
+| **传感器 Hub（`package/Sensors/`）设计底账** | `modules/sensors/design.md` |
+| **音频子系统（`package/Audio/`）设计底账** | `modules/audio/design.md` |
 | 决策历史 | `decisions.md` |
-| 当天工作记录 | `log/2026-11-30.md` |
+| 当天工作记录 | `log/2026-11-30.md`（旧；现行进展直接看顶部「焦点」） |
 
 ## 文件地图（新增/删除 md 必须改这张表）
 
@@ -39,6 +55,8 @@
 | `index.md` | living | 路由/地图/焦点变化 |
 | `decisions.md` | 只追加 | 方向性决定 |
 | `assets.md` | living | 仓库/资产/产物变化 |
+| `knowledge/dagu-roadmap.md` | living | 全机阶段路线、模块拆分或优先级变化 |
+| `knowledge/bringup-playbook.md` | living | 驱动移植规范、门禁或调试通道演进（含新模块两条强制硬门禁） |
 | `knowledge/build-chain-2026-11-30.md` | living | 构建链结果变化 |
 | `knowledge/hardware.md` | living | 硬件事实增补 |
 | `knowledge/repo-placement.md` | living | 落点/禁止清单变化 |
@@ -47,10 +65,14 @@
 | `knowledge/scripts-catalog.md` | living | 脚本增删/引用变化 |
 | `modules/env/status.md`、`notes.md` | living / 追加 | 环境状态 |
 | `modules/bringup/status.md`、`notes.md` | living / 追加 | 真机启动状态 |
+| `modules/display/status.md`、`notes.md`、`park.md` | living / 追加 | 显示子系统状态与回归项 |
 | `modules/gpu/hardware/*` | living | 硬件事实订正（寄存器/序列/ABI） |
 | `modules/gpu/evidence/*` | 只追加 | 新取证材料（trace/反编译/日志分析） |
 | `modules/gpu/known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` | living | 事实清单、骨架回归判据、审计结论、中断方案 |
+| `modules/sensors/design.md` | living | 传感器 Hub 架构/拆解/阶段进展变化 |
+| `modules/audio/design.md` | living | 音频拓扑/S0 取证/分阶段路线变化 |
 | `tools/README.md` | living | 工具增删或用法变化 |
+| `tools/monitor/dagu-monitor.py` | living | 遥测字段/仪表盘视图/采样参数变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
 
 ## `_work/` 目录布局（2026-12-06 清理后）
@@ -58,8 +80,8 @@
 ```
 _work/
 ├── index.md  decisions.md  assets.md        顶层：路由 / 决策 / 资产
-├── knowledge/                                现行通用知识（6 份）
-├── modules/                                 单模块：env/ bringup/ display/ gpu/
+├── knowledge/                                现行通用知识（8 份）
+├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/
 │   └── <m>/tmp/                             ← 模块专属临时产物（gitignore）
 ├── tools/                                    build/ dual_sys/ forensics/ + README.md
 ├── third-party/LLM-Docs/                    上游文档副本
@@ -72,7 +94,7 @@ _work/
 ## 规则（2026-11-30 起）
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
-- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`gpu`）。
+- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`）。
 - GPU 的**进度**只写 `../package/Adreno650/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
 - 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓共 **15 个**随代码提交的构建脚本，分两处：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属脚本（`dagu-<module>.py` 命名；`__pycache__` 不入库）。`board.toml` 里 dagu 脚本写 `dagu/<name>.py`（相对 `tree/scripts/`），另一类写 `scripts/dagu/<name>.py`（相对树根）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。

@@ -1,0 +1,237 @@
+# dagu 全机硬件模块点亮规划大纲（Roadmap）
+
+> **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
+> **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
+> **更新**：2026-12-07（A6 全彩桌面达成后，转入 M0 基础设施；监控 Step 1 与 DebugUtil v2 已落地归档编译/符号/烟雾测试，另新增 §5 新模块强制门禁）。
+
+---
+
+## 1. 现状基线（已点亮模块一览）
+
+| 模块 | 代码 / 资产位置 | 硬件与通路事实 | 当前状态 |
+| **Boot & 双系统** | `../uefi-dagu/Platforms/Xiaomi/daguPkg/`、`board.toml` | Mu-Silicium UEFI + DarwinBoot，`unixnu` 分区 48 GiB（LBA `0x113AF00..0x1D3AEFF`），与 Android 双系统共存 | ✅ 稳定可用 |
+| **UFS 存储与持久日志** | `package/NativeUfs-dagu/`、`package/common/bootlog/BootLog.cpp` | APFS 根卷/Data 卷持久化（`data-persist=2`），`unixnu` 末 32 MiB 为 BootLog 持久窗口 | ✅ 稳定可用 |
+| **Display 显示输出** | `package/Display/DaguDisplayGlue.cpp` + `GopFramebuffer` | 1600×2560 @ 60 Hz BGRA8888，`0x9c000000` GOP 扫描输出，`gop-dst-wc=1`，`display-scale=2`，`artwork-display-gamut=sRGB` | ✅ 基础出帧稳定（待 M4 进阶优化） |
+| **Touch 触控** | `package/Touch/`（`Hx83121` + `GeniSpi` + `DaguHidInput`） | Himax HX83121A @ QUPv3 SE4 SPI（`0x990000`），IRQ TLMM 39 / RST TLMM 100 | ✅ 桌面触控可用 |
+| **Backlight 背光** | `package/Backlight/`（`DualKtz8866` + `GeniI2c`） | 双路 Kinetic KTZ8866 @ QUP wrap1 SE1/SE3 I2C `0x11`，共享 HWEN TLMM 139（0–2047） | ✅ 亮度控制可用 |
+| **Buttons 物理按键** | `package/Buttons/` | PM8150 SPMI observer 只读通道：电源/音量减（PON `0x810`）、音量加（GPIO6 `0xC05`）→ 复用 `DaguHidInput` | ✅ 按键事件可用 |
+| **KeyStore & PMGR 垫片** | `AppleKeyStoreState`、`package/KeyStore/`、`package/Power/PlatformPower.cpp` | `aks=1` 解决 `liveactivitiesd` 崩溃；`ApplePMGRNub` 垫片解锁 AMFI | ✅ 稳定可用 |
+| **USB Phase 1（CDC 控制台）** | `package/UsbDagu/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道 |
+| **Adreno 650 GPU / Metal** | `package/Adreno650/`（详情见 [`PLAN.md`](../../package/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端 | ✅ **A6 达成**（`fl55` 全彩桌面；转入 M4/GPU M5） |
+| **可观测性（M0 Step 1）** | `package/common/DebugUtil/`、`package/Monitor/`、`_work/tools/monitor/` | `DebugUtil v2` 两级掩码 + USB 热控；`DaguMonitorSnapshot` 160 B 只读快照：Uptime / EPSS 3 簇 CPU 频率 / GPU OPP·fence·busy / Display copy·vsync / XNU 页 / 背光 | ✅ 归档编译/符号/烟雾测试通过 |
+
+> **当前最高焦点**：全彩桌面已跑通，当前处于 **M0 基础设施与可观测性**：Step 1（内核只读快照 + USB `stats` + Mac 仪表盘）与 `DebugUtil v2` 已完成；正在把 7 个包按 `types.h` 规范化，之后统一全量静态编译与 `boot.img` 真机联调，再进 **M1 Sensors**。≥ M1 的新模块一律先过 §5 两条硬门禁。
+> **推进顺序**：**M0 基础设施与可观测性**（进行中）→ **M1 Sensors → M2 Audio → M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
+
+---
+
+## 2. 总览路线图（M0 → M5）
+
+```mermaid
+flowchart LR
+    M0["M0 基础设施与可观测性: DebugUtil v2 / 监控 / 电源重启"]
+    M1["M1 Sensors Hub: 霍尔 / 电量 / 充电 / 温度 / 横屏 → SLPI"]
+    M2["M2 Audio: S0取证 → ADSP → 4×CS35L41 → HAL → DMIC"]
+    M3["M3 USB Phase 2: QcomDwc3 → 热切换 → usbmuxd"]
+    M4["M4 Display & GPU 进阶: Trace定因 → 零拷贝 → GPU M5/M6"]
+    M5["M5 Wireless 与扩展外设: Wi-Fi/BT / 键盘盖 / 马达 / 相机"]
+
+    M0 --> M1
+    M0 --> M2
+    M0 --> M3
+    M0 --> M4
+    M1 -. "电量/温度/电池指标" .-> M0
+    M3 -. "userspace 日志与文件传输" .-> M4
+    M4 --> M5
+```
+
+| 阶段 | 大模块 | 核心目标 | 依赖关系 | 阶段完成标志 |
+|---|---|---|---|---|
+| **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（当前最高优先） | USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
+| **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0（监控出口共用） | P0 四件套真机可用；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
+| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0（推荐）+ Android S0 取证 | 系统媒体播放四声道有声不卡顿，录音可用 |
+| **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
+| **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
+| **M5** | **Wireless 与扩展外设** | Wi-Fi/BT 联网、原装磁吸键盘盖、线性马达及远期多媒体外设 | M0–M4 基础稳固 | 按子项逐个立项点亮 |
+
+---
+
+## 3. 分模块拆解与点亮流程
+
+### M0：基础设施与可观测性（当前最高优先）
+
+**目标**：让后续每个硬件模块的 bring-up 与性能调优都具备「低噪声可热控日志 + 实时量化指标 + 稳定一键重启」，避免靠猜和反复进 TWRP。
+
+- **子模块拆分**：
+  1. **`DebugUtil v2`**（`package/common/DebugUtil/`）：在现有按 Tag/Level 过滤基础上，升级为两级掩码（编译期裁剪 + 运行期按模块/子域动态掩码）、轻量 Trace 计时点、与 `pe_kprintf` 联动抑制刷屏，并接入 USB CDC 热控命令（运行期开关日志与 Trace）。
+  2. **实时监控体系**：
+     - **Step 1（内核只读出口 + USB/Mac 仪表盘）— ✅ 已落地**：`package/Monitor/DaguMonitor.{h,cpp}` 暴露 160 B 稳定 ABI 的 `DaguMonitorSnapshot`（Uptime / EPSS 3 簇 CPU 频率 / VM 内存页 / 背光 / GPU OPP·fence·busy ticks / Display copy·transfer·retire·vsync 与 copy 耗时），Display 与 A650 侧为只读统计 getter（弱符号调用，子系统未就绪不崩）；USB CDC 提供 `stats` / `stats.on [ms]` / `stats.off` 周期流；Mac 侧零依赖 Python 仪表盘 `_work/tools/monitor/dagu-monitor.py`（终端 TUI、`--web` SSE 曲线、`--csv` 落盘、`--mock` 离线冒烟）。
+     - **Step 2（`daguhud` 板载悬浮窗）— ⏳ 待做**：在设备上运行轻量 userspace 悬浮窗，离线脱离 Mac 也能直接看到实时帧率、GPU 负载、内存与后续 M1 电量/温度。**ABI 已冻结**：`daguhud` 直接消费同一份 `DaguMonitorSnapshot`，不改布局。
+  3. **电源与重启补齐**（`package/Power/` + `package/UsbDagu/`）：补齐内核 `PE_halt_restart` 路径，确保系统关机/重启与 USB `reboot fastboot` 行为一致可靠。✅ 命令名偏差已先收：`reboot.fastboot` 与 `reboot fastboot` 现为等价别名，两者均广播也均分发；`PE_halt_restart` 本体仍待补。
+- **大致流程**：`DebugUtil v2` 两级掩码与 USB 热控 → 内核只读监控出口 + Mac 端仪表盘 → 补齐 `PE_halt_restart` / `reboot fastboot` → 落地 `daguhud` 板载悬浮窗。
+- **前置依赖与验收里程碑**：
+  - 依赖：基于现有 USB Phase 1（`dagu-usb=1`）与 `DebugUtil` 骨架。
+  - 验收：① ✅ 可在开机后经 USB 动态开关各模块日志级别，正常运行时 `msgbuf` 不再被高频日志淹没；② ✅ Mac 端仪表盘实时输出关键指标；③ 🔄 `reboot fastboot` 已可用且两写法互通，系统重启仍待 `PE_halt_restart` 补齐；④ ⏳ `daguhud` 可在桌面叠加显示状态。
+
+#### M0 实施进展（2026-12-07）
+
+**✅ 已完成**
+1. **全机硬件模块点亮大纲已落盘**：即本文（`knowledge/dagu-roadmap.md`）+ [`bringup-playbook.md`](bringup-playbook.md)。
+2. **监控基础设施 Step 1**：已通过归档编译 / 符号 / 烟雾测试（见上 §M0-2 Step 1）。
+3. **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**（详见 [`../../package/common/README.md`](../../package/common/README.md)）：
+   - 4 文件结构：`DebugTags.def`（模块/子模块唯一真源）、`DebugUtil.h`、`DebugUtil.cpp`、`DebugConsole.cpp`；
+   - **5 行 `eff[MODULE_MAX][LVL_COUNT]` 默认全 0**（全静默，不存在“全局默认级别”），每模块 64 子模块强类型绑定，子模块枚举**去 `SUB_` 前缀**；
+   - 删 `LOG_BOOT` / `LOG_FATAL` / 旧版 `LOG_S_*`，只留无条件 `LOG_ALWAYS`；
+   - Release 用 `#if` 裁剪掉 `V/D`（连同格式串一起消失），可用 `-DDAGU_COMPILE_LOG_V=1` 单独打开；
+   - 与 `pe_kprintf` 联动：`dagu-video-console` 解析一次（`STARTUP(TUNABLES)`），`=0` 全程原生快路径、`=1` 首帧桌面无缝切快路径——两个补丁（`dagu-log-kprintf-panic.patch` 471 行、`dagu-display-video-physical.patch` 83 行）共同守护符号 `dagu_video_console_active`；
+   - USB CDC 接入 `DebugUtil::HandleCommand`：`log.level` / `log.status` / `log.list` / `log.enable` / `log.screen` / `log.help`，且保留 `log` / `replay` / `log.on` / `log.off`；
+   - 全仓 Display / Backlight / Touch / Buttons / USB / KeyStore / NativeUfs（保留 `IOLog` 套 `ShouldLog`）/ Adreno650 全部迁完并完成日志瘦身（删冗余、`INFO` 极简、细节降 `D/V`）；
+   - 通过 `Adreno650/tests/run-host-tests.sh`（含 `TestDebugUtilV2` 掩码契约用例）与单 TU `-Werror` 验证。
+
+**🔄 正在进行**
+- 全仓 **7 个包**（`Display` / `KeyStore` / `Monitor` / `NativeUfs-dagu` / `Power` / `Touch` / `UsbDagu`）按 `package/common/types.h` 规范化重构；完成后统一做全量静态归档编译与整合 `boot.img` 打包真机联调。
+
+**⏳ 待做（M0 剩余）**
+- `DebugUtil` Trace Ring 评估（轻量 Trace 计时点是否值得立项）；
+- 监控 Step 2：`daguhud` 板载悬浮窗；
+- `PE_halt_restart` 补齐。
+
+> **门禁**：M0 完成的标准是上述三项待办全部收尾；在此之前 M1–M5 只允许只读取证与设计（不落新模块代码）。
+
+---
+
+### M1：Sensors Hub（`package/Sensors/`）
+
+> 详细硬件盘点、目录布局与分阶段设计见 [`modules/sensors/design.md`](../modules/sensors/design.md)。
+
+**目标**：建立「采集层与上报层解耦」的统一传感器 Hub，先零 SLPI 依赖交付体验收益最高的翻盖/电量/横屏，再用最小探针判定 SLPI 真实传感器可行性。
+
+- **子模块拆分**：
+  1. **`hub/`（唯一 IOKit 上报面）**：`DaguSensorHub` 统一样本分发、`DaguSensorHid`（单个 owned `IOHIDDevice`）、`DaguLidClamshell`（`IOPMrootDomain` 合盖熄屏）、`DaguPowerSource`（`IOPMPowerSource` 电量/功率上报）、`dagu-sensors=<mask>` 门控。
+  2. **`dagu/`（板级外挂采集，纯 C/C++）**：
+     - 霍尔翻盖 ×2（AP TLMM GPIO 110 / 121，去抖）；
+     - 电量计 **TI BQ27Z561**（AP I2C `0x55`，复用 `GeniI2c`）；
+     - 合成重力源（`DaguMotionSynth`，发布恒定重力矢量解锁 iPadOS 21H461 原生横屏）。
+  3. **`qcom/`（SoC / PMIC 片上采集，纯 C/C++）**：
+     - 充电状态 `qpnp-smb5`（复用 PMIC SPMI observer 通道）；
+     - 温度采集（SoC TSENS `0xc222000` / `0xc223000` + PMIC ADC5，供监控与热保护使用）。
+  4. **`slpi/`（高通传感器子系统，按探针结果条件建项）**：PAS `0x0c`（`qcom,ssc@5c00000`）固件加载 + GLINK/QRTR + `sns_smgr` QMI，接入 **LSM6DSO**（6 轴 IMU 自动旋转）与 **TCS3701**（环境光自动亮度）；27 条 Android 软件融合虚拟传感器与磁力计明确不做。
+- **大致流程**：`P0-1` Hub 骨架与构建接入 → `P0-2` 霍尔翻盖熄屏/亮屏 → `P0-3` BQ27Z561 + SMB5 真实电量/充电态 → `P0-4` 合成 Motion HID 解锁原生横屏 → `P2-1` TSENS/ADC 温度并入监控 → `P1-0` SLPI 止损探针（拉取 `slpi.mdt` 与 `sensors/config/*.json` 验 PAS `0x0c` 鉴权）→ 通过则展开 `P1-1..P1-3` 接入真实 IMU/ALS，失败则止损保留合成横屏。
+- **前置依赖与验收里程碑**：
+  - 依赖：复用已有 `GeniI2c`、SPMI observer 与 `DaguHidInput` 骨架；温度/电量监控消费端对接 M0。
+  - 验收：① P0 达成：合盖熄屏/背光联动、右上角显示真实百分比与充电图标、原生横屏切换可用；② P1-0 产出明确可复核结论（SLPI 能否被 TZ 鉴权拉起并公告服务 400）。
+
+---
+
+### M2：Audio（`package/Audio/`）
+
+> 详细硬件拓扑与分阶段落地路线见 [`modules/audio/design.md`](../modules/audio/design.md)。
+
+**目标**：点亮四扬声器（4× CS35L41）与数字麦克风（Bolero DMIC），并完整接入 iPadOS CoreAudio（可复用同 SoC 同 OS 参考机 `j716f` 约 60–70% 链路）。
+
+- **子模块拆分**：
+  1. **`S0 取证`**：Android `su` 一次性拉取 `modem` 分区 ADSP 固件（`adsp.mdt/b*`）及 `/vendor/etc/mixer_paths*.xml`，确认四颗 CS35L41 的 TDM slot 映射并登记 `proprietary-files.txt`。
+  2. **`adsp`（子系统与 IPC）**：只读测绘 SMEM（`0x80900000`）/ SMP2P / AOSS QMP / RSC → PAS 1（`qcom,lpass@17300000`，`0x8bb00000 + 37 MiB`，SMMU SID `0x1801`）拉起 ADSP → 打通 IPCC（SPI 229）+ GLink `apr_audio_svc` + Q6AFE。
+  3. **`amp`（四扬声器功放）**：4× Cirrus **CS35L41**（`qupv3_se1_i2c` `0x40`/`0x41` + `qupv3_se3_i2c` `0x41`/`0x43`，四条独立 reset GPIO），走 **Tertiary TDM**（`LPASS_BE_TERT_TDM_RX_0/1`，48 kHz / S16_LE）ASP 直通 DAC 先出纯音（绕过 Halo DSP，无需 `.wmfw` 固件），标定四声道方位。
+  4. **`hal`（CoreAudio 接入）**：移植 `AudioServerPlugIn` + **19.2 MHz 时钟补丁**（消除 IO 周期偏长 25% 导致的播放卡顿）+ union-mount `/System/Library/Audio/Plug-Ins/HAL`。
+  5. **`dmic`（数字麦克风）**：Bolero VA/TX Macro DMIC0..3（LPI GPIO 6/7/8/9，`TX_CODEC_DMA_TX_3`，micbias=`pm8150a_bob`）+ Q6ASM Session 2 全双工（本机无 WSA881x/WCD938x 路径）。
+- **大致流程**：S0 固件与 `mixer_paths` 取证 → Phase A 只读测绘与 I2C 扫 4 颗 CS35L41 `DEVID/REVID` → Phase B 拉起 ADSP 通 GLink/Q6AFE → Phase C 功放直通播测试纯音并标定声道 → Phase D CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 → Phase E 接通 DMIC 全双工录音。
+- **前置依赖与验收里程碑**：
+  - 依赖：`NativeUfs.cpp` 已有 `native_ufs_part_find`/`read` 固件读取接口；强依赖 S0 取证完成。
+  - 验收：① Phase C：内核/测试工具直接驱动 4 扬声器放出清晰纯音且左右/上下声道正确；② Phase D：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿；③ Phase E：语音备忘录可录得清晰人声。
+
+---
+
+### M3：USB Phase 2（原生 USB Mux / ADB-like 通道）
+
+**目标**：从内核自研 CDC 调试串口升级为 iPadOS 原生 USB 设备端通道，解锁 `usbmuxd` / `pymobiledevice3`，实现免进 TWRP 的实时 userspace 日志、崩溃报告拉取、文件传输与 `daguhud` 侧载。
+
+- **子模块拆分**：
+  1. **`QcomDwc3` 设备端驱动**：复用 21H461 原生 USB 设备控制器 IOKit ABI，适配 SM8250 DWC3 控制器硬件与中断/DMA 路径。
+  2. **CDC → XDCI 热切换机制**：开机早段继续由 USB Phase 1（CDC-ACM）兜底以保证内核崩溃与早期初始化可观测；待用户态就绪后按可控策略（或命令/boot-arg）将 DWC3 控制器移交给原生 XDCI 栈。
+  3. **`usbmuxd` / 宿主机工具链联通**：对接 iPadOS `usbmuxd` / `lockdownd`，在 Mac 侧使用 `pymobiledevice3` 验证设备识别、syslog 流、crashreport 拉取与 AFC/文件传输。
+- **大致流程**：21H461 USB 设备端 ABI 与 DWC3 硬件复核 → `QcomDwc3` 最小枚举探针（宿主机 `ioreg`/`lsusb` 看到 Apple 设备描述符）→ CDC→XDCI 移交与异常回退策略 → `usbmuxd` / `pymobiledevice3` 全链路联通。
+- **前置依赖与验收里程碑**：
+  - 依赖：M0（确保切走 CDC 前后日志与重启兜底不丢失）；需要保留「只开 Phase 1 CDC」的 boot-arg 开关用于救砖/低层排障。
+  - 验收：① Mac 端 `pymobiledevice3` 可稳定识别设备并实时拉取 userspace syslog；② 可直接从主机传输文件/拉取 `.ips` 崩溃报告，不再频繁拆挂 Data 卷或重启进 TWRP。
+
+---
+
+### M4：Display & GPU 进阶优化（含 GPU M5–M7 性能项）
+
+> GPU 详细缺陷表与里程碑见 [`package/Adreno650/PLAN.md`](../../package/Adreno650/PLAN.md)；Display 历史遗留项见 [`modules/display/status.md`](../modules/display/status.md)。
+
+**目标**：从「能出桌面」迈向「流畅、低延迟、长跑不崩」，所有优化必须以 M0 观测数据为依据，不做盲目改写。
+
+- **子模块拆分**：
+  1. **瓶颈定因（数据先行）**：利用 M0 `DebugUtil` Trace 与监控仪表盘，拆解每帧在 GPU Submit/Fence、CPU copy（16 MiB/帧）、swap 队列与内存回收上的真实耗时分布。
+  2. **Display 管线减拷贝与收尾**：
+     - 评估并验证 DPU 零拷贝直扫（`dpu-scanout=2`）或 GPU 侧帧缓冲路径（`fb-gpu=1`），消除全屏 16 MiB CPU 拷贝开销；
+     - 回归 Display 暂停期留项：用真实 `installDefaultSurface` 替换 slot 242 stub、复查 `vsync notify` 与 `IOMFBDisplayRefresh`。
+  3. **GPU M5–M6 核心能力升级**：
+     - **M5**：异步 `Submit`（Job 表 + 完成队列 + 超时恢复）、每进程 GPU 页表隔离（GAP-22）、cache 维护、`GetSurfaceGen`(20)；
+     - **M6**：接入 GIC 真中断（`kgsl_3d0_irq` SPI 300 ⇒ INTID 332，复用内核 `armcpu_spi_attach`），去掉轮询降低 CPU 占用。
+  4. **流畅度、功耗与内存上限（含 GPU M7）**：
+     - 定位并消除快速滑动时的撕裂与偶发 respring；
+     - 补齐 GPU DCVS / DDR 投票（真机 OPP 305–670 MHz）；
+     - 评估将 `owned_memory_size` 从当前 4 GiB 提升至 6 GiB（4 KiB bootstrap 表上限），缓解多任务 `memorystatus` 压力。
+- **大致流程**：M0 Trace 采样定因 → 优先切掉最大瓶颈（DPU 零拷贝 / GPU 异步 Submit）→ 每进程页表 + SPI 300 真中断 → Display 遗留项回归 + DCVS/内存上限评估 → 长时间交互压力回归。
+- **前置依赖与验收里程碑**：
+  - 依赖：强依赖 M0（可观测性定因），推荐 M3 就绪后加速 userspace 崩溃/性能取证。
+  - 验收：① GPU 达成 A7（异步 Submit + 真中断 + 每进程页表）；② 连续多应用切换与快滑无撕裂、无 SMMU fault、无 ring timeout、无异常 respring；③ 帧率与耗时曲线经 M0 仪表盘实测显著改善。
+
+---
+
+### M5：Wireless 与扩展外设（远期）
+
+**目标**：在核心体验（系统稳、有声、有感、流畅、好调试）成型后，按独立子项目逐步补齐联网与平板外设生态。
+
+- **子模块拆分与大致方向**：
+  1. **QCA6390 Wi-Fi / Bluetooth**：先做 S0 FDT/PCIe/固件取证（当前已知 `pil_wlan_fw_region@86700000+0x100000`、`ipa@1e00000` 与 `anoc_1_pcie_tbu@151a1000`，PCIe/Wi-Fi/BT 控制器节点待补全），分 PCIe 链路 → 固件加载/控制面 → 网络/蓝牙协议栈推进。
+  2. **Nanosic NS803 磁吸键盘盖**：挂载于 AP I2C `0x4c`，独立于 `package/Sensors/` 立项，复用 `GeniI2c` 与 HID 通道上报键盘/触控板事件。
+  3. **AW8697 线性马达**：先做 S0 硬件取证（I2C 地址、时钟/中断引脚），接入系统触觉反馈。
+  4. **相机 / 视频硬件编解码（远期低优先）**：`venus@aab0000` / `vidc@aa00000`、`CAMERA_ICP.elf` 等多媒体子系统，待前面全部模块稳定后再评估投入产出比。
+- **前置依赖与验收里程碑**：
+  - 依赖：M0–M4 基础稳固；每个子项启动前均需单独过 S0 硬件取证与可行性止损门禁。
+
+---
+
+## 4. 跨模块原则与止损门禁
+
+所有大模块落地时统一遵循 [`bringup-playbook.md`](bringup-playbook.md) 的六章闭环，这里只强调三条跨模块硬原则：
+
+1. **先取证、再探针、后全量**：严禁在未完成 S0 硬件/固件取证前盲写大段驱动代码；高风险子系统（如 M1 SLPI、M2 ADSP、M5 QCA6390）必须先做最小止损探针，不通即停手复盘。
+2. **事实只认本板，保留兜底通道**：地址、GPIO、固件名一律以 `dagu` 本板 stock FDT 与 Android 运行期导出为准；注意小米平板 5 Pro 12.4 **有**硬件 UART，只是未拆机引出所以默认不启用，任何新模块改动都不得破坏 USB CDC-ACM 主通道与 BootLog 持久窗口两条观测退路（同时留意 `board.toml` 的 `kernel_args` 1000 字节上限）。
+3. **单变量推进与文档同步**：真机验证每次只变一个关键变量；每个子模块达成里程碑后，按「唯一事实源」原则同步回写对应模块的 `design.md`/`PLAN.md` 与本文阶段状态。
+
+---
+
+## 5. 新模块强制门禁（2026-12-07 起，用户硬性要求）
+
+> **效力**：M0 之后（≥ M1）每个新点亮的模块，**开工前就要按这张表设计、合入前必须两条全过**；不满足即不合入、不推进阶段。细则与代码级写法定在 [`bringup-playbook.md`](bringup-playbook.md) §3（硬门禁 1/2），决策记录见 `decisions.md` D-019。
+
+### 5.1 硬门禁 1：类型规范（`package/common/types.h`）
+
+- 统一 `#include "types.h"`，不直接 `#include <cstdint>`；
+- 用 `UINT8/16/32/64`、`INT8..64`、`UINTN`/`INTN`、`CHAR8`、`VOID`、`BOOL`、`BYTES`/`OFFSET`/`ADDRESS`/`UINTPTR`、`NANOS/MICROS/MILLIS/FREQ_HZ`、`BIT/BIT64`/`MASK/MASK64`/`ARRAY_SIZE`/`AlignUp/AlignDown`/`KiB/MiB/GiB`；
+- **不再手写裸 `uint*_t` / `int*_t` / `size_t`**；
+- 例外仅限：IOKit 虚函数覆盖签名、`extern "C"` 的 XNU 签名（ABI 必须与内核头一致），且必须就近注释原因；
+- 纯 `.c` 头文件必须加 `#ifdef __cplusplus extern "C"` 保护。
+
+### 5.2 硬门禁 2：日志规范（链接 `package/common/DebugUtil` v2）
+
+- 构建脚本带 `-I package/common` 并链接 `libDaguCommon.a`（内核已统一带一份 `DebugUtil.o + DebugConsole.o`，新模块只声明依赖）；
+- 在 `package/common/DebugUtil/DebugTags.def` 注册 `MODULE_TAG` 与 `MODULE_SUB`（**去 `SUB_` 前缀**，位号 0..63）；
+- 模块初始化入口自配默认掩码并调 `DebugUtil::ApplyBootArgs(TAG_*, MASK_ALL)`；共享 `TAG_CORE`/`TAG_DISPLAY` 等时用按位 OR `GetMask | DEBUGUTIL_SUB_BIT(...)` 防互踩；
+- 全程用强类型宏 `LOG_VERBOSE`/`LOG_DEBUG`/`LOG_INFO`/`LOG_WARN`/`LOG_ERROR`/`LOG_ALWAYS(TAG_*, SUB_*, ...)`；**禁止裸 `kprintf` 与旧版 `LOG_S_*`**；
+- 严格遵守日志瘦身分级：`INFO` 极简仅留 1–3 条核心里程碑，初始化细节放 `DEBUG`，高频/每帧/每包放 `VERBOSE`，删冗余噪音，错误与告警保 `ERROR`/`WARN`。
+
+### 5.3 阶段门禁与自动检查
+
+| 检查点 | 时机 | 不通过后果 |
+|---|---|---|
+| 类型/日志抽查 | 模块合入前 | 不合入，回写修正（`grep -n 'uint[0-9]*_t\|int[0-9]*_t\|size_t'` 与 `LOG_S_\|LOG_BOOT\|LOG_FATAL\|裸 kprintf` 均应为 0） |
+| 主机单测 | §4 构建集成之后 | `run-host-tests.sh` 不过不进行真机联调 |
+| 真机里程碑 | 阶段验收 | 未达标不推进到下一大模块（M0→M1→M2…） |
+
+> **对既有模块的约束**：不合格即重构（正在进行的 7 包 `types.h` 规范化就是补这笔旧账）；但**不得以“历史惯例”作为豁免理由**。
