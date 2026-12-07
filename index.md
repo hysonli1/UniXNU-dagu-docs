@@ -60,6 +60,7 @@
 | **传感器 Hub（`package/Sensors/`）设计底账** | `modules/sensors/design.md` |
 | **传感器 P0 硬件与 21H461 ABI 事实（S0 精核）** | `modules/sensors/hardware/p0-facts.md` |
 | **音频子系统（`package/Audio/`）设计底账** | `modules/audio/design.md` |
+| **音频 S0 实证事实（固件段表 / 功放拓扑 / TDM / ADSP 常量）** | `modules/audio/s0-facts.md` |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md`（旧；现行进展直接看顶部「焦点」） |
 
@@ -87,6 +88,7 @@
 | `modules/sensors/design.md` | living | 传感器 Hub 架构/拆解/阶段进展变化 |
 | `modules/sensors/hardware/p0-facts.md` | living | 传感器 P0 硬件/ABI 事实订正（引脚、PPID、寄存器、合成规则） |
 | `modules/audio/design.md` | living | 音频拓扑/S0 取证/分阶段路线变化 |
+| `modules/audio/s0-facts.md` | living | 音频 S0 实证事实订正（分区/FAT32/adsp 段表、功放 I2C+GPIO、TDM、ADSP/IPC/SMMU 常量、`j716f` 差异） |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `tools/monitor/dagu-monitor.py` | living | 遥测字段/仪表盘视图/采样参数变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
