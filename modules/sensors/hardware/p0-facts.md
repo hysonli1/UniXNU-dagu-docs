@@ -1,6 +1,6 @@
 # M1 P0 硬件与 21H461 ABI 精核事实（S0）
 
-> 状态：**S0 取证完成（2026-12-07）；P0-1 / P0-2 / P0-3 已通过 v11b 真机全链路验收，本文件对应事实已按实机回读标 ✅ v11b 实测；P0-4 合成横屏尚未实施**。本文件只记硬件/ABI 事实与实现抓手，不记进度与计划（进度见 [`../design.md`](../design.md)、[`../../../knowledge/dagu-roadmap.md`](../../../knowledge/dagu-roadmap.md) §M1）。
+> 状态：**S0 取证完成（2026-12-07）；P0-1..P0-3 已 v11b 验收、P0-4 合成 Motion HID 已 v12h 实机落地（`p`/`ud` 旋转通过），本文件对应事实已按实机回读标 ✅ 实测；90°/270° 横屏稳态未闭环（§4.2）**。本文件只记硬件/ABI 事实与实现抓手，不记进度与计划（进度见 [`../design.md`](../design.md)、[`../../../knowledge/dagu-roadmap.md`](../../../knowledge/dagu-roadmap.md) §M1）。
 >
 > 记号：**✅** = 本仓内可复核（给出行号/符号偏移，任何人能重跑）；**📄** = 来自 Android 下游内核源码行号（源码不在本仓，需按行号回查）；**⚠️** = 推断；**❓** = 未确认，真机再判。
 >
@@ -17,6 +17,7 @@
 | 下游内核驱动 | `bq27z561_fg_dagu.c`、`dual_fuel_gauge_class_dagu.c`、`dagu-pinctrl.dtsi`、`dagu-sm8250.dtsi`（📄，不在本仓） | 寄存器表、1S2P 合成规则、NFC 引脚冲突 |
 | 板级公共头 | `package/common/qcom/Sm8250Qcom.h`、`package/Backlight/GeniI2c.h`、`package/Buttons/DaguButtonsCore.h` | GCC/TLMM/GENI/SPMI 的现成常量与访问原语（✅） |
 | v11b 真机验收 | `gen/img/boot-v11b-sensors-p0-20261207-1640.img`（SHA-256 `00717b…5ac026`，`dagu-sensors=7`）+ 实机 `sensor.status` | 本文件所有标 **✅ v11b 实测** 的数值（GENI FW 预载 `on=0x3`、SID 2 APID `30/31/33`、FCC `8857 mAh`、`pull=3` 等）；650 s+ 零回归 |
+| v12h 真机验收 | `gen/img/boot-v12h-6g-motion-20261208-0111.img`（SHA-256 `cbbe51…059a5`，`dagu-sensors=15`，`kernel_args` 611 B） | §4 的 Motion HID 实证（`SPU`/`Built-In`/`Unit Exponent -3`/Report ID 5/`0xff15/0x02`）与 6 GiB 内存、`A650BoArena` 归零；415 s 零报错 |
 
 ---
 
@@ -183,22 +184,36 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 
 ---
 
-## 4. 合成 Motion HID（P0-4；P0-1..P0-3 已 v11b 验收，待 v12 实施）
+## 4. 合成 Motion HID（P0-4；✅ v12h 已实机落地 `p`/`ud`，90°/270° 稳态未闭环）
 
 ### 4.1 21H461 的 kext/prelink 事实
 
 | 事实 | 结论 | 证据 |
 |---|---|---|
-| `IOHIDEventDriverSafeBoot.kext` | dagu 的 prelink 根**没有**这个 kext；`(0x20,0x73)` SensorEvent / `(0x20,0x8a)` Orientation 这组 personality 就在它里面 | 21H461 `__PRELINK_INFO`（❓ 结论来自 S0 反查；本仓可复核的一半：`kernelcache.decompressed` 里存在该 kext 描述，但不在 dagu 的 prelink 根中） |
-| 现存 `IOHIDEventDriver` 匹配 | 只吃 `(0x01,0x06/0x07)`（键盘/指点）、`(0x0b,0x01)`、`(0x0c,0x01)`、`(0xff0c,0x03)` | 21H461 prelink personality（📄/❓） |
-| 内核侧 accept 面 | `IOHIDFamily` 机器码 `0xfffffff004af37ec..0xfffffff004af3e1c`：接受 usage page `0x20` 的 `{0x453-0x455,0x457-0x459,0x485-0x487}`，或 vendor `0xff0c` + `{9,10,11}`；时间戳用 `0xff15/1` | 反汇编（❓ 见 §5 A/B） |
-| 时间戳冲突 | `gts7xlwifi.toml`（`sheng` 工程的机型配置，不在本仓；同 SoC / 同 21H461，已实证横屏）用 `0xff15/2`；与上面的 `/1` 冲突 ⇒ **v12 需真机 A/B**（两套都发 / 只发一套） | ❓ |
-| HID install 陷阱 | `DaguHidInput` 的 `edge::install` 用全局单例 latch `gInstallStarted`；第二个 keyboard-first 的 HID 设备会被它 hijack ⇒ motion 设备要么走独立 install 路径，要么先清 latch | 代码事实（✅ `package/Touch` 侧） |
+| `IOHIDEventDriverSafeBoot.kext` | dagu 的 prelink 根**没有**这个 kext；`(0x20,0x73)` SensorEvent / `(0x20,0x8a)` Orientation 这组 personality 就在它里面 ⇒ 不能靠“发布 `(0x20,0x73)` 让系统自己驱动” | 21H461 `__PRELINK_INFO`（❓ 结论来自 S0 反查；`kernelcache.decompressed` 里存在该 kext 描述，但不在 dagu 的 prelink 根中） |
+| 存活路线（✅ 已实机走通） | **自己 owned 的 `IOHIDDevice` 直报**：3 台独立设备（Accel / Gyro / Orientation），`Transport="SPU"`、`Built-In=true` | v12h 实机（✅） |
+| `Transport="SPU"` 的由来 | 参考机对这些 HID service 发布的就是 `SPU`（不是 `Virtual`）；HID service 的名字/传输参与 `locationd`、`backboardd` 的服务选择 | `DaguSensorHid.cpp` 注释 + 实机（✅） |
+| Accel/Gyro 描述符 | `Unit Exponent = 0x55,0x0d`（**-3**），Logical/Physical 均 `-32768..32767`，即每个 count = 1 mg / 1 mrad 的 int16 | `DaguSensorHid.cpp:146,166`（✅） |
+| Orientation 上报面 | **10 字节原生 Report ID 5**：usage page `0xff0c` + usage `0x64..0x6a`（7 项方向标志）+ `0xff00/0x23` Physical collection 包裹 `0xff15/0x02`（64 bit 时间戳） | `DaguSensorHid.cpp:172-246`（✅） |
+| 时间戳 | 走**报告内嵌**（`0xff15/0x02` 字段，由 `handleVendorMessageReport()` 消费），不是额外子事件；`ts 0\|1\|2` 可切 0/`mach_absolute_time`/自增 | `DaguSensorHid.cpp:22-24,225`（✅） |
+| 内核侧 accept 面 | `IOHIDFamily` 机器码接受 usage page `0x20` 的 `{0x453-0x455,0x457-0x459,0x485-0x487}`，或 vendor `0xff0c` + `{9,10,11}` | 反汇编（📄/❓ 未逐字节复核；实机以 `0xff0c` 路线成功，见 4.2） |
+| HID install 陷阱 | `DaguHidInput` 的 `edge::install` 用全局单例 latch `gInstallStarted`；第二个 keyboard-first 的 HID 设备会被 hijack ⇒ motion 三台设备必须走独立 install 路径 | 代码事实（✅ `package/Touch/DaguHidInput.cpp`，v12h 已按此实现） |
 
-### 4.2 结论
+### 4.2 结论与实测边界
 
-- `0x20/0x73/0x8a` 这组 personality 依赖的 SafeBoot kext 不在 dagu prelink 里，**不能靠"直接发布 `(0x20,0x73)` 让系统自己驱动"**；P0-4 只能走"vendor `0xff0c` + `{9,10,11}`"或"自己 owned `IOHIDDevice` 直报 `IOHIDEvent`"。
-- 时间戳选择、以及是否两套并存 ⇒ 归入 v12 真机 A/B，不要在 v11 之前动。
+**✅ 已成立（v12h，2026-12-08）**
+- 零 prelink 改动即可自建 motion 上报面：3 台 `IOHIDDevice`、`SPU`/`Built-In`、Report ID 5 + `0xff15/0x02`；
+- 开机默认 `p`（竖屏），`sensor.orient <p|ll|lr|ud|raw X Y Z>` 与 `sensor.motion <on|off|ts 0|1|2>` 实机可切；
+- **`p`（0°）与 `ud`（180°）旋转流畅、可交互**——说明重力矢量链路与 iPadOS 旋转消费者已打通。
+
+**⏳ 未成立：90°/270° 横屏稳态**
+- `ll`/`lr` **能触发**旋转（可见 `ll→p` 横屏过渡帧、设置页滚动条按横屏布局响应），但 90°/270° 稳态进入用户态/显示 UI-session stall；
+- 内核侧已 100% 排清：槽 178 `swap_submit`（`0xfffffff00578f224`）、槽 347（`0xfffffff0057941f8`）、槽 296 `validateSwap`（`0xfffffff005795bb4`）、`surface_fallback`、`A650BoArena` 全程零报错 ⇒ 不是内核提交/映射问题；
+- 下一步取证：TWRP 拉 Data 卷 `stacks+*.ips`（方法见 [`../../display/notes.md`](../../display/notes.md) §4），定位 userspace stall 在哪一步；必要时再评估扫描器旋转/DPU 方案（M4）。
+
+**⚠️ 勘误（旧假设作废）**
+- 旧记录写"`gts7xlwifi` 同 SoC 同 21H461 已实证横屏"——**错**。`UniXNU-gts7xlwifi/README.md:24,29` 原文："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait" ⇒ 参考机**同样只做到竖屏**，dagu 并未比它落后；不要再按"参考机已通"排优先级。
+- `0xff15/1` vs `/2` 的 A/B（旧 §5 U2）已有答案：**报告内嵌 `0xff15/0x02` 可行**，`ts` 三档实机切换无事件风暴。
 
 ---
 
@@ -207,11 +222,12 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 | 编号 | 待确认 | 判据 |
 |---|---|---|
 | U1 | slave 的 RSOC/温度/TTE/TTF 是否参与合成（当前先取 master） | ✅ v11b 已能同时读到两计（`on=0x3`）并合成出 `soc=94%` / `28.6C` / `avg=1130mA`；但**尚未逐计打印 raw 值**，slave 与 master 是否一致仍待真机并列对比（对比 Android `dual_fuel_gauge` 日志） |
-| U2 | 时间戳 `0xff15/1` vs `/2`（§4） | v12 真机两版镜像 A/B，看是否出现横屏 + 无事件风暴 |
+| U2 | ~~时间戳 `0xff15/1` vs `/2`~~ | ✅ **已解（v12h）**：报告内嵌 `0xff15/0x02` 字段可行；`sensor.motion ts 0\|1\|2` 三档实机切换无事件风暴、`p`/`ud` 旋转正常 |
 | U3 | 无线盖 136/138 是否要做配件检测 | 有/无配件的电平差（P0 不做，仅记录） |
 | U4 | SPMI 位定义（`0x210:0x06` 状态编码、APSD 结果码） | 已实测基础非快充插入态：`st=3`（充电中）、`apsd=17/1`、`path=149`、`jei=0`、`flt=0`；**9 V/12 V PD 诱骗与 APSD 各结果码仍未逐字节 dump** |
 | U5 | GPIO 110 的 NFC 共存是否影响 NFC 功能（XNU 现在不跑 NFC，但别配 OE） | 配置后读回 `CTL`：OE 必须为 0、pull 必须为 up；v11b 实测 110/121 均已置 `pull=3` + OE=0 且翻盖检测正常（❓ 对 NFC 本体影响未验证，XNU 当前不跑 NFC） |
 | U6 | `perr=4`：`DaguButtons`（10 ms）与 `DaguPmicPower`（2 s）并发访问 SPMI v5 observer 未共锁 | ✅ v11b 实测 650 s 内偶发 4 次读错、`ferr=0`、UI 无感知；加一把共享轻量锁后应归零（判据：长跑 `perr=0`） |
+| U7 | **90°/270° 横屏稳态 UI-session stall**（`ll`/`lr` 已能触发旋转） | 内核侧零报错（槽 178/347/296/`surface_fallback`/`A650BoArena`）⇒ 需 userspace 证据：TWRP 拉 Data 卷 `stacks+*.ips`，看 `backboardd`/`WindowServer` 卡在哪一步 |
 
 ---
 
@@ -227,7 +243,9 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 | SPMI observer | `package/Buttons/DaguButtonsCore.h` + `DaguButtonsRuntime.cpp` | ✅（PON/GPIO6 已在用；P0-3 按同法扩 PPID `0x210..0x216`） |
 | 双 BQ / SMB5 采集 | `package/Sensors/dagu/DaguFuelGauge.*`、`package/Sensors/qcom/DaguPmicPower.*` | ✅ 已落地并 **v11b 实机验收**（`on=0x3 soc=94% 4298mV 1135mA avg=1130mA 28.6C 8364mAh/8857mAh cc=390`；`usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0`） |
 | `IOPMPowerSource` 上报 | `package/Sensors/hub/DaguPowerSource.cpp` | ✅ 已落地并 **v11b 实机验收**（`Kext __kernel__ registered class DaguPowerSource.`；状态栏电量与充电图标正常；注册走正常 `__mod_init_func`，§3.4） |
-| Hub 分发 / 轮询 / 门控 | `package/Sensors/hub/DaguSensorHub.*`、`DaguSensorHubProbe.cpp` | ✅ 已落地（`dagu-sensors=7`，`polls=52641 ferr=0 perr=4 ps=1`） |
-| 合成 Motion HID | `package/Sensors/hub/DaguSensorHid.cpp`、`package/Sensors/dagu/DaguMotionSynth.cpp` | ⏸️ P0-4 待落地（两个文件尚未创建；§4 是规格与陷阱清单） |
+| Hub 分发 / 轮询 / 门控 | `package/Sensors/hub/DaguSensorHub.*`、`DaguSensorHubProbe.cpp` | ✅ 已落地（v11b `dagu-sensors=7`、`polls=52641 ferr=0 perr=4 ps=1`；v12h 起 `=15` 含 Motion） |
+| 合成 Motion HID | `package/Sensors/hub/DaguSensorHid.{h,cpp}`、`package/Sensors/hub/DaguMotionCore.h` | ✅ **v12h 实机验收**（3 台 `SPU`/`Built-In` 设备、Report ID 5、`p`/`ud` 旋转通过）；⏳ 90°/270° 稳态见 §5 U7 |
+| Motion 主机单测 | `package/Sensors/tests/sensors_motion_test.cpp`（+ `run-host-tests.sh`） | ✅ 173 CHECK 全过；`DaguMotionCore.h` 纯头实现，四向重力与 10 字节布局可直接在 host 断言 |
 
-> **验收基线（2026-12-07）**：`gen/img/boot-v11b-sensors-p0-20261207-1640.img`（169,926,656 B），SHA-256 `00717bb81f4a00518830825fdb4a1c667b8208a92e5663027c3fe5a7095ac026`，`dagu-sensors=7`，真机持续运行 **650 s+ 零回归**（唯一非阻塞项 `perr=4`，见 §5 U6）。
+> **验收基线（2026-12-08，v12h）**：`gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`，`dagu-sensors=15`，`kernel_args` 611 B，410+ s 零报错（6 GiB 内存 + Motion + Display VSYNC 绑定同镜像）。
+> 上一基线 v11b（P0-1..P0-3，`dagu-sensors=7`，650 s 零回归，`perr=4`）仍可作为回退参照。

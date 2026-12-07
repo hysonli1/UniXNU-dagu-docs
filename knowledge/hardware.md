@@ -15,7 +15,9 @@
 
 ## 内存与保留区
 
-- DRAM bank0 = `0x80000000+0x3bb00000`（≈954 MiB，hyp/smem/PIL/splash 都在里面）；bank1 = `0xc0000000+0x1c0000000`（7 GiB，**XNU 目前只拥有这块**） — 来源 `旧 HW-INVENTORY:14-15（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
+- DRAM bank0 = `0x80000000+0x3bb00000`（≈954 MiB，hyp/smem/PIL/splash 都在里面）；bank1 = `0xc0000000+0x1c0000000`（7 GiB）— 来源 `旧 HW-INVENTORY:14-15（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
+- **XNU 拥有窗口现状 = 6 GiB（2026-12-08 v12h 实机验收）**：`board.toml:158 owned_memory_size = 0x180000000`（**6 GiB**），`dram_size` 仍 `0x1c0000000`（7 GiB），`dts/dagu.dts` 不动；真机 `vm_page_bootstrap: 1510324 free pages, 62540 wired pages`（合计 **1,572,864 页 = 精确 6.0 GiB**），桌面 `free: 2159M`（`act: 771M`、`wire: 845M`，此前 4 GiB 时仅 35~450 MiB），GPU SMMU `TTBR0=0xd72f4000`，连续运行 415 s+ 零报错 — 来源 v12h 真机日志（✅）
+- **6 GiB 是 4 KiB bootstrap 的精确硬上限**：bootstrap 页表只有 **16 页**预算，6 GiB 已用满；想再涨（8 GiB）必须同时扩大 bootstrap 页表本身，只改 `owned_memory_size` 数字会在引导早期崩 — 来源 v12h 扩容推导（✅，改动前必须复算）
 - splash/帧缓冲 = `0x9C000000`，由 UEFI 交给内核 — 来源 `旧 HW-INVENTORY:14（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
 - PIL 预留（全部 `removed-dma-pool`＝no-map，绝不能给内核用）：camera `0x86200000+0x500000`、wlan_fw `0x86700000+0x100000`、ipa_fw `0x86800000+0x10000`、ipa_gsi `0x86810000+0xa000`、gpu `0x8681a000+0x2000`、npu `0x86900000+0x500000`、video `0x86e00000+0x500000`、cvp `0x87300000+0x500000`、cdsp `0x87800000+0x1400000`、slpi `0x88c00000+0x2f00000`、adsp `0x8bb00000+0x2500000`、spss `0x8e000000+0x100000`、cdsp_secure_heap `0x8e100000+0x4600000` — 来源 `旧 HW-INVENTORY:1564（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
 - `secure_display_region` 是 `shared-dma-pool`（非 no-map），性质与上面 PIL 区不同 — 来源 `旧 HW-INVENTORY:838（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`

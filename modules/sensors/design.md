@@ -1,6 +1,6 @@
 # `package/Sensors/` — 传感器 Hub 架构与工作拆解（设计底账）
 
-> 状态：**P0-1 / P0-2 / P0-3 ✅ 已通过 v11b 真机全链路验收（2026-12-07，`dagu-sensors=7`，持续运行 650 s+ 零回归；代码已提交 `731b86c`）；当前焦点 = P0-4 合成 Motion HID 解锁 iPadOS 原生横屏（v12）。**（M0 已于 v10 真机验收后关门。）**S0 精核事实已冻结在 [`hardware/p0-facts.md`](hardware/p0-facts.md)**（引脚 / PPID / 寄存器 / 1S2P 合成规则 / 21H461 ABI），实现与实机实证以那份为准。
+> 状态：**P0-1 / P0-2 / P0-3 ✅ v11b 验收；P0-4 合成 Motion HID ✅ 阶段达成（v12h，2026-12-08：`p` 竖屏 / `ud` 倒立实机旋转流畅，`dagu-sensors=15`，415 s 零报错）**；⏳ 剩 90°/270° 横屏稳态（`ll`/`lr` 能触发旋转但进入 UI-session stall，已移交 M4 Display/GPU 专项）。**S0 精核事实与 ABI 实证冻结在 [`hardware/p0-facts.md`](hardware/p0-facts.md)**（引脚 / PPID / 寄存器 / 1S2P 合成规则 / 21H461 HID ABI），实现与实机实证以那份为准。
 > 证据来源：Android 实机导出 `deviceinfo_20261207-12_53_07.txt`、真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`refs/dagu/kernel_devicetree/qcom/dagu-sm8250.dtsi`、21H461 `kernelcache.decompressed`。
 
 ---
@@ -21,7 +21,7 @@
 |---|---|---|---|---|
 | **霍尔翻盖（两对）** | 裸 GPIO 开关 | **保护盖：AP TLMM GPIO 110（`SW_LID`）/ 121（`SW_TABLET_MODE`）**，`ACTIVE_LOW` + 15 ms 去抖 + wakeup；**无线盖：GPIO 136 / 138**（pull-up 输入，不参与熄屏） | ✅ 直接 | ★★★★★ 磁吸保护套合盖熄屏 / 开盖亮屏（细节 [`hardware/p0-facts.md`](hardware/p0-facts.md) §1） |
 | **电量计（1S2P 双计）** | **TI BQ27Z561 ×2** | **AP I2C `0x55` ×2，各占一条独立 GENI SE**：master 走全局 SE13（`i2c@a94000` = wrap1 S5）、slave 走 SE0（`i2c@980000` = wrap0 S0），400 kHz（复用 `GeniI2c`） | ✅ 直接 | ★★★★★ 右上角真实电量百分比 / 电压电流功率（合成规则 [`hardware/p0-facts.md`](hardware/p0-facts.md) §2） |
-| **6 轴 IMU** | **STMicro LSM6DSO** | **QCOM SLPI / SSC**（PAS 12，`qcom,ssc@5c00000`） | ❌ 需 SLPI | ★★★★ 自动旋转（短期可用合成 Motion HID 解锁横屏） |
+| **6 轴 IMU** | **STMicro LSM6DSO** | **QCOM SLPI / SSC**（PAS 12，`qcom,ssc@5c00000`） | ❌ 需 SLPI | ★★★★ 自动旋转（已用**合成 Motion HID** 供 gravity：`p`/`ud` 实机可用；90°/270° 稳态待 M4。真 IMU 仍须走 SLPI） |
 | **前环境光 / 色温** | **ams TCS3701** | **QCOM SLPI / SSC** | ❌ 需 SLPI | ★★★ 自动亮度 |
 | **后环境光** | **Rohm BU27030** | **QCOM SLPI / SSC** | ❌ 需 SLPI | ★★ 辅助自动亮度 |
 | **磁力计** | **AKM AK0991x** | **QCOM SLPI / SSC** | ❌ 需 SLPI | ★ 低优先（iPadOS 无指南针 UI） |
@@ -42,7 +42,8 @@
 package/Sensors/
 ├── hub/                          # 唯一 IOKit 上报面（与具体芯片解耦）
 │   ├── DaguSensorHub.{h,cpp}     # ✅ 统一样本接收与分发（struct DaguSample + seqlock 快照）
-│   ├── DaguSensorHid.cpp         # ⏳ P0-4：单个 owned IOHIDDevice（Page 0x20 + vendor 0xff00/3,9 + 时间戳 0xff15/2；内核面 0xff15/1，待 A/B）
+│   ├── DaguSensorHid.{h,cpp}     # ✅ P0-4：3 台独立 owned IOHIDDevice（Accel/Gyro/Orientation）
+│   ├── DaguMotionCore.h          # ✅ P0-4：四向重力矢量 + Report ID 5 的 10 字节布局（纯头，host 可测）
 │   ├── DaguLidClamshell.{h,cpp}  # ✅ 霍尔 → IOPMrootDomain 合盖熄屏/开盖亮屏（参考 sheng LidClamshell.h）
 │   ├── DaguPowerSource.cpp       # ✅ 电量/充放电功率/温度 → IOPMPowerSource（参考 sheng ShengBattery.cpp）
 │   └── DaguSensorHubProbe.cpp    # ✅ boot-arg 门控（dagu-sensors=<mask>）+ 单轮询线程
@@ -52,11 +53,10 @@ package/Sensors/
 ├── dagu/                         # dagu 板级外挂采集（纯 C/C++，无 IOKit）
 │   ├── DaguHall.cpp              # ✅ TLMM GPIO 110/121 轮询 + 15 ms 去抖
 │   ├── DaguFuelGauge.cpp         # ✅ BQ27Z561 双计 @ I2C 0x55（电量/电压/电流/温度）
-│   ├── DaguMotionSynth.cpp       # ⏳ P0-4：合成重力源（解锁横竖屏切换，支持 USB/快捷键切换）
 │   └── slpi/                     # 仅当 P1-0 探针验证 SLPI 可起后再建
 │       ├── DaguSlpiLoader.cpp    # PAS 12 固件加载 + SMEM + IPCC
 │       └── DaguSscClient.cpp     # GLINK + QRTR + sns_smgr QMI
-└── tests/                        # ✅ 主机单测（decode / 去抖 / 归一化）：`run-host-tests.sh` + `sensors_hw_test.cpp`（80/80）+ `sensors_hub_test.cpp`
+└── tests/                        # ✅ 主机单测：`run-host-tests.sh` + `sensors_hw_test.cpp`（80/80）+ `sensors_hub_test.cpp` + `sensors_motion_test.cpp`（173 CHECK）
 ```
 
 - **构建接入**：统一由 `scripts/dagu/dagu-sensors.py` 打包为 `build/dagu-sensors/libDaguSensors.a`，登记到 `board.toml` `[kernel] archives` 与 `configs/dagu_defconfig` `CONFIG_XNU_EXTRA_LD_ARCHIVES`。
@@ -69,7 +69,7 @@ package/Sensors/
 1. **P0-1 Hub 骨架 ✅**：`package/Sensors/` 目录、`DaguSensorHub` 窄接口（seqlock 快照 + `sensor.*` 控制台族）、`scripts/dagu/dagu-sensors.py`（打包 `build/dagu-sensors/libDaguSensors.a`，`-force_load` 接入）、主机单测框架（`run-host-tests.sh`）。
 2. **P0-2 霍尔翻盖 ✅**：`DaguHall`（TLMM GPIO 110/121，3 样本去抖，NORTH tile 上拉 `pull=3`）→ `DaguLidClamshell`（`IOPMrootDomain` Clamshell + `DaguBacklight` 背光联动熄灭）；实机翻盖熄屏/开盖亮屏 OK。
 3. **P0-3 真实电量与充电状态 ✅**：`DaguFuelGauge`（**双** BQ27Z561，master SE13 `i2c@a94000` + slave SE0 `i2c@980000`，均 `0x55`；电压取 MAX、容量相加、电流取负相加）+ `DaguPmicPower`（PM8150B **SID 2** SPMI 只读）→ `IOPMPowerSource`（**核内类，与 stock 头 43/43 方法签名匹配，无需 vtable 补丁**；同时向监控 App 暴露实时电量、电压、电流、功率、电池温度）；实机 `soc=94% 4298mV 1135mA ... 8364mAh/8857mAh cc=390`、`usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0`，状态栏电量与充电图标正常。寄存器与 ABI 规格见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §2–§3。
-4. **P0-4 合成 Motion HID（解锁原生横屏）⏳ 当前**：复用 `DaguHidInput` 的 keyboard-first + `Built-In` 骨架，发布 Accel `{0xff00,3}` / Gyro `{0xff00,9}` / Orientation `{0x20,0x8a}` + `mach_absolute_time` 子事件（`0xff15/2`；内核接受面读到的是 `0xff15/1`，两套需真机 A/B），通过恒定重力矢量让 iPadOS 原生横屏（`gts7xlwifi` 同 SoC 同 21H461 已实证）。**「21H461 不读 `/chosen/display-rotation`」未确认**（原记无实证）；另：dagu 的 prelink 根缺少 `IOHIDEventDriverSafeBoot.kext`，`(0x20,0x73/0x8a)` 这组 personality 不可指望——见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §4。
+4. **P0-4 合成 Motion HID（解锁原生横屏）✅ 阶段达成 / ⏳ 横屏稳态待 M4**：`hub/DaguMotionCore.h` + `hub/DaguSensorHid.{h,cpp}`，发布 **3 台独立 `IOHIDDevice`**（Accel / Gyro / Orientation）——`Transport="SPU"`、`Built-In=true`、Accel/Gyro 用 `Unit Exponent -3` 的 int16（mg / mrad）+ 双对 `DeviceUsagePairs`，Orientation 走 **10 字节原生 Report ID 5**（`0xff0c/{0x64..0x6a}`）+ `0xff00/0x23` Physical collection + `0xff15/0x02` 64 bit 字段，由事件驱动发送（不再依赖 `{0x20,0x73}` 的 SafeBoot personality——那个 kext 不在 dagu prelink 根里）。交互：开机默认 `p`，`sensor.orient <p|ll|lr|ud|raw X Y Z>`、`sensor.motion <on|off|ts 0|1|2>`。实机 `p`/`ud` 旋转流畅可交互；`ll`/`lr` 能触发 iPadOS 旋转但 90°/270° 稳态 UI-session stall，移交 M4。细节与 ABI 实证见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §4。
 
 #### P0-1..P0-3 真机验收记录（v11b，2026-12-07）
 
@@ -83,6 +83,19 @@ package/Sensors/
 | 电量计链路 | SE0/SE13 **GENI FW 已由 ABL 预载**（`on=0x3`，`master=1 slave=1`，XNU 无需自行加载）；FCC 实测 `8857 mAh` |
 | 充电器链路 | PM8150B **SID 2** `qpnp-smb5` APID 实测 `chgr=30 dcdc=31 usbin=33`；`IOPMPowerSource` 状态栏电量与充电图标正常显示 |
 | Host 单测 | `run-host-tests.sh` PASS；`sensors_hw_test.cpp` 80/80 PASS；`sensors_hub_test.cpp` 0 失败；D-019 双门禁全绿 |
+
+#### P0-4 真机验收记录（v12h，2026-12-08）
+
+| 项 | 结论 |
+|---|---|
+| 镜像 | `gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5` |
+| 启动参数 | `dagu-sensors=15`（`Hall\|Fuel\|PMIC\|Motion`），`kernel_args` 611 B |
+| 设备面 | 3 台独立 `IOHIDDevice`：`Transport="SPU"`、`Built-In=true`；Accel/Gyro `Unit Exponent -3` int16（mg/mrad）+ 双对 `DeviceUsagePairs`；Orientation 10 字节原生 Report ID 5（`0xff0c/{0x64..0x6a}`）+ `0xff00/0x23` + `0xff15/0x02` |
+| 交互面 | 开机默认 `p`；`sensor.orient <p\|ll\|lr\|ud\|raw X Y Z>`、`sensor.motion <on\|off\|ts 0\|1\|2>` |
+| 实机旋转 | ✅ `p`（0° 正向竖屏）与 `ud`（180° 倒立竖屏）旋转流畅、可正常交互；GPU `free: 2159M` 下 415 s 零报错 |
+| ⚠️ 横屏稳态 | `ll`/`lr` 确实触发 iPadOS 旋转（`ll→p` 可见横屏过渡帧、设置滚动条响应），但 90°/270° 稳态进入用户态/显示 UI-session stall；内核槽 178 `swap_submit` / 槽 347 / `validateSwap` / `surface_fallback` / `A650BoArena` 均零报错 ⇒ 移交 M4 |
+| **勘误** | `gts7xlwifi` **并未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）；旧记录"同 SoC 同 21H461 已实证横屏"作废 |
+| Host 单测 | `sensors_motion_test.cpp` **173 CHECK** 全过；`sensors_hw_test.cpp` 80/80、`sensors_hub_test.cpp` 0 失败；三套(`run-host-tests.sh`) 全绿 |
 
 ### P1 — SLPI 真实传感器（先探针止损）
 1. **P1-0 止损探针**：拉取 Android `/vendor/firmware_mnt/image/slpi.mdt` 与 `/vendor/etc/sensors/config/*.json`，验证 PAS id `0x0c` 能否被 TZ 鉴权拉起并公告 sensor service 400；失败则止损，不盲目投入 QMI 客户端开发。

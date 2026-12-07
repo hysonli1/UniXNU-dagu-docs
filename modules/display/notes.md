@@ -1,6 +1,6 @@
 # display notes（证据与方法）
 
-更新：2026-11-30 23:30
+更新：2026-12-08（补 dagu `kernel.macho` 侧坐标与 v12h VSYNC 真实绑定）
 
 本文件只放**可复核的证据、命令和逆向结论**；状态摘要见 `status.md`。
 
@@ -11,23 +11,30 @@
 | 槽 | `__ZTV` 偏移 | 绑定到 | 用途 |
 |---|---|---|---|
 | 174 | `+0x580` | `NativeLegacyDisplay::opaque174Ejj` | `default_fb_surface` 的“是否存在默认 surface”查询 |
+| **178** | `+0x5a0` | **`NativeLegacyDisplay::swap_submit`** = `0xfffffff00578f224`（dagu VA） | 提交 swap；**90°/270° 横屏 stall 的内核嫌疑槽**（v12h 实测零报错） |
 | 211 | `+0x6a8` | `NativeLegacyDisplay::opaque211EjPvj` | soft-guard（只回 success） |
 | 213 | `+0x6b8` | `NativeLegacyDisplay::supportedFrameInfoEjPjPcS0_` | 帧信息（count=1, mask=0, 空 key） |
 | 242 | `+0x7a0` | `IOMobileFramebufferLegacy::opaque242Ev` | 取 surface id；当前由我们 override 成 stub（`success, id=0`） |
 | 290 | `+0x920` | `NativeLegacyDisplay::kickSwapQueueEv` | swap 队列推进 |
-| 296 | `+0x950` | `NativeLegacyDisplay::validateSwapEPK25OriginalLegacySwapRequest` | 校验 |
+| 296 | `+0x950` | `NativeLegacyDisplay::validateSwapEPK25OriginalLegacySwapRequest` = `0xfffffff005795bb4`（dagu VA） | 校验（此前我们在此拒绝过 swap，v12h 已解除拒绝） |
 | 306 | `+0x9a0` | `NativeLegacyDisplay::opaque306EPvb` | soft-guard（只回 success） |
+| **347** | `+0xad8` | **`0xfffffff0057941f8`（dagu VA）** | surface/refresh 路径上的第二个可疑点（v12h 实测零报错） |
+
+**坐标口径（务必分清）**：
+
+- `vptr = __ZTV + 0x10`，父类调用 `vptr + N*8` 即 `__ZTV + 0x10 + N*8`；
+- **dagu 自建 `kernel.macho` 的 VA 一律比原厂 `kernelcache.decompressed` 低 `0x1000000`**——本文出现的 `0xfffffff005…` 都是 dagu `kernel.macho` 口径；对原厂 cache 反汇编时要把地址加回 `0x1000000`（例：`IOMobileFramebufferUserClient` 外部方法表首项 dagu `0xfffffff005f354c0` ⇒ 原厂 cache `0x6f354c0` 量级）。
 
 核对方法：
 
 ```bash
-llvm-nm -n out/dagu/ipados-17.7.11-21H461/dagu/kernel/kernel.macho | grep -E "opaque174|opaque242|ZTV19NativeLegacyDisplay"
+llvm-nm -n out/dagu/ipados-17.7.11-21H461/dagu/kernel/kernel.macho | grep -E "opaque174|opaque242|swap_submit|validateSwap|ZTV19NativeLegacyDisplay"
 # 再按 Mach-O 段把 __ZTV+偏移 处的 8 字节读出来，和符号地址比对
 ```
 
 ## 2. default_fb_surface 的真实路径（逆向）
 
-Apple `IOMobileFramebufferUserClient` 的外部方法表在 `0x6f354c8`（24 字节/项），`default_fb_surface` 项在 `0x6f35508`：
+Apple `IOMobileFramebufferUserClient` 的外部方法表在 `0x6f354c8`（原厂 `kernelcache` 口径；24 字节/项），`default_fb_surface` 项在 `0x6f35508`。**dagu 自建 `kernel.macho` 口径**：方法表首项 `0xfffffff005f354c0`（= 原厂 − `0x1000000`），偏移布局一致。
 
 - function `0x677925c`，`scalarInputSize=2`，`scalarOutputSize=1`；
 - helper `0x6777464` 读 `userclient+0xd8` 得到 framebuffer 对象，然后调它的 `vtable+0x570`（即槽 174）；返回 0 → `kIOReturnError (0xe00002bc)`，用户态打印 `No Default FB Surface found`；
@@ -52,6 +59,17 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 - `+0x189a`：`PE_i_can_has_debugger()` 的结果（本板 `debug-enabled=1`，为真）。
 
 **教训**：把合成器提交的 surface 直接填进 `+0x1618` 会让首帧 copy 前卡死（IOSurface 子系统并发），不要复用。
+
+### 2.1 原厂 VSYNC 真实绑定（v12h 已落地）
+
+旧实现里 `_native_legacy_vsync_notify` / `_native_legacy_set_refresh_properties` 是**空壳桩**，导致 `vsync notify` 恒走空、`surface_fallback` 连打 6 次日志后静默。
+
+- `scripts/dagu/dagu-gop-display.py` 现对两个符号做 **6/6 字节校验**后真实绑定：
+  - `_native_legacy_vsync_notify` = `0xfffffff005796720`
+  - `_native_legacy_set_refresh_properties` = `0xfffffff00579ebb8`
+- 同时移除 `package/Display/DaguDisplayGlue.cpp` 里的空壳桩，并解除 `validateSwap`（槽 296）拒绝与 `surface_fallback` 的 6 次日志盲区。
+- 判据：`validateSwap` 不再返回拒绝；`vsync notify` 有真实回调计数；`surface_fallback` 日志不再是 6 条后静默。
+- **未解**：90°/270° 横屏稳态 UI-session stall（槽 178/347/296 + `A650BoArena` 内核侧全零报错）⇒ 走 §4 stackshot 取证。
 
 ## 3. 实验时间线（2026-11-30 显示相关）
 

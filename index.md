@@ -1,9 +1,15 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-12-07
+更新：2026-12-08
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-07）：M1 Sensors Hub P0-1/P0-2/P0-3 ✅ 已通过 v11b 真机全链路验收（持续运行 650 s+ 零回归）；下一步切 M1 P0-4 合成 Motion HID 解锁 iPadOS 原生横屏（v12）。M0 基础设施与可观测性已于 v10 真机验收后正式关门。**
+**焦点（2026-12-08）：v12h 真机验收 —— M1 P0-4 合成 Motion HID ✅ 落地（`p` 竖屏 / `ud` 倒立旋转实机通过）、6 GiB 内存扩容 ✅、GPU `A650BoArena other_busy=1` 并发缺陷 ✅ 根治、Display 原厂 VSYNC 真实绑定 ✅（`dagu-sensors=15`，415 s 零报错）。下一步：90°/270° 横屏稳态（`ll`/`lr` 已触发 iPadOS 旋转但进入 UI-session stall）归入 M4 Display/GPU 专项攻关。**
+- ✅ **v12h 真机验收（2026-12-08 01:11）**：镜像 `gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`；`dagu-sensors=15`（`Hall|Fuel|PMIC|Motion`），`kernel_args` 611 B。
+- ✅ **6 GiB 内存扩容实机通过**：`board.toml:158 owned_memory_size = 0x180000000`（6 GiB；`dram_size` 仍 7 GiB、`dts/dagu.dts` 不动；受 4 KiB bootstrap **16 页硬上限**约束）；真机 `vm_page_bootstrap: 1510324 free pages, 62540 wired pages`（合计 **1,572,864 页 = 精确 6.0 GiB**），桌面空闲从 4 GiB 时的 35~450 MiB 涨到 `free: 2159M`（`act: 771M`、`wire: 845M`），GPU SMMU `TTBR0=0xd72f4000`，连续运行 415 s+ 零报错。详见 [`knowledge/hardware.md`](knowledge/hardware.md)。
+- ✅ **GPU `A650BoArena` `other_busy=1` 并发缺陷根治**：`A650BoArena.cpp:793-798` 曾把忙态兄弟 BO 的起点用当前请求 `iova` 顶替 → 恒真重叠误拒；引入 `Entry::pending_iova`，补齐 `Unmap` 锁外拆页表占位与跨连接重叠检查，新增 `ReentrantSmmu` 回归 host 单测。`v12g`（1860 s / 31 分钟）与 `v12h`（415 s）全程 `other_busy=1` / `map refused` **彻底归零**（此前每启必撞并伴随 `backboardd`/`SpringBoard` SIGSEGV）。
+- ✅ **M1 P0-4 合成 Motion HID 阶段成果**：新增 `DaguMotionCore.h` + `DaguSensorHid.{h,cpp}`，3 台独立 `IOHIDDevice`（`Transport="SPU"`、`Built-In=true`、Accel/Gyro `Unit Exponent -3` int16 mg/mrad + 双对 `DeviceUsagePairs`、Orientation 10 字节原生 **Report ID 5** `0xff0c/{0x64..0x6a}` + `0xff00/0x23` + `0xff15/0x02` 事件驱动发送）；开机默认 `p`（竖屏），支持 `sensor.orient <p|ll|lr|ud|raw X Y Z>` 与 `sensor.motion <on|off|ts 0|1|2>`；新增 `sensors_motion_test.cpp`（**173 CHECK**），三套 host 单测全绿。实机 `p`（0° 正向竖屏）与 `ud`（180° 倒立竖屏）旋转流畅可交互。
+- ⚠️ **90°/270° 横屏未闭环 + 重要勘误**：`ll`/`lr` **确实触发** iPadOS 旋转（可见 `ll→p` 横屏过渡帧、设置滚动条响应），但 90°/270° 稳态进入用户态/显示 UI-session stall（内核槽 178 `swap_submit`、槽 347、`validateSwap`、`surface_fallback`、`A650BoArena` 已 100% 排清零报错）。参照机 `gts7xlwifi` **也未实现可用 90°/270° 横屏**（`UniXNU-gts7xlwifi/README.md:24,29` 原文："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 横屏归入 M4 Display/GPU 专项，或进 TWRP 拉 Data 卷取证 userspace stall。
+- ✅ **Display 原厂 VSYNC 真实绑定**：`scripts/dagu/dagu-gop-display.py` 对 6/6 字节校验后真实绑定 `_native_legacy_vsync_notify = 0xfffffff005796720` 与 `_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`，移除 `DaguDisplayGlue.cpp` 空壳桩，并解除 `validateSwap` 拒绝与 `surface_fallback` 的 6 次日志盲区；dagu `kernel.macho` 侧坐标与 `vptr = __ZTV + 0x10` 注释补进 [`modules/display/notes.md`](modules/display/notes.md)。
 - ✅ **M0 v10 真机验收通过（2026-12-07）**：`DaguHud`（`hud.on/off/pos/status`）、`DebugTrace`（`trace.on/dump/...`）以及 M0 其余检查项全部按预期 PASSED；M0 至此正式关门。
 - ⏸️ **M0 遗留项（用户决定「当后边遗留项，后续再看」）**：① 长按物理电源键无系统响应；② 设置 → 通用 → 关机（滑动关机）卡在背光灰屏，未走 PSCI 关机（可经 `~/tools/lhs-tools/usb/usb.sh reboot-fastboot` 恢复）。
 - ✅ **监控 Step 1 & Step 2（`DaguHud`）**：`package/Monitor/DaguMonitor.{h,cpp}` 160 B 稳定 ABI（v9 真机已通）+ `DaguHud.{h,cpp}` 板载 GOP 悬浮窗（`hud.on/off/pos/status` 零外部 SDK 瞬时绘制，Host 单测全绿）；Mac 仪表盘与 USB 工具箱已整合至 `~/tools/lhs-tools/usb/` 并接入 DoWork 侧栏。
@@ -15,7 +21,7 @@
   - 霍尔：GPIO 110/121 NORTH 上拉 `pull=3` + `IOPMrootDomain` Clamshell + `DaguBacklight` 背光联动实机 OK；PMIC：PM8150B **SID 2** `qpnp-smb5` APID 实测 `chgr=30 dcdc=31 usbin=33`，`IOPMPowerSource` 状态栏电量与充电图标正常显示。
   - **`DaguPowerSource` 已根治 v11 死锁**：因父类 `IOPMPowerSource` 在 `__kernel__` 本体，类注册改为正常 `__DATA,__mod_init_func` 早期单线程注册，不再做 `.late.o` / `preModLoad`。
   - 已知非阻塞项：`perr=4`（650 s 内偶发 4 次 SPMI 读错，`DaguButtons`（10 ms）与 `DaguPmicPower`（2 s）未共锁，UI 无感知；加一把共享轻量锁即可归零）。
-- 🔄 **下一步（M1 P0-4）**：合成 Motion HID 解锁原生横屏（v12）——keyboard-first 描述符 + 启动前 `Built-In=true` + 声明 `{0xff00,3}`/`{0xff00,9}`/`{0x20,0x8a}` 服务属性；时间戳 `0xff15/1` vs `/2` 需真机 A/B。开工前必读 [`modules/sensors/hardware/p0-facts.md`](modules/sensors/hardware/p0-facts.md) §4，并防坑：`package/Touch/DaguHidInput.cpp` 的 `edge::install` 用全局单例闩 `gInstallStarted`，Motion 设备不得抢占 `IOHIDEventDriver` 致边缘手势失效。
+- 🔄 **下一步**：① **90°/270° 横屏稳态**归入 M4 Display/GPU 专项——先 TWRP 拉 Data 卷做 userspace stackshot 定位 UI-session stall（内核侧已零错），勿在 P0-4 里继续盲试；② M1 剩余 `P2-1 DaguAdcThermal`（TSENS + PMIC ADC5 温度并入监控）与 `P1-0` SLPI 止损探针（PAS `0x0c`）；③ 6 GiB 扩容后可评估 GPU `owned_memory_size`/多任务内存压力进一步放开。开工前必读 [`modules/sensors/hardware/p0-facts.md`](modules/sensors/hardware/p0-facts.md) §4，并防坑：`package/Touch/DaguHidInput.cpp` 的 `edge::install` 用全局单例闩 `gInstallStarted`，Motion 设备不得抢占 `IOHIDEventDriver` 致边缘手势失效。
 - ❗ **新模块硬门禁**（用户硬性要求，见 `decisions.md` D-019）：后续所有新模块点亮必须按 `package/common/types.h` 写类型、并链接 `package/common/DebugUtil`（v2）按统一日志规范打印——细则 [`knowledge/bringup-playbook.md`](knowledge/bringup-playbook.md) §3，阶段门禁 [`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md) §5。
 - **全机路线图（M0→M5）**：[`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md)。
 
