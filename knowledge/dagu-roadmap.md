@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-07（**M0 v10 真机验收通过并正式关门**——`DaguHud` / `DebugTrace` 等全部 PASSED，记录电源关机与长按电源键遗留项；**当前焦点转入 M1 Sensors Hub**——先做 S0 硬件/ABI 精核与 P0 四件套实现）。
+> **更新**：2026-12-07（**M1 Sensors Hub P0-1/P0-2/P0-3 已通过 v11b 真机全链路验收**——`dagu-sensors=7` 持续运行 650 s+ 零回归，霍尔翻盖 / 双 BQ27Z561 1S2P 真实电量 / PM8150B SID 2 充电态 / `IOPMPowerSource` 状态栏全部实机 OK；**当前焦点切到 M1 P0-4 合成 Motion HID 原生横屏（v12）**。M0 已于 v10 真机验收后关门）。
 
 ---
 
@@ -19,8 +19,9 @@
 | **USB Phase 1（CDC 控制台）** | `package/UsbDagu/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道 |
 | **Adreno 650 GPU / Metal** | `package/Adreno650/`（详情见 [`PLAN.md`](../../package/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端 | ✅ **A6 达成**（`fl55` 全彩桌面；转入 M4/GPU M5） |
 | **可观测性与基础闭环（M0）** | `package/common/DebugUtil/`、`package/Monitor/`、`package/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
+| **Sensors Hub P0（M1）** | `package/Sensors/`（`hub/` + `dagu/` + `qcom/`，`scripts/dagu/dagu-sensors.py` → `libDaguSensors.a`） | `dagu-sensors=7`：霍尔 GPIO 110/121（NORTH，`pull=3`）→ `IOPMrootDomain` Clamshell + `DaguBacklight`；双 TI BQ27Z561（SE0 `0x980000` / SE13 `0xa94000`，1S2P 合成）→ PM8150B SID 2 `qpnp-smb5` → `IOPMPowerSource` | ✅ **P0-1/P0-2/P0-3 已 v11b 真机验收通过**（commit `731b86c`；650 s+ 零回归，`perr=4` 非阻塞）；⏳ P0-4 合成横屏待做 |
 
-> **当前最高焦点**：**M1 Sensors Hub（`package/Sensors/`）**——P0 四件套（Hub 骨架 / 霍尔翻盖 / BQ27Z561+SMB5 真实电量与充电 / 合成 Motion HID 原生横屏），当前处于 **S0 硬件与 ABI 精核取证** 阶段。M1 一律先过 §5 两条硬门禁。
+> **当前最高焦点**：**M1 P0-4 合成 Motion HID（解锁 iPadOS 21H461 原生横屏，v12）**——P0-1/P0-2/P0-3（Hub 骨架 / 霍尔翻盖 / BQ27Z561+SMB5 真实电量与充电）已 ✅ v11b 真机全链路验收通过。P0-4 开工前必读 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4（SafeBoot kext 缺失、`0xff15/1` vs `/2` 时间戳 A/B、`edge::install` 全局单例闩陷阱）。M1 一律先过 §5 两条硬门禁。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
 > **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ **M1 Sensors**（进行中）→ **M2 Audio → M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
 
@@ -49,7 +50,7 @@ flowchart LR
 | 阶段 | 大模块 | 核心目标 | 依赖关系 | 阶段完成标志 |
 |---|---|---|---|---|
 | **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
-| **M1** 🔥**当前焦点** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
+| **M1** 🔥**当前焦点** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用（P0-1/P0-2/P0-3 ✅ v11b 实机验收，P0-4 进行中）；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
 | **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0（推荐）+ Android S0 取证 | 系统媒体播放四声道有声不卡顿，录音可用 |
 | **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
@@ -103,26 +104,47 @@ flowchart LR
 
 ---
 
-### M1：Sensors Hub（`package/Sensors/`）—— 🔥 当前焦点（S0 取证 → P0 实施）
+### M1：Sensors Hub（`package/Sensors/`）—— 🔥 当前焦点（P0-1..P0-3 ✅ v11b 已验收 → P0-4 合成横屏）
 
 > 详细硬件盘点、目录布局与分阶段设计见 [`modules/sensors/design.md`](../modules/sensors/design.md)。
 
 **目标**：建立「采集层与上报层解耦」的统一传感器 Hub，先零 SLPI 依赖交付体验收益最高的翻盖/电量/横屏，再用最小探针判定 SLPI 真实传感器可行性。
 
 - **子模块拆分**：
-  1. **`hub/`（唯一 IOKit 上报面）**：`DaguSensorHub` 统一样本分发、`DaguSensorHid`（单个 owned `IOHIDDevice`）、`DaguLidClamshell`（`IOPMrootDomain` 合盖熄屏）、`DaguPowerSource`（`IOPMPowerSource` 电量/功率上报）、`dagu-sensors=<mask>` 门控。
+  1. **`hub/`（唯一 IOKit 上报面）**：`DaguSensorHub` 统一样本分发 ✅、`DaguSensorHid`（单个 owned `IOHIDDevice`，⏳ P0-4）、`DaguLidClamshell`（`IOPMrootDomain` 合盖熄屏）✅、`DaguPowerSource`（`IOPMPowerSource` 电量/功率上报）✅（v11b 实机状态栏电量与充电图标正常）、`dagu-sensors=<mask>` 门控 ✅。
   2. **`dagu/`（板级外挂采集，纯 C/C++）**：
-     - 霍尔翻盖 ×2（AP TLMM GPIO 110 / 121，去抖）；
-     - 电量计 **TI BQ27Z561**（AP I2C `0x55`，复用 `GeniI2c`）；
-     - 合成重力源（`DaguMotionSynth`，发布恒定重力矢量解锁 iPadOS 21H461 原生横屏）。
+     - 霍尔翻盖 ×2（AP TLMM GPIO 110 / 121，15 ms 去抖）+ `DaguHallCore.h` ✅；
+     - 电量计 **TI BQ27Z561 ×2**（AP I2C `0x55` ×2，复用 `GeniI2c`：master SE13 `i2c@a94000`、slave SE0 `i2c@980000`）+ `DaguFuelGaugeCore.h` ✅；
+     - 合成重力源（`DaguMotionSynth`，发布恒定重力矢量解锁 iPadOS 21H461 原生横屏）⏳ P0-4。
   3. **`qcom/`（SoC / PMIC 片上采集，纯 C/C++）**：
-     - 充电状态 `qpnp-smb5`（复用 PMIC SPMI observer 通道）；
-     - 温度采集（SoC TSENS `0xc222000` / `0xc223000` + PMIC ADC5，供监控与热保护使用）。
+     - 充电状态 `qpnp-smb5`（PM8150B **SID 2** SPMI observer，`chgr=30 dcdc=31 usbin=33`）+ `DaguPmicPowerCore.h` ✅；
+     - 温度采集（SoC TSENS `0xc222000` / `0xc223000` + PMIC ADC5，供监控与热保护使用）⏳ P2-1。
   4. **`slpi/`（高通传感器子系统，按探针结果条件建项）**：PAS `0x0c`（`qcom,ssc@5c00000`）固件加载 + GLINK/QRTR + `sns_smgr` QMI，接入 **LSM6DSO**（6 轴 IMU 自动旋转）与 **TCS3701**（环境光自动亮度）；27 条 Android 软件融合虚拟传感器与磁力计明确不做。
-- **大致流程**：`P0-1` Hub 骨架与构建接入 → `P0-2` 霍尔翻盖熄屏/亮屏 → `P0-3` BQ27Z561 + SMB5 真实电量/充电态 → `P0-4` 合成 Motion HID 解锁原生横屏 → `P2-1` TSENS/ADC 温度并入监控 → `P1-0` SLPI 止损探针（拉取 `slpi.mdt` 与 `sensors/config/*.json` 验 PAS `0x0c` 鉴权）→ 通过则展开 `P1-1..P1-3` 接入真实 IMU/ALS，失败则止损保留合成横屏。
+- **大致流程**：`P0-1` Hub 骨架与构建接入 ✅ → `P0-2` 霍尔翻盖熄屏/亮屏 ✅ → `P0-3` BQ27Z561 + SMB5 真实电量/充电态 ✅ → **`P0-4` 合成 Motion HID 解锁原生横屏 ⏳ 当前** → `P2-1` TSENS/ADC 温度并入监控 → `P1-0` SLPI 止损探针（拉取 `slpi.mdt` 与 `sensors/config/*.json` 验 PAS `0x0c` 鉴权）→ 通过则展开 `P1-1..P1-3` 接入真实 IMU/ALS，失败则止损保留合成横屏。
 - **前置依赖与验收里程碑**：
   - 依赖：复用已有 `GeniI2c`、SPMI observer 与 `DaguHidInput` 骨架；温度/电量监控消费端对接 M0。
-  - 验收：① P0 达成：合盖熄屏/背光联动、右上角显示真实百分比与充电图标、原生横屏切换可用；② P1-0 产出明确可复核结论（SLPI 能否被 TZ 鉴权拉起并公告服务 400）。
+  - 验收：① ✅ **P0-1/P0-2/P0-3 已达成（v11b 真机验收）**：合盖熄屏/背光联动 OK、状态栏真实百分比与充电图标 OK、`sensor.status` 电量/充电/hall 三项实证；② ⏳ P0-4 达成：原生横屏切换可用；③ P1-0 产出明确可复核结论（SLPI 能否被 TZ 鉴权拉起并公告服务 400）。
+
+#### M1 实施进展（2026-12-07，v11b 真机验收）
+
+**✅ 已完成并通过真机验收（P0-1 / P0-2 / P0-3，代码已提交 `731b86c`：28 文件 / +3866 行）**
+- 代码：`package/Sensors/hub/` 8 文件（`DaguSensorTypes.h`、`DaguSensorHub.{h,cpp}`、`DaguLidClamshell.{h,cpp}`、`DaguPowerSource.{h,cpp}`、`DaguSensorHubProbe.cpp`）+ `package/Sensors/dagu/` 6 文件（`DaguHallCore.h`、`DaguHall.{h,cpp}`、`DaguFuelGaugeCore.h`、`DaguFuelGauge.{h,cpp}`）+ `package/Sensors/qcom/` 3 文件（`DaguPmicPowerCore.h`、`DaguPmicPower.{h,cpp}`）+ `package/Sensors/tests/` 3 文件（`sensors_hw_test.cpp`、`sensors_hub_test.cpp`、`run-host-tests.sh`）+ `scripts/dagu/dagu-sensors.py`；配套改动 7 个既有文件（`board.toml`、`configs/dagu_defconfig`、`DaguBacklight.cpp`、`DaguDisplayGlue.cpp`、`DaguUsbCdc.cpp`、`DebugTags.def`、`Sm8250Qcom.h`）。
+- 镜像：`gen/img/boot-v11b-sensors-p0-20261207-1640.img`（169,926,656 B），SHA-256 `00717bb81f4a00518830825fdb4a1c667b8208a92e5663027c3fe5a7095ac026`；`dagu-sensors=7`（Hall|Fuel|PMIC），`kernel_args` 610 B，持续运行 **650 s+ 零回归**。
+- 实机 `sensor.status` 实证：
+  ```text
+  [sensor] hub mask=0x7 polls=52641 ferr=0 perr=4 ps=1
+  [sensor] hall v=1 lid=0 tab=0 raw=1/1 ovr=0
+  [sensor] fuel v=1 on=0x3 soc=94% 4298mV 1135mA avg=1130mA 28.6C 8364mAh/8857mAh cc=390
+  [sensor] pmic v=1 usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0
+  ```
+- 霍尔翻盖：GPIO 110/121 NORTH 上拉 `pull=3` + `IOPMrootDomain` Clamshell + `DaguBacklight` 背光联动实机 OK。
+- 电量/充电：SE0/SE13 GENI FW 已由 ABL 预载（`on=0x3`，`master=1 slave=1`）；FCC 实测 `8857 mAh`；PM8150B SID 2 `qpnp-smb5` APID 实测 `chgr=30 dcdc=31 usbin=33`，`IOPMPowerSource` 状态栏电量与充电图标正常。
+- **`DaguPowerSource` 已根治 v11 死锁**：父类 `IOPMPowerSource` 在 `__kernel__` 本体，改为正常 `__DATA,__mod_init_func` 早期单线程注册（`dagu-sensors.py` 专门校验该 section 只有 1 条、其余 TU 不得带 `__GLOBAL__sub_I_*`），不再做 `.late.o` / `preModLoad`。
+- Host 单测：`run-host-tests.sh` PASS、`sensors_hw_test.cpp` 80/80、`sensors_hub_test.cpp` 0 失败；D-019 双门禁全绿。
+
+**⚠️ 已知非阻塞项**：`perr=4`——650 s 内偶发 4 次 SPMI 读错（`DaguButtons` 10 ms 与 `DaguPmicPower` 2 s 并发访问 SPMI v5 observer 未共锁），UI 无感知，后续加一把共享轻量锁归零。
+
+**⏳ 下一步（P0-4，v12）**：合成 Motion HID 解锁原生横屏；关键 A/B 项与陷阱见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
 
 ---
 

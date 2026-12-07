@@ -3,13 +3,19 @@
 更新：2026-12-07
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-07）：M0 基础设施与可观测性 ✅ 已达成（v10 真机验收通过，正式关门）—— 当前转入 M1 Sensors Hub（P0 四件套，先 S0 取证再实现）。**
+**焦点（2026-12-07）：M1 Sensors Hub P0-1/P0-2/P0-3 ✅ 已通过 v11b 真机全链路验收（持续运行 650 s+ 零回归）；下一步切 M1 P0-4 合成 Motion HID 解锁 iPadOS 原生横屏（v12）。M0 基础设施与可观测性已于 v10 真机验收后正式关门。**
 - ✅ **M0 v10 真机验收通过（2026-12-07）**：`DaguHud`（`hud.on/off/pos/status`）、`DebugTrace`（`trace.on/dump/...`）以及 M0 其余检查项全部按预期 PASSED；M0 至此正式关门。
 - ⏸️ **M0 遗留项（用户决定「当后边遗留项，后续再看」）**：① 长按物理电源键无系统响应；② 设置 → 通用 → 关机（滑动关机）卡在背光灰屏，未走 PSCI 关机（可经 `~/tools/lhs-tools/usb/usb.sh reboot-fastboot` 恢复）。
 - ✅ **监控 Step 1 & Step 2（`DaguHud`）**：`package/Monitor/DaguMonitor.{h,cpp}` 160 B 稳定 ABI（v9 真机已通）+ `DaguHud.{h,cpp}` 板载 GOP 悬浮窗（`hud.on/off/pos/status` 零外部 SDK 瞬时绘制，Host 单测全绿）；Mac 仪表盘与 USB 工具箱已整合至 `~/tools/lhs-tools/usb/` 并接入 DoWork 侧栏。
 - ✅ **`DebugUtil v2` + `DebugTrace` 计时环 + `pe_kprintf` 快路径 + 全仓 7 包 `types.h`**：v9 真机已验（全程驱动日志 48 行，USB 热控全通）；新增 16 KiB 无锁 `DebugTrace` 计时环（`trace.on/off/clear/status/dump`），已埋点 Display copy/vsync 与 GPU `SubmitIbs`。
 - ✅ **`PE_halt_restart` 补齐**：`package/Power/{DaguPowerDispatch.h,PlatformPower.cpp}` 原子注册 PSCI 1.1 关机/重启（实机 `reboot.probe` 已验 `psci=v10001 reset=0 off=0`），前先无阻塞停 DWC3 `RUN_STOP`，Host 单测全绿。
-- 🔄 **当前焦点（M1）**：**M1 Sensors Hub（`package/Sensors/`）P0 四件套** —— Hub 骨架 / 霍尔翻盖 / BQ27Z561+SMB5 真实电量与充电 / 合成 Motion HID 原生横屏；先做 S0 硬件与 ABI 精核取证，再进 P0 实现。
+- ✅ **M1 P0-1/P0-2/P0-3 v11b 真机全链路验收通过（2026-12-07）**：`package/Sensors/`（`hub/` 8 + `dagu/` 6 + `qcom/` 3 + `tests/` 3 文件，`scripts/dagu/dagu-sensors.py` 打包 `libDaguSensors.a`）的 **Hub 骨架 / 霍尔翻盖 / 双 BQ27Z561 + SMB5 真实电量与充电** 三件套已在真机落地，`dagu-sensors=7`（`1=Hall | 2=Fuel | 4=PMIC`），持续运行 **650 s+ 零回归**。
+  - 镜像 `gen/img/boot-v11b-sensors-p0-20261207-1640.img`（169,926,656 B），SHA-256 `00717bb81f4a00518830825fdb4a1c667b8208a92e5663027c3fe5a7095ac026`。
+  - 实机 `sensor.status` 实证：`[sensor] fuel v=1 on=0x3 soc=94% 4298mV 1135mA avg=1130mA 28.6C 8364mAh/8857mAh cc=390`（FCC 实测 `8857 mAh`；SE0/SE13 GENI FW 已由 ABL 预载 `master=1 slave=1`）；`[sensor] pmic v=1 usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0`；`[sensor] hall v=1 lid=0 tab=0 raw=1/1 ovr=0`；`[sensor] hub mask=0x7 polls=52641 ferr=0 perr=4 ps=1`。
+  - 霍尔：GPIO 110/121 NORTH 上拉 `pull=3` + `IOPMrootDomain` Clamshell + `DaguBacklight` 背光联动实机 OK；PMIC：PM8150B **SID 2** `qpnp-smb5` APID 实测 `chgr=30 dcdc=31 usbin=33`，`IOPMPowerSource` 状态栏电量与充电图标正常显示。
+  - **`DaguPowerSource` 已根治 v11 死锁**：因父类 `IOPMPowerSource` 在 `__kernel__` 本体，类注册改为正常 `__DATA,__mod_init_func` 早期单线程注册，不再做 `.late.o` / `preModLoad`。
+  - 已知非阻塞项：`perr=4`（650 s 内偶发 4 次 SPMI 读错，`DaguButtons`（10 ms）与 `DaguPmicPower`（2 s）未共锁，UI 无感知；加一把共享轻量锁即可归零）。
+- 🔄 **下一步（M1 P0-4）**：合成 Motion HID 解锁原生横屏（v12）——keyboard-first 描述符 + 启动前 `Built-In=true` + 声明 `{0xff00,3}`/`{0xff00,9}`/`{0x20,0x8a}` 服务属性；时间戳 `0xff15/1` vs `/2` 需真机 A/B。开工前必读 [`modules/sensors/hardware/p0-facts.md`](modules/sensors/hardware/p0-facts.md) §4，并防坑：`package/Touch/DaguHidInput.cpp` 的 `edge::install` 用全局单例闩 `gInstallStarted`，Motion 设备不得抢占 `IOHIDEventDriver` 致边缘手势失效。
 - ❗ **新模块硬门禁**（用户硬性要求，见 `decisions.md` D-019）：后续所有新模块点亮必须按 `package/common/types.h` 写类型、并链接 `package/common/DebugUtil`（v2）按统一日志规范打印——细则 [`knowledge/bringup-playbook.md`](knowledge/bringup-playbook.md) §3，阶段门禁 [`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md) §5。
 - **全机路线图（M0→M5）**：[`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md)。
 
@@ -46,6 +52,7 @@
 | **GPU 架构与判据** | `../package/Adreno650/ARCHITECTURE.md` |
 | **GPU 硬件/取证参考** | `modules/gpu/`（目录布局见上「焦点」末条） |
 | **传感器 Hub（`package/Sensors/`）设计底账** | `modules/sensors/design.md` |
+| **传感器 P0 硬件与 21H461 ABI 事实（S0 精核）** | `modules/sensors/hardware/p0-facts.md` |
 | **音频子系统（`package/Audio/`）设计底账** | `modules/audio/design.md` |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md`（旧；现行进展直接看顶部「焦点」） |
@@ -72,6 +79,7 @@
 | `modules/gpu/evidence/*` | 只追加 | 新取证材料（trace/反编译/日志分析） |
 | `modules/gpu/known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` | living | 事实清单、骨架回归判据、审计结论、中断方案 |
 | `modules/sensors/design.md` | living | 传感器 Hub 架构/拆解/阶段进展变化 |
+| `modules/sensors/hardware/p0-facts.md` | living | 传感器 P0 硬件/ABI 事实订正（引脚、PPID、寄存器、合成规则） |
 | `modules/audio/design.md` | living | 音频拓扑/S0 取证/分阶段路线变化 |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `tools/monitor/dagu-monitor.py` | living | 遥测字段/仪表盘视图/采样参数变化 |
