@@ -38,18 +38,20 @@
 - **只读 `modem_a` 就够**：`dsp_a` 是 ext4 动态库卷（Q6 的 `adsp_loader` 运行时按需 `dlopen` 的 `.so`，如 `libxxx_skel.so`），S0/Phase B 起步阶段不需要它。若日后要认 `dsp_a`，需**另写 ext4 只读路径**，别和 FAT32 混在一个驱动里。
 - 448 MiB = `114688 × 4096`；别按 512 B/扇区算成 56 MiB（这是最容易犯的离线换算错误）。
 
-### 1.2 `NON-HLOS.bin` 是 **FAT32**（与 `j716f` 的 FAT16 不同）
+### 1.2 `NON-HLOS.bin` 实测为 **FAT16 / 4096 B 扇区**（✅ Phase A `v13` 实机订正）
 
 | 事实 | dagu (`NON-HLOS.bin`) | `j716f` | 记号 |
 |---|---|---|---|
-| 文件系统 | **FAT32** | FAT16 | 📦 / 📦 |
-| 扇区大小 | **4096 B/扇区** | ⚠️ 本轮未复核（按 dagu 同代推断） | 📦 |
-| FAT 表数量 | **2** | ⚠️ 本轮未复核 | 📦 |
-| 目录/文件名 | 长文件名目录（`image/adsp.mdt` 这类，带 `/` 子目录） | ⚠️ 本轮未复核 | 📦 |
+| 文件系统 | **FAT16**（Phase A `v13` 实机解析订正；此前 S0 记 FAT32 ❌） | FAT16 | ✅ |
+| 扇区大小 | **4096 B/扇区** | 同代推断 4096 B | ✅ |
+| FAT 表数量 | 2 | 未复核 | ✅ |
+| 目录/文件名 | 长文件名 + `image/` 子目录（`image/adsp.mdt`） | — | ✅ |
 
-⇒ **dagu 的 XNU FAT 读取器必须支持 FAT32**：32 位 FAT 表项（高 4 位保留 + 28 位簇号）、簇链跨 4096 B 扇区、子目录 `image/`、LFN。仅按 FAT16（16 位表项、簇数上限 65524）实现的通路在 dagu 上会**直接读不到根项**（`j716f` 的 FAT16 代码不能原样搬）。
-- 实现抓手：扇区层复用 `package/NativeUfs-dagu` 的 `native_ufs_part_read`（read 以 4096 B 扇区为单位）；FAT 层按"BPB → FAT 起始扇区 → 根目录簇 → 目录遍历 → 簇链"重新实现，参数全部从 BPB 读（`BytsPerSec`/`SecPerClus`/`RsvdSecCnt`/`NumFATs`/`FATSz32`/`RootClus`），**不要硬编码任何偏移**。
-- `::/image/adsp.mdt` 中的 `::` 是原厂脚本里"镜像根"的写法；在 FAT 语境下即**卷根目录下的 `image/` 子目录**。
+⇒ **实现为 `DaguFatFs`，同时支持 FAT16 与 FAT32**（本轮实测走 FAT16 分支；FAT32 分支保留以覆盖 `j716f` 一类镜像与其他分区）。要点：
+- 表项宽度、簇数上限、根目录形态**全部从 BPB 判断**（`BytsPerSec`/`SecPerClus`/`RsvdSecCnt`/`NumFATs`/`FATSz16`/`FATSz32`/`RootClus`），**不硬编码**任何偏移，也不假设固定 16/32 位；
+- 4000+ B 扇区 + 长文件名 ⇒ 目录项跨扇区扫描要按 `BytsPerSec` 走，不要按 512 B 假设；
+- 扇区层复用 `package/NativeUfs-dagu` 的 `native_ufs_part_read`（以 4096 B 扇区为单位）。
+- `::/image/adsp.mdt` 的 `::` 是原厂脚本的“镜像根”写法，FAT 语境下即**卷根目录下的 `image/` 子目录**。
 
 ### 1.3 ADSP 固件：`adsp.mdt` + 20 个 `b*` 段 → 精确铺满 carveout
 
@@ -154,11 +156,13 @@ QUPv3 wrap0 的 8 个 SE 按 `0x980000 + 0x4000 × n` 排布（S0=SE0…S7=SE7�
 | 组 ID / 端口数 | `0x9120` / `2`（`qcom,msm-dai-tdm-tert-rx`，`fdt.dts:37235-37238`） | ✅ |
 | 帧参数 | `clk-rate = 0x177000`（**1.536 MHz** = 48 kHz × 32 bit）、`clk-internal = 1`、`sync-mode = 0`、`sync-src = 1`、`invert-sync = 1`、`data-delay = 1`、`data-out = 0`、`data-align = 0` | ✅ `fdt.dts:37240-37246` |
 | 位宽/槽 | **4 slot × 32 bit**，48 kHz，`S16_LE` 承载 | 📦（AFE 侧既定 4 slot；DT 只给帧长，不表达 slot 数） |
-| 引脚 | **133** = `mi2s2_sck`、**135** = `mi2s2_ws`、**134** = `mi2s2_data0`、**137** = `mi2s2_data1`（全 TLMM） | ✅ `fdt.dts:13969-14089` |
+| 引脚 | **133** = `mi2s2_sck`、**135** = `mi2s2_ws`、**134** = `mi2s2_data0`、**137** = `mi2s2_data1`（全 TLMM；tile = **WEST**，133/134/135 `func 1`、137 `func 3`，✅ `v15d` 实机读回） | ✅ `fdt.dts:13969-14089` |
 | 引脚电气 | active：`drive-strength = 8` + `bias-disable`；sleep：`function="gpio"` + `drive-strength = 2` + `bias-pull-down` | ✅ 同上 |
 
-- **AFE 侧必须显式给 `AFE_PARAM_ID_TDM_CONFIG = 0x0001029D`**（📦，`j716f` 实证）。这里没有 `CLOCK_SET` 这一步（TDM 的时钟由 `clk-rate` 决定，不像 MI2S 要单独 `CLOCK_SET`）⇒ 命令顺序固定为 **`TDM_CONFIG` → slot 映射(`SLOT_MAPPING`) → `DEVICE_START`**；顺序错会得到"`DEVICE_START` 成功但无数据"。
-- 两条 RX 端口（`0x9020`/`0x9022`）对应 4 颗功放的两条 TDM 数据线（`data0`=134 / `data1`=137），每线 2 slot（L/R）⚠️（端口↔数据线 的对应关系由“4 颗 = 2 线 × 2 声道”推得，原厂未在 DT 里显式绑定，Phase C 实标定）。
+- **必须发 `CLOCK_SET`（✅ Phase C `v15d` 实机订正；S0 原先“TDM 无 CLOCK_SET”的判断作废）**：Tertiary TDM 要显式下发 `AFE_SVC_CMD_SET_PARAM` 的时钟参数 —— `LPASS_CLK_ID_TER_TDM_IBIT = 0x204`、**6.144 MHz**（`6144000`）、`clk_attri = 0x1`（COUPLE_NO）、`enable` 开关各一次；参数体为 `param_hdr_v1 + struct afe_clk_set`（单测 `package/Audio/tests/audio_tone_test.cpp:58-96` 已锁布局）。
+- **`AFE_PARAM_ID_TDM_CONFIG = 0x0001029D`**（📦）仍必须给；命令顺序固定：**`CLOCK_SET(0x204, 6.144 MHz)` → `TDM_CONFIG` → `SLOT_MAPPING` → `DEVICE_START`**；顺序错会得到"`DEVICE_START` 成功但无数据"。
+- **4 slot ↔ 4 颗功放映射（✅ `v15d` 逐颗纯音标定）**：`slot0 = BR`、`slot1 = BL`、`slot2 = TL`、`slot3 = TR`；声道合成 **`L = BL(slot1) + TL(slot2)`**、**`R = BR(slot0) + TR(slot3)`**。两条 RX 端口（`0x9020`/`0x9022`）各承载 2 个 slot（`data0`=TLMM 134 / `data1`=TLMM 137）。
+- **`tert_tdm` 引脚 mux 已确认走 TLMM**（不是 LPI）：`133/134/135 = func 1`、`137 = func 3`，**tile = WEST**（与 S0 原登记的“TLMM 但未定 tile/func”不同，✅ `v15d` 实机读回）。
 - `invert-sync = 1` + `data-delay = 1` 是原厂取值，**先照抄再调**：CS35L41 的 ASP 对 WS 极性敏感，改这两项等于改整条链的相位。
 
 ### 3.2 ADSP / IPC / 资源常量（与 `j716f` **逐字节一致**）
@@ -210,7 +214,18 @@ QUPv3 wrap0 的 8 个 SE 按 `0x980000 + 0x4000 × n` 排布（S0=SE0…S7=SE7�
 
 ---
 
-## 4. 待 Phase A / Phase C 实机确认
+## 4. 实机确认项与闭环记录（A-1/A-2/C-1/C-2 ✅ 已闭环）
+
+### 4.0 已闭环项（✅ 实测值）
+
+| # | 项 | ✅ 实测结论 | 镜像 |
+|---|---|---|---|
+| **A-1** | CS35L41 `VA`/`VP` 是否常供电 | **常供电成立**：复位释放（LOW 5 ms → HIGH 15 ms）后即应答，4 颗 `DEVID` 全命中 `(val & 0x00FFFFF0) == 0x00035a40`、`REVID = 0xb2`（Rev B2） | `v13` |
+| **A-2** | SE1 / SE3 GENI FW 是否预载 | **已预载**：GENI 状态读回 **`0x303`**（`on=0x3` + FW 在位位），XNU 只填引擎参数，不跑 FW 握手 | `v13` |
+| **C-1** | 4 颗功放的 TDM slot 映射（`ASPRX1 Slot Position 0x4820`） | **`slot0 = BR`、`slot1 = BL`、`slot2 = TL`、`slot3 = TR`**；声道合成 **`L = BL(slot1) + TL(slot2)`**、**`R = BR(slot0) + TR(slot3)`**（440/554/659/880 Hz 逐颗纯音确认） | `v15d` |
+| **C-2** | `tert_tdm` 引脚 mux：TLMM vs LPI | **走 TLMM，tile = WEST**：`133/134/135 = func 1`、`137 = func 3`；`data0`=134、`data1`=137 | `v15d` |
+
+> 下面 §4.1 / §4.2 保留为**取证过程记录**（为何当初无法靠猜、怎么判）；已被 4.0 闭环的条目不再作为前置阻塞项。
 
 ### 4.1 Phase A：只读，先回答"供电在不在、GENI 活着吗"
 

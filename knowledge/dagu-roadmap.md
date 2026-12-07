@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-08（**v12h 真机验收**：M1 P0-4 合成 Motion HID 落地——`p` 竖屏 / `ud` 倒立旋转实机通过；**6 GiB 内存扩容**通过；**GPU `A650BoArena other_busy=1` 并发缺陷根治**；Display 原厂 VSYNC 真实绑定。`dagu-sensors=15`，415 s 零报错。**遗留：90°/270° 横屏稳态 UI-session stall**，归入 M4 Display/GPU 专项）。
+> **更新**：2026-12-08（**M2 Audio Phase A/B/C 全部真机验收通过**——`v13` 4×CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` SMMU bypass + TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz；提交 `bf789d6`/`e6643be`/`c2169b1`。**当前焦点：Phase D CoreAudio HAL 系统出声**）。
 
 ---
 
@@ -53,7 +53,7 @@ flowchart LR
 |---|---|---|---|---|
 | **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
 | **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用（P0-1..P0-3 ✅ v11b；P0-4 `p`/`ud` ✅ v12h，90°/270° 横屏转 M4）；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
-| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0（推荐）+ Android S0 取证 | 系统媒体播放四声道有声不卡顿，录音可用 |
+| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C 已真机验收**（`v15d` 四扬声器逐颗 440/554/659/880 Hz 通过）；⏳ Phase D CoreAudio 系统出声、Phase E 录音 |
 | **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
 | **M5** | **Wireless 与扩展外设** | Wi-Fi/BT 联网、原装磁吸键盘盖、线性马达及远期多媒体外设 | M0–M4 基础稳固 | 按子项逐个立项点亮 |
@@ -171,10 +171,20 @@ flowchart LR
   3. **`amp`（四扬声器功放）**：4× Cirrus **CS35L41**（`qupv3_se1_i2c` `0x40`/`0x41` + `qupv3_se3_i2c` `0x41`/`0x43`，四条独立 reset GPIO），走 **Tertiary TDM**（`LPASS_BE_TERT_TDM_RX_0/1`，48 kHz / S16_LE）ASP 直通 DAC 先出纯音（绕过 Halo DSP，无需 `.wmfw` 固件），标定四声道方位。
   4. **`hal`（CoreAudio 接入）**：移植 `AudioServerPlugIn` + **19.2 MHz 时钟补丁**（消除 IO 周期偏长 25% 导致的播放卡顿）+ union-mount `/System/Library/Audio/Plug-Ins/HAL`。
   5. **`dmic`（数字麦克风）**：Bolero VA/TX Macro DMIC0..3（LPI GPIO 6/7/8/9，`TX_CODEC_DMA_TX_3`，micbias=`pm8150a_bob`）+ Q6ASM Session 2 全双工（本机无 WSA881x/WCD938x 路径）。
-- **大致流程**：S0 固件与 `mixer_paths` 取证 → Phase A 只读测绘与 I2C 扫 4 颗 CS35L41 `DEVID/REVID` → Phase B 拉起 ADSP 通 GLink/Q6AFE → Phase C 功放直通播测试纯音并标定声道 → Phase D CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 → Phase E 接通 DMIC 全双工录音。
+- **大致流程**：`S0` 取证 ✅ → `Phase A` 只读测绘/I2C 扫 4 颗 `DEVID/REVID` ✅（`v13`）→ `Phase B` 拉起 ADSP 通 GLink/Q6AFE ✅（`v14b`）→ `Phase C` 功放直通纯音 + 标定声道 ✅（`v15d`）→ **`Phase D` CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 ⏳ 当前** → `Phase E` 接通 DMIC 全双工录音。
 - **前置依赖与验收里程碑**：
-  - 依赖：`NativeUfs.cpp` 已有 `native_ufs_part_find`/`read` 固件读取接口；强依赖 S0 取证完成。
-  - 验收：① Phase C：内核/测试工具直接驱动 4 扬声器放出清晰纯音且左右/上下声道正确；② Phase D：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿；③ Phase E：语音备忘录可录得清晰人声。
+  - 依赖：`NativeUfs.cpp` 已有 `native_ufs_part_find`/`read` 固件读取接口；S0 取证 ✅ 已完成。
+  - 验收：① ✅ **Phase A/B/C 已达成（`v13`→`v14b`→`v15d` 真机全绿）**：4 颗 CS35L41 Rev B2 `0x00035a40/0xb2`、ADSP 144 ms 启动、GLink/Q6AFE 各 6 ms、TDM 6.144 MHz、24/24 DMA 完成、四角逐颗 440/554/659/880 Hz 发声确认（`slot0..3 = BR/BL/TL/TR`，`L=BL+TL`、`R=BR+TR`）；② ⏳ Phase D：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿；③ Phase E：语音备忘录可录得清晰人声。
+
+#### M2 实施进展（2026-12-08，Phase A/B/C 真机验收）
+
+| 阶段 | 提交 | 关键实测 |
+|---|---|---|
+| **A**（`v13`） | `bf789d6` | 4× CS35L41 **Rev B2**（`DEVID` 掩码 `0x00035a40`、`REVID 0xb2`）；`VA/VP` 常供电；GENI FW 读回 `0x303`；`NON-HLOS.bin` 实测 **FAT16/4096 B 扇区**（`DaguFatFs` 兼支持 FAT16+FAT32） |
+| **B**（`v14b`） | `e6643be` | ADSP **144 ms** 启动；**RPMh TCS 1**（TCS 0 被 USB 占）；**GLink 6 ms**、**Q6AFE 6 ms** |
+| **C**（`v15d`） | `c2169b1` | SMMU **`0x80001801` bypass** + DMA `<4 GiB`；Tertiary TDM **6.144 MHz**（`CLOCK_SET TER_TDM_IBIT=0x204`/`clk_attri=0x1`）；4 颗 `pup=1`；**24/24 DMA 完成**；逐颗发声 `440→BR`、`554→BL`、`659→TL`、`880→TR` |
+
+> 事实底账（分区几何 / `adsp.mdt` 段表 / 功放 I2C+GPIO / TDM 常量 / 闭环项）见 [`modules/audio/s0-facts.md`](../modules/audio/s0-facts.md)。
 
 ---
 

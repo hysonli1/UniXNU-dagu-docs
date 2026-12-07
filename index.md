@@ -3,8 +3,13 @@
 更新：2026-12-08
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-08）：v12h 真机验收 —— M1 P0-4 合成 Motion HID ✅ 落地（`p` 竖屏 / `ud` 倒立旋转实机通过）、6 GiB 内存扩容 ✅、GPU `A650BoArena other_busy=1` 并发缺陷 ✅ 根治、Display 原厂 VSYNC 真实绑定 ✅（`dagu-sensors=15`，415 s 零报错）。下一步：90°/270° 横屏稳态（`ll`/`lr` 已触发 iPadOS 旋转但进入 UI-session stall）归入 M4 Display/GPU 专项攻关。**
-- ✅ **v12h 真机验收（2026-12-08 01:11）**：镜像 `gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`；`dagu-sensors=15`（`Hall|Fuel|PMIC|Motion`），`kernel_args` 611 B。
+**焦点（2026-12-08）：M2 Audio Phase A/B/C ✅ 全部真机验收通过 —— `v15d` 四扬声器 440/554/659/880 Hz 逐颗发声通过（`BR/BL/TL/TR` 四角声道确认，`L=BL+TL`、`R=BR+TR`）；下一步 Phase D CoreAudio HAL（系统出声 + 19.2 MHz 时钟补丁）。**（提交：`bf789d6` Phase A / `e6643be` Phase B / `c2169b1` Phase C。）
+- ✅ **M2 Phase A（`v13`）**：4× CS35L41 **Rev B2**（`DEVID` 命 `0x00035a40`、`REVID 0xb2`）；`VA/VP` 常供电成立；`NON-HLOS.bin` 实测 **FAT16 / 4096 B 扇区**（`DaguFatFs` 兼支持 FAT16+FAT32）；`modem_a` 固件读取通路打通。
+- ✅ **M2 Phase B（`v14b`）**：ADSP **144 ms** 启动（PAS 1 + 37 MiB 固件铺放）；**RPMh 用 TCS 1**（TCS 0 被 USB 占用）；**GLink 6 ms**、**Q6AFE 6 ms** 就绪。
+- ✅ **M2 Phase C（`v15d`）**：ADSP SMMU **`0x80001801` bypass** + DMA 全 **`<4 GiB`**；Tertiary TDM **6.144 MHz**（`CLOCK_SET` `TER_TDM_IBIT=0x204`、`clk_attri=0x1`）；4 颗功放 `pup=1`；**24/24 DMA 完成**；四角逐颗纯音通过，`slot0..3 = BR/BL/TL/TR`。
+- 🔄 **下一步（Phase D）**：`AudioServerPlugIn` + **19.2 MHz 时钟补丁** + union-mount `/System/Library/Audio/Plug-Ins/HAL`；Phase E 再接 Bolero DMIC 全双工。事实底账见 [`modules/audio/s0-facts.md`](modules/audio/s0-facts.md)。
+- **上一里程碑（v12h，2026-12-08 01:11；M1 P0-4 + 6 GiB + GPU + Display）**：
+- ✅ **v12h 真机验收**：镜像 `gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`，`dagu-sensors=15`，`kernel_args` 611 B，415 s 零报错。
 - ✅ **6 GiB 内存扩容实机通过**：`board.toml:158 owned_memory_size = 0x180000000`（6 GiB；`dram_size` 仍 7 GiB、`dts/dagu.dts` 不动；受 4 KiB bootstrap **16 页硬上限**约束）；真机 `vm_page_bootstrap: 1510324 free pages, 62540 wired pages`（合计 **1,572,864 页 = 精确 6.0 GiB**），桌面空闲从 4 GiB 时的 35~450 MiB 涨到 `free: 2159M`（`act: 771M`、`wire: 845M`），GPU SMMU `TTBR0=0xd72f4000`，连续运行 415 s+ 零报错。详见 [`knowledge/hardware.md`](knowledge/hardware.md)。
 - ✅ **GPU `A650BoArena` `other_busy=1` 并发缺陷根治**：`A650BoArena.cpp:793-798` 曾把忙态兄弟 BO 的起点用当前请求 `iova` 顶替 → 恒真重叠误拒；引入 `Entry::pending_iova`，补齐 `Unmap` 锁外拆页表占位与跨连接重叠检查，新增 `ReentrantSmmu` 回归 host 单测。`v12g`（1860 s / 31 分钟）与 `v12h`（415 s）全程 `other_busy=1` / `map refused` **彻底归零**（此前每启必撞并伴随 `backboardd`/`SpringBoard` SIGSEGV）。
 - ✅ **M1 P0-4 合成 Motion HID 阶段成果**：新增 `DaguMotionCore.h` + `DaguSensorHid.{h,cpp}`，3 台独立 `IOHIDDevice`（`Transport="SPU"`、`Built-In=true`、Accel/Gyro `Unit Exponent -3` int16 mg/mrad + 双对 `DeviceUsagePairs`、Orientation 10 字节原生 **Report ID 5** `0xff0c/{0x64..0x6a}` + `0xff00/0x23` + `0xff15/0x02` 事件驱动发送）；开机默认 `p`（竖屏），支持 `sensor.orient <p|ll|lr|ud|raw X Y Z>` 与 `sensor.motion <on|off|ts 0|1|2>`；新增 `sensors_motion_test.cpp`（**173 CHECK**），三套 host 单测全绿。实机 `p`（0° 正向竖屏）与 `ud`（180° 倒立竖屏）旋转流畅可交互。
