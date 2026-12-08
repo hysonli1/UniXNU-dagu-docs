@@ -1,6 +1,6 @@
 # M2 Audio S0 硬件与固件实证事实
 
-> 状态：**S0 取证完成（2026-12-08）**，本文件只记**已实证**的硬件/固件事实与实现抓手，不记进度与计划（进度与阶段路线见 [`design.md`](design.md)、里程碑见 [`../../knowledge/dagu-roadmap.md`](../../knowledge/dagu-roadmap.md) §M2）。Phase A（只读测绘）/ Phase C（先出纯音）/ Phase D（CoreAudio 系统出声）均已真机验收（`v13` / `v15d` / `v16c`），本文不跟踪阶段进度；待确认项集中在 §4。
+> 状态：**S0 取证完成（2026-12-08）**，本文件只记**已实证**的硬件/固件事实与实现抓手，不记进度与计划（进度与阶段路线见 [`design.md`](design.md)、里程碑见 [`../../knowledge/dagu-roadmap.md`](../../knowledge/dagu-roadmap.md) §M2）。Phase A（只读测绘）/ Phase C（先出纯音）/ Phase D（CoreAudio 系统出声）均已真机验收（`v13` / `v15d` / `v16c`），本文不跟踪阶段进度；待确认项集中在 §4。**Phase E（内置麦克风录音）内核通路已于 `v18d` 真机验收，其硬件结论推翻了本文件 §3.4 的 DMIC 假设（已在该节就地订正），新事实以 [`design.md`](design.md) §2.3 为准。**
 >
 > 记号：**✅** = 本仓内可复核（给出行号/常量，任何人能重跑）；**📦** = 来自原厂刷机包/系统镜像的离线解析（本仓不含该产物，**方法可重放**，结论不可在本仓直接复读）；**📄** = 来自下游/参考源码或参考机型项目（不在本仓）；**⚠️** = 推断；**❓** = 未确认，待实机判。
 >
@@ -197,7 +197,9 @@ QUPv3 wrap0 的 8 个 SE 按 `0x980000 + 0x4000 × n` 排布（S0=SE0…S7=SE7�
 
 - TCS 这条最阴：两套子系统各自"单独跑都正常"，同开才炸，且炸在 RPMh 而不是音频栈 ⇒ 看到"USB 一插音频就哑"先查这条。
 
-### 3.4 Bolero VA/TX Macro DMIC（Phase E 用，S0 先登记）
+### 3.4 Bolero VA/TX Macro DMIC（Phase E 用，S0 先登记）——【Phase E `v18d` 实机订正：本机无 DMIC 焊接，本节结论作废，原文保留】
+
+> **订正（2026-12-08，`v18d` 实机）**：`v17` 用 `audio.mic 0..3` 实扫 LPI GPIO `6/7/8/9` 采出**精确全 0**，叠原厂 `super.img` 的 `vendor_a` 内 `/vendor/etc/mixer_paths_overlay_static.xml` 与 `audio_platform_info.xml` 交叉印证 ⇒ **dagu 没有 Bolero LPI DMIC 物理焊接**，下表与「无需 WCD938x / SoundWire」一句均不成立。实际：4 颗内置麦全为 **WCD938x 模拟麦**，经 TX SoundWire 主控 `swr2` 进 Bolero TX Macro **DEC0** → `TX_CODEC_DMA_TX_3`（ADC1=AMIC1 硬连/MIC BIAS1、ADC2=INP3/BIAS2、ADC3=INP4/BIAS4、ADC4=INP5/BIAS3，MICBIAS 均 2750 mV）。下表仍可作**引脚复用登记**参考（LPI GPIO 6/7/8/9 确实是 DMIC 功能脚位，只是本机无器件），但**不可作为接线依据**。详见 [`design.md`](design.md) §2.3。
 
 | 项 | 值 | 证据 |
 |---|---|---|

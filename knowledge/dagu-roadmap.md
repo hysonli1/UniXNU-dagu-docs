@@ -23,10 +23,10 @@
 
 > **内存现状（2026-12-08，v12h 实测）**：`board.toml:158 owned_memory_size = 0x180000000` = **6 GiB**（`dram_size` 仍 7 GiB，`dts/dagu.dts` 不动）；真机 `vm_page_bootstrap: 1510324 free + 62540 wired = 1,572,864 页 = 精确 6.0 GiB`，桌面 `free: 2159M`（`act: 771M`、`wire: 845M`）。**4 KiB bootstrap 16 页是精确硬上限**，再往上需要更大的 bootstrap 页表，不能只改数字 —— 细节见 [`hardware.md`](hardware.md)。
 
-> **当前最高焦点**：**M2 Audio Phase E —— Bolero VA/TX Macro DMIC0..3 内置麦克风录音（全双工）**（Phase D 已于 `v16c` 真机验收通过，录音是 M2 的最后一段）。
+> **当前最高焦点**：**M2 Audio Phase E —— 内置麦克风录音（`v18d` 内核通路 + `v18e` CoreAudio HAL 输入通路与真全双工均已真机打通；硬件结论由 DMIC 订正为 4× WCD938x 模拟麦 → `swr2` → Bolero DEC0）**（Phase D 已于 `v16c` 真机验收通过，录音是 M2 的最后一段；详见 [`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
 > **M4 前置专项（已移交，非当前焦点）—— 90°/270° 横屏稳态**：M1 P0-4 已把合成 Motion HID 打通（`p` 竖屏 / `ud` 倒立实机流畅），`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 不再按"参考机已实证"推进，改走 userspace 取证（TWRP 拉 Data 卷 stackshot）+ Display/GPU 专项。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
-> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ **M2 Audio**（Phase A/B/C/D ✅；**Phase E DMIC 录音进行中**）→ **M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ **M2 Audio**（Phase A/B/C/D ✅；**Phase E 录音 ✅ `v18d` 内核 + `v18e` HAL 输入与真全双工**）→ **M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
 
 ---
 
@@ -54,7 +54,7 @@ flowchart LR
 |---|---|---|---|---|
 | **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
 | **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用（P0-1..P0-3 ✅ v11b；P0-4 `p`/`ud` ✅ v12h，90°/270° 横屏转 M4）；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
-| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C/D 全部真机验收**（`v15d` 四扬声器逐颗 440/554/659/880 Hz；**`v16c` CoreAudio 系统出声** + 19.2 MHz 时钟补丁）；⏳ Phase E DMIC 录音 |
+| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C/D 全部真机验收**（`v15d` 四扬声器逐颗 440/554/659/880 Hz；**`v16c` CoreAudio 系统出声** + 19.2 MHz 时钟补丁）；✅ **Phase E 录音 ✅**（`v18d` 内核：4× WCD938x 模拟麦 → `swr2` → Bolero DEC0，`audio.mic 0..3` 全 `rc=0`；`v18e` HAL 输入：`audio.cap 0 2000` → `periods=199(+199) gained_peak=932`；`v18e` 真全双工：`audio.tone`+`audio.cap` → `periods=347(+148) gained_peak=428`） |
 | **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
 | **M5** | **Wireless 与扩展外设** | Wi-Fi/BT 联网、原装磁吸键盘盖、线性马达及远期多媒体外设 | M0–M4 基础稳固 | 按子项逐个立项点亮 |
@@ -164,18 +164,18 @@ flowchart LR
 
 > 详细硬件拓扑与分阶段落地路线见 [`modules/audio/design.md`](../modules/audio/design.md)。
 
-**目标**：点亮四扬声器（4× CS35L41）与数字麦克风（Bolero DMIC），并完整接入 iPadOS CoreAudio（可复用同 SoC 同 OS 参考机 `j716f` 约 60–70% 链路）。
+**目标**：点亮四扬声器（4× CS35L41）与内置麦克风（~~Bolero DMIC~~ **`v18d` 订正：4× WCD938x 模拟麦 → `swr2` → Bolero DEC0**），并完整接入 iPadOS CoreAudio（可复用同 SoC 同 OS 参考机 `j716f` 约 60–70% 链路）。
 
 - **子模块拆分**：
   1. **`S0 取证`**：Android `su` 一次性拉取 `modem` 分区 ADSP 固件（`adsp.mdt/b*`）及 `/vendor/etc/mixer_paths*.xml`，确认四颗 CS35L41 的 TDM slot 映射并登记 `proprietary-files.txt`。
   2. **`adsp`（子系统与 IPC）**：只读测绘 SMEM（`0x80900000`）/ SMP2P / AOSS QMP / RSC → PAS 1（`qcom,lpass@17300000`，`0x8bb00000 + 37 MiB`，SMMU SID `0x1801`）拉起 ADSP → 打通 IPCC（SPI 229）+ GLink `apr_audio_svc` + Q6AFE。
   3. **`amp`（四扬声器功放）**：4× Cirrus **CS35L41**（`qupv3_se1_i2c` `0x40`/`0x41` + `qupv3_se3_i2c` `0x41`/`0x43`，四条独立 reset GPIO），走 **Tertiary TDM**（`LPASS_BE_TERT_TDM_RX_0/1`，48 kHz / S16_LE）ASP 直通 DAC 先出纯音（绕过 Halo DSP，无需 `.wmfw` 固件），标定四声道方位。
   4. **`hal`（CoreAudio 接入）** ✅ `v16c`：自研 `AudioServerPlugIn`（`DaguAudio.driver`，Bundle `org.unixnu.dagu.audio`）+ **19.2 MHz 时钟补丁**（消除 IO 周期偏长 25% 导致的播放卡顿）+ union-mount `/System/Library/Audio/Plug-Ins/HAL`（保留 `BTAudioHALPlugin.driver`）；设备传输类型用 **`kAudioDeviceTransportTypeThunderbolt`**（21H461 对 `BuiltIn` 强校 DataSource family，不实现即被 `audiosessiond` 拒建路由）；部署**只经 `boot.img` 内 `audio-addon=1` addon**，不落分区/Data 改动，HAL CDHash 进 owner trust 模块。
-  5. **`dmic`（数字麦克风）**：Bolero VA/TX Macro DMIC0..3（LPI GPIO 6/7/8/9，`TX_CODEC_DMA_TX_3`，micbias=`pm8150a_bob`）+ Q6ASM Session 2 全双工（本机无 WSA881x/WCD938x 路径）。
-- **大致流程**：`S0` 取证 ✅ → `Phase A` 只读测绘/I2C 扫 4 颗 `DEVID/REVID` ✅（`v13`）→ `Phase B` 拉起 ADSP 通 GLink/Q6AFE ✅（`v14b`）→ `Phase C` 功放直通纯音 + 标定声道 ✅（`v15d`）→ `Phase D` CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 ✅（`v16c`）→ **`Phase E` 接通 DMIC 全双工录音 ⏳ 当前**。
+  5. **`mic`（内置麦克风）** —— `v18d` 实机订正：~~Bolero VA/TX Macro DMIC0..3（LPI GPIO 6/7/8/9，本机无 WSA881x/WCD938x 路径）~~ ⇒ **本机无 DMIC 焊接**；实为 **4× WCD938x 模拟麦 → TX SoundWire `swr2` → Bolero TX Macro DEC0 → `TX_CODEC_DMA_TX_3`**（MICBIAS 2750 mV，`pm8150a_bob` 供电）+ Q6ASM Session 2 全双工。裸机驱动 `package/Audio/dsp/DaguSwrWcd.{h,cpp} + DaguAudioMic.{h,cpp}`。
+- **大致流程**：`S0` 取证 ✅ → `Phase A` 只读测绘/I2C 扫 4 颗 `DEVID/REVID` ✅（`v13`）→ `Phase B` 拉起 ADSP 通 GLink/Q6AFE ✅（`v14b`）→ `Phase C` 功放直通纯音 + 标定声道 ✅（`v15d`）→ `Phase D` CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 ✅（`v16c`）→ **`Phase E` 内置麦克风录音 ✅（`v18d` 内核通路 + 5 处寄存器级缺陷修复、`v18e` HAL 输入通路与真全双工，均已真机验证）**。
 - **前置依赖与验收里程碑**：
   - 依赖：`NativeUfs.cpp` 已有 `native_ufs_part_find`/`read` 固件读取接口；S0 取证 ✅ 已完成。
-  - 验收：① ✅ **Phase A/B/C 已达成（`v13`→`v14b`→`v15d` 真机全绿）**：4 颗 CS35L41 Rev B2 `0x00035a40/0xb2`、ADSP 144 ms 启动、GLink/Q6AFE 各 6 ms、TDM 6.144 MHz、24/24 DMA 完成、四角逐颗 440/554/659/880 Hz 发声确认（`slot0..3 = BR/BL/TL/TR`，`L=BL+TL`、`R=BR+TR`）；② ✅ **Phase D 已达成（`v16c`）**：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿——`hal mount: stage=5 status=0`、`service: published=1 opens=1`、`host_clock: kr=0x0 hz=19200000`、`audio.ping 5 ms`、`stream ... rc=0 stage=15`，Settings → Sound 可交互且四扬声器系统音频干净；③ ⏳ **Phase E（当前）**：语音备忘录可录得清晰人声。
+  - 验收：① ✅ **Phase A/B/C 已达成（`v13`→`v14b`→`v15d` 真机全绿）**：4 颗 CS35L41 Rev B2 `0x00035a40/0xb2`、ADSP 144 ms 启动、GLink/Q6AFE 各 6 ms、TDM 6.144 MHz、24/24 DMA 完成、四角逐颗 440/554/659/880 Hz 发声确认（`slot0..3 = BR/BL/TL/TR`，`L=BL+TL`、`R=BR+TR`）；② ✅ **Phase D 已达成（`v16c`）**：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿——`hal mount: stage=5 status=0`、`service: published=1 opens=1`、`host_clock: kr=0x0 hz=19200000`、`audio.ping 5 ms`、`stream ... rc=0 stage=15`，Settings → Sound 可交互且四扬声器系统音频干净；③ ✅ **Phase E 已达成（`v18d` 内核侧 + `v18e` HAL 侧）**：`audio.wcd` 诊断全绿（`probed=1 init=1 mic=1 rc=0 stage=12`）、`audio.mic 0..3 1000` 四路均 `rc=0 got=100/100 96000B` 且有真实本底噪声/零直流偏置；**原「语音备忘录可录得清晰人声」口径不可用**（本机 iOS 无「语音备忘录」App），改以新增 `audio.cap` 命令行自检 + HAL 输入流验证：`v18e` `audio.cap 0 2000` → `rc=0 adc=0 ms=2000 periods=199(+199) peak=932 resync=0 in_rc=0 stage=32 active=1`（`gained_peak=932`，HAL 输入环有真实数据）；`audio.tone 0xf 440 4000 -18 0123 1`（4× CS35L41 全 `pup=1`、`wr=99/99`）与 `audio.cap 0 1500` 并发 → `periods=347(+148) gained_peak=428`，ASM session 1（播放）+ session 2（采集）同时 `rc=0`，**真全双工成立，HAL 输入已验证**。详见 [`modules/audio/design.md`](../modules/audio/design.md) §2.3。
 
 #### M2 实施进展（2026-12-08，Phase A/B/C/D 真机验收）
 
