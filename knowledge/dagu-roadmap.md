@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-08（**M2 Audio Phase A/B/C 全部真机验收通过**——`v13` 4×CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` SMMU bypass + TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz；提交 `bf789d6`/`e6643be`/`c2169b1`。**当前焦点：Phase D CoreAudio HAL 系统出声**）。
+> **更新**：2026-12-08（**M2 Audio Phase A/B/C/D 全部真机验收通过**——`v13` 4×CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` SMMU bypass + TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz、**`v16c` CoreAudio HAL 系统出声**（`hal mount: stage=5 status=0`、`host_clock hz=19200000`、`audio.ping` 5 ms，四扬声器播 iPadOS 系统音频干净、音量键/控制中心滑块平滑）。**当前焦点：Phase E Bolero VA/TX Macro DMIC 内置麦克风录音**）。
 
 ---
 
@@ -23,9 +23,10 @@
 
 > **内存现状（2026-12-08，v12h 实测）**：`board.toml:158 owned_memory_size = 0x180000000` = **6 GiB**（`dram_size` 仍 7 GiB，`dts/dagu.dts` 不动）；真机 `vm_page_bootstrap: 1510324 free + 62540 wired = 1,572,864 页 = 精确 6.0 GiB`，桌面 `free: 2159M`（`act: 771M`、`wire: 845M`）。**4 KiB bootstrap 16 页是精确硬上限**，再往上需要更大的 bootstrap 页表，不能只改数字 —— 细节见 [`hardware.md`](hardware.md)。
 
-> **当前最高焦点**：**M4 前置专项 —— 90°/270° 横屏稳态**（M1 P0-4 已把合成 Motion HID 打通：`p` 竖屏 / `ud` 倒立实机流畅；`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错）。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 不再按"参考机已实证"推进，改走 userspace 取证（TWRP 拉 Data 卷 stackshot）+ Display/GPU 专项。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
+> **当前最高焦点**：**M2 Audio Phase E —— Bolero VA/TX Macro DMIC0..3 内置麦克风录音（全双工）**（Phase D 已于 `v16c` 真机验收通过，录音是 M2 的最后一段）。
+> **M4 前置专项（已移交，非当前焦点）—— 90°/270° 横屏稳态**：M1 P0-4 已把合成 Motion HID 打通（`p` 竖屏 / `ud` 倒立实机流畅），`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 不再按"参考机已实证"推进，改走 userspace 取证（TWRP 拉 Data 卷 stackshot）+ Display/GPU 专项。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
-> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ **M1 Sensors**（进行中）→ **M2 Audio → M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ **M2 Audio**（Phase A/B/C/D ✅；**Phase E DMIC 录音进行中**）→ **M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
 
 ---
 
@@ -53,7 +54,7 @@ flowchart LR
 |---|---|---|---|---|
 | **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
 | **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用（P0-1..P0-3 ✅ v11b；P0-4 `p`/`ud` ✅ v12h，90°/270° 横屏转 M4）；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
-| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C 已真机验收**（`v15d` 四扬声器逐颗 440/554/659/880 Hz 通过）；⏳ Phase D CoreAudio 系统出声、Phase E 录音 |
+| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 数字麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C/D 全部真机验收**（`v15d` 四扬声器逐颗 440/554/659/880 Hz；**`v16c` CoreAudio 系统出声** + 19.2 MHz 时钟补丁）；⏳ Phase E DMIC 录音 |
 | **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
 | **M5** | **Wireless 与扩展外设** | Wi-Fi/BT 联网、原装磁吸键盘盖、线性马达及远期多媒体外设 | M0–M4 基础稳固 | 按子项逐个立项点亮 |
@@ -169,20 +170,28 @@ flowchart LR
   1. **`S0 取证`**：Android `su` 一次性拉取 `modem` 分区 ADSP 固件（`adsp.mdt/b*`）及 `/vendor/etc/mixer_paths*.xml`，确认四颗 CS35L41 的 TDM slot 映射并登记 `proprietary-files.txt`。
   2. **`adsp`（子系统与 IPC）**：只读测绘 SMEM（`0x80900000`）/ SMP2P / AOSS QMP / RSC → PAS 1（`qcom,lpass@17300000`，`0x8bb00000 + 37 MiB`，SMMU SID `0x1801`）拉起 ADSP → 打通 IPCC（SPI 229）+ GLink `apr_audio_svc` + Q6AFE。
   3. **`amp`（四扬声器功放）**：4× Cirrus **CS35L41**（`qupv3_se1_i2c` `0x40`/`0x41` + `qupv3_se3_i2c` `0x41`/`0x43`，四条独立 reset GPIO），走 **Tertiary TDM**（`LPASS_BE_TERT_TDM_RX_0/1`，48 kHz / S16_LE）ASP 直通 DAC 先出纯音（绕过 Halo DSP，无需 `.wmfw` 固件），标定四声道方位。
-  4. **`hal`（CoreAudio 接入）**：移植 `AudioServerPlugIn` + **19.2 MHz 时钟补丁**（消除 IO 周期偏长 25% 导致的播放卡顿）+ union-mount `/System/Library/Audio/Plug-Ins/HAL`。
+  4. **`hal`（CoreAudio 接入）** ✅ `v16c`：自研 `AudioServerPlugIn`（`DaguAudio.driver`，Bundle `org.unixnu.dagu.audio`）+ **19.2 MHz 时钟补丁**（消除 IO 周期偏长 25% 导致的播放卡顿）+ union-mount `/System/Library/Audio/Plug-Ins/HAL`（保留 `BTAudioHALPlugin.driver`）；设备传输类型用 **`kAudioDeviceTransportTypeThunderbolt`**（21H461 对 `BuiltIn` 强校 DataSource family，不实现即被 `audiosessiond` 拒建路由）；部署**只经 `boot.img` 内 `audio-addon=1` addon**，不落分区/Data 改动，HAL CDHash 进 owner trust 模块。
   5. **`dmic`（数字麦克风）**：Bolero VA/TX Macro DMIC0..3（LPI GPIO 6/7/8/9，`TX_CODEC_DMA_TX_3`，micbias=`pm8150a_bob`）+ Q6ASM Session 2 全双工（本机无 WSA881x/WCD938x 路径）。
-- **大致流程**：`S0` 取证 ✅ → `Phase A` 只读测绘/I2C 扫 4 颗 `DEVID/REVID` ✅（`v13`）→ `Phase B` 拉起 ADSP 通 GLink/Q6AFE ✅（`v14b`）→ `Phase C` 功放直通纯音 + 标定声道 ✅（`v15d`）→ **`Phase D` CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 ⏳ 当前** → `Phase E` 接通 DMIC 全双工录音。
+- **大致流程**：`S0` 取证 ✅ → `Phase A` 只读测绘/I2C 扫 4 颗 `DEVID/REVID` ✅（`v13`）→ `Phase B` 拉起 ADSP 通 GLink/Q6AFE ✅（`v14b`）→ `Phase C` 功放直通纯音 + 标定声道 ✅（`v15d`）→ `Phase D` CoreAudio 插件 + 19.2 MHz 时钟补丁系统出声 ✅（`v16c`）→ **`Phase E` 接通 DMIC 全双工录音 ⏳ 当前**。
 - **前置依赖与验收里程碑**：
   - 依赖：`NativeUfs.cpp` 已有 `native_ufs_part_find`/`read` 固件读取接口；S0 取证 ✅ 已完成。
-  - 验收：① ✅ **Phase A/B/C 已达成（`v13`→`v14b`→`v15d` 真机全绿）**：4 颗 CS35L41 Rev B2 `0x00035a40/0xb2`、ADSP 144 ms 启动、GLink/Q6AFE 各 6 ms、TDM 6.144 MHz、24/24 DMA 完成、四角逐颗 440/554/659/880 Hz 发声确认（`slot0..3 = BR/BL/TL/TR`，`L=BL+TL`、`R=BR+TR`）；② ⏳ Phase D：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿；③ Phase E：语音备忘录可录得清晰人声。
+  - 验收：① ✅ **Phase A/B/C 已达成（`v13`→`v14b`→`v15d` 真机全绿）**：4 颗 CS35L41 Rev B2 `0x00035a40/0xb2`、ADSP 144 ms 启动、GLink/Q6AFE 各 6 ms、TDM 6.144 MHz、24/24 DMA 完成、四角逐颗 440/554/659/880 Hz 发声确认（`slot0..3 = BR/BL/TL/TR`，`L=BL+TL`、`R=BR+TR`）；② ✅ **Phase D 已达成（`v16c`）**：iPadOS 音量键、提示音与媒体播放流畅不破音不卡顿——`hal mount: stage=5 status=0`、`service: published=1 opens=1`、`host_clock: kr=0x0 hz=19200000`、`audio.ping 5 ms`、`stream ... rc=0 stage=15`，Settings → Sound 可交互且四扬声器系统音频干净；③ ⏳ **Phase E（当前）**：语音备忘录可录得清晰人声。
 
-#### M2 实施进展（2026-12-08，Phase A/B/C 真机验收）
+#### M2 实施进展（2026-12-08，Phase A/B/C/D 真机验收）
 
 | 阶段 | 提交 | 关键实测 |
 |---|---|---|
 | **A**（`v13`） | `bf789d6` | 4× CS35L41 **Rev B2**（`DEVID` 掩码 `0x00035a40`、`REVID 0xb2`）；`VA/VP` 常供电；GENI FW 读回 `0x303`；`NON-HLOS.bin` 实测 **FAT16/4096 B 扇区**（`DaguFatFs` 兼支持 FAT16+FAT32） |
 | **B**（`v14b`） | `e6643be` | ADSP **144 ms** 启动；**RPMh TCS 1**（TCS 0 被 USB 占）；**GLink 6 ms**、**Q6AFE 6 ms** |
 | **C**（`v15d`） | `c2169b1` | SMMU **`0x80001801` bypass** + DMA `<4 GiB`；Tertiary TDM **6.144 MHz**（`CLOCK_SET TER_TDM_IBIT=0x204`/`clk_attri=0x1`）；4 颗 `pup=1`；**24/24 DMA 完成**；逐颗发声 `440→BR`、`554→BL`、`659→TL`、`880→TR` |
+| **D**（`v16c`） | 设备仓工作区（尚未提交） | `AudioServerPlugIn` 系统出声：`hal mount stage=5 status=0`、`published=1 opens=1`、`host_clock hz=19200000`、`volume scalar=353/1000 db=-31042mB sets=60`、`stream starts=15 stops=15 sent=16129 done=16101 underruns=21 silence=7 rc=0 stage=15`、`audio.ping 5 ms`@907 s；镜像 `gen/img/boot-v16c-audio-phased-20261208.img`（169,926,656 B，SHA-256 `b6341ee1…cde7c063`，HAL `cdhash 0f0d74cf…f767c3`，`page_size=4096`）；host 7 套单测 **1,616 CHECK** 全绿 |
+
+**Phase D 三轮 bring-up 与根因（`v16`→`v16b`→`v16c`）**
+
+1. **`v16`**：设备声明为 `BuiltIn`，但未实现 DataSource（`dSrc`/`dSNA`/`dSID`）family，21H461 的 `audiosessiond` 直接拒建路由 → 系统里看不到设备。
+2. **`v16b`**：改 `Thunderbolt`（走通用外置设备默认路由，与参考机 `j716f` 一致）后设备可见，但同时暴露三个内核侧缺陷——`CLOCK_SET` 返回 `status=22`（`ADSP_ENOTREADY`，冷启动 AFE 调度器未就绪）、`DaguAudioLink.cpp` 用 200 ms 无锁 busy-wait 假装持锁、`StartIO` 阻塞且 DMA 立即释放。
+3. **`v16c`**：真 `IOLock` 守链路状态机（`IOLockAlloc` 竞态收敛）、`CLOCK_SET` 对 `22` 重试 2.5 s、`StartIO` 改非阻塞请求、DMA 常驻 + **5 s keep-alive**、音量改线性 **`-48..0 dB`** 曲线并逐样本斜坡（滑块/音量键无 zipper 噪声）。
+4. **回归**：新增 `audio_abi_test`（58 CHECK，钉 HAL↔内核 `DaguAudioAbi.h` ABI）与 `audio_stream_test`（306 CHECK，钉 `[R,L,L,R]` slot 标定、环消费/欠载补零、19.2 MHz `ticks_per_frame`），合计 7 套 1,616 CHECK。
 
 > 事实底账（分区几何 / `adsp.mdt` 段表 / 功放 I2C+GPIO / TDM 常量 / 闭环项）见 [`modules/audio/s0-facts.md`](../modules/audio/s0-facts.md)。
 
