@@ -80,7 +80,7 @@
 
 > 本节只写**已实机核实**的事实；未跑通的环节显式标「待验证」（截至 `v18e` 本阶段已无待验证项）。Phase A..D 内容未改动，与本阶段冲突处已在原处加注保留原文（见 §1 「麦克风」行、[`s0-facts.md`](s0-facts.md) §3.4）。
 
-**归档镜像**：`gen/img/boot-v18d-audio-phasee-wcd938x-20261208.img`（`169,926,656 B`，SHA-256 `c90294ef2b53e35739a684ef8a7b1b8e96a76e52ef02a64bcfca084940a5d983`）；host 单测 **9/9 套全过，共 3,264 CHECK**。
+**归档镜像**：`gen/img/boot-v18d-audio-phasee-wcd938x-20261208.img`（`169,926,656 B`，SHA-256 `c90294ef2b53e35739a684ef8a7b1b8e96a76e52ef02a64bcfca084940a5d983`，内核麦克风通路打通）；`gen/img/boot-v18e-audio-phasee-captest-20261208.img`（`169,926,656 B`，SHA-256 `fd46e78c02a2d7632ca94e9c0cff2ab4577182850b4776287c7837ee55846321`，HAL 输入通路 + 真全双工验证）；host 单测 **9/9 套全过，共 3,284 CHECK**。
 
 #### 2.3.1 硬件结论：不是 DMIC，是 4× WCD938x 模拟麦（推翻 Phase E 前置假设）
 
