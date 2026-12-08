@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-08（**M2 Audio Phase A/B/C/D 全部真机验收通过**——`v13` 4×CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` SMMU bypass + TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz、**`v16c` CoreAudio HAL 系统出声**（`hal mount: stage=5 status=0`、`host_clock hz=19200000`、`audio.ping` 5 ms，四扬声器播 iPadOS 系统音频干净、音量键/控制中心滑块平滑）。**当前焦点：Phase E Bolero VA/TX Macro DMIC 内置麦克风录音**）。
+> **更新**：2026-12-08（**M2 Audio Phase A/B/C/D/E 全部真机验收通过，M2 收口**——`v13` 4×CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` SMMU bypass + TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz、**`v16c` CoreAudio HAL 系统出声**（`hal mount: stage=5 status=0`、`host_clock hz=19200000`、`audio.ping` 5 ms，四扬声器播 iPadOS 系统音频干净、音量键/控制中心滑块平滑）、**`v18d`/`v18e` 内置麦克风录音与真全双工**（4× WCD938x 模拟麦 → `swr2` → Bolero DEC0）。**当前焦点：M3 USB Phase 2 —— 原生 USB 设备端 → `usbmuxd`/`pymobiledevice3`，免 TWRP 的实时 userspace syslog、崩溃报告与文件传输**）。
 
 ---
 
@@ -23,10 +23,10 @@
 
 > **内存现状（2026-12-08，v12h 实测）**：`board.toml:158 owned_memory_size = 0x180000000` = **6 GiB**（`dram_size` 仍 7 GiB，`dts/dagu.dts` 不动）；真机 `vm_page_bootstrap: 1510324 free + 62540 wired = 1,572,864 页 = 精确 6.0 GiB`，桌面 `free: 2159M`（`act: 771M`、`wire: 845M`）。**4 KiB bootstrap 16 页是精确硬上限**，再往上需要更大的 bootstrap 页表，不能只改数字 —— 细节见 [`hardware.md`](hardware.md)。
 
-> **当前最高焦点**：**M2 Audio Phase E —— 内置麦克风录音（`v18d` 内核通路 + `v18e` CoreAudio HAL 输入通路与真全双工均已真机打通；硬件结论由 DMIC 订正为 4× WCD938x 模拟麦 → `swr2` → Bolero DEC0）**（Phase D 已于 `v16c` 真机验收通过，录音是 M2 的最后一段；详见 [`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
+> **当前最高焦点**：**M3 USB Phase 2 —— 原生 USB 设备端 → `usbmuxd` / `pymobiledevice3`**（目标：免 TWRP 的实时 userspace syslog、`.ips` 崩溃报告拉取与 AFC 文件传输；2026-12-08 启动，三个只读取证方向并行，见 §3「M3 启动」）。**M2 Audio 已于 `v18d`/`v18e` 全部收口**（Phase A–E 真机验收通过，详见 [`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
 > **M4 前置专项（已移交，非当前焦点）—— 90°/270° 横屏稳态**：M1 P0-4 已把合成 Motion HID 打通（`p` 竖屏 / `ud` 倒立实机流畅），`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 不再按"参考机已实证"推进，改走 userspace 取证（TWRP 拉 Data 卷 stackshot）+ Display/GPU 专项。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
-> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ **M2 Audio**（Phase A/B/C/D ✅；**Phase E 录音 ✅ `v18d` 内核 + `v18e` HAL 输入与真全双工**）→ **M3 USB Phase 2 → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设**，逐个推进。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ **当前：M3 USB Phase 2** → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设，逐个推进。
 
 ---
 
@@ -36,7 +36,7 @@
 flowchart LR
     M0["M0 基础设施与可观测性: DebugUtil v2 / 监控 / 电源重启"]
     M1["M1 Sensors Hub: 霍尔 / 电量 / 充电 / 温度 / 横屏 → SLPI"]
-    M2["M2 Audio: S0取证 → ADSP → 4×CS35L41 → HAL → DMIC"]
+    M2["M2 Audio ✅: S0取证 → ADSP → 4×CS35L41 → HAL → 麦克风"]
     M3["M3 USB Phase 2: QcomDwc3 → 热切换 → usbmuxd"]
     M4["M4 Display & GPU 进阶: Trace定因 → 零拷贝 → GPU M5/M6"]
     M5["M5 Wireless 与扩展外设: Wi-Fi/BT / 键盘盖 / 马达 / 相机"]
@@ -54,7 +54,7 @@ flowchart LR
 |---|---|---|---|---|
 | **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
 | **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用（P0-1..P0-3 ✅ v11b；P0-4 `p`/`ud` ✅ v12h，90°/270° 横屏转 M4）；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
-| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C/D 全部真机验收**（`v15d` 四扬声器逐颗 440/554/659/880 Hz；**`v16c` CoreAudio 系统出声** + 19.2 MHz 时钟补丁）；✅ **Phase E 录音 ✅**（`v18d` 内核：4× WCD938x 模拟麦 → `swr2` → Bolero DEC0，`audio.mic 0..3` 全 `rc=0`；`v18e` HAL 输入：`audio.cap 0 2000` → `periods=199(+199) gained_peak=932`；`v18e` 真全双工：`audio.tone`+`audio.cap` → `periods=347(+148) gained_peak=428`） |
+| **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C/D/E 全部真机验收通过（M2 收口）**：`v13` 4× CS35L41 Rev B2；`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms；`v15d` TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz；`v16c` CoreAudio 系统出声（`hal mount stage=5 status=0`、`host_clock hz=19200000`、`audio.ping 5 ms`）。**Phase E（`v18d`/`v18e`）实测**：4× WCD938x 模拟麦 → `swr2` → Bolero DEC0，`audio.wcd probed=1 init=1 mic=1 rc=0 stage=12 chip=00000d01`；`audio.mic 0..3 1000` 四路 `rc=0 got=100/100 96000B`（peak 6447/102/94/2225）；`audio.cap 0 2000` → `periods=199(+199) gained_peak=932`，与 `audio.tone 0xf 440 4000` 并发 `periods=347(+148) gained_peak=428`（真全双工） |
 | **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
 | **M5** | **Wireless 与扩展外设** | Wi-Fi/BT 联网、原装磁吸键盘盖、线性马达及远期多媒体外设 | M0–M4 基础稳固 | 按子项逐个立项点亮 |
@@ -160,7 +160,7 @@ flowchart LR
 
 ---
 
-### M2：Audio（`package/Audio/`）
+### M2：Audio（`package/Audio/`）（✅ 已达成，2026-12-08 v18e 真机验收通过）
 
 > 详细硬件拓扑与分阶段落地路线见 [`modules/audio/design.md`](../modules/audio/design.md)。
 
@@ -209,6 +209,16 @@ flowchart LR
 - **前置依赖与验收里程碑**：
   - 依赖：M0（确保切走 CDC 前后日志与重启兜底不丢失）；需要保留「只开 Phase 1 CDC」的 boot-arg 开关用于救砖/低层排障。
   - 验收：① Mac 端 `pymobiledevice3` 可稳定识别设备并实时拉取 userspace syslog；② 可直接从主机传输文件/拉取 `.ips` 崩溃报告，不再频繁拆挂 Data 卷或重启进 TWRP。
+
+#### M3 启动（2026-12-08）
+
+> **M3 于 2026-12-08 正式启动**（M2 Audio Phase A–E 全部收口后焦点切换）。当前阶段**只做只读取证，不改动 USB 控制器工作模式**：Phase 1 CDC-ACM 主调试通道保持现状，随时可回退。三个方向**并行推进**，未实测的一律写「调研中」：
+>
+> 1. **原生 USB 设备端内核 ABI 逆向（调研中）**：21H461 内核内 USB 设备端控制器栈（XDCI 系 IOKit 类层次、provider 契约、端点/中断/DMA 模型、枚举与控制传输时序），目标是把「`QcomDwc3` 需要精确满足哪些 ABI 面」整理成可逐条核对的清单。
+> 2. **SM8250 DWC3 硬件与现有 CDC 实现交接面（调研中）**：本板 DWC3 控制器在 Phase 1 CDC-ACM 下已被占用的资源基线（全局寄存器、事件缓冲/TRB 环、端点使能状态、中断路由）与原生 XDCI 栈的冲突面，以及「早段 CDC 兜底 → 用户态就绪后移交」的可行切换点、幂等复位与失败回退策略。
+> 3. **`usbmuxd` / `lockdownd` 发现路径（调研中）**：设备端 `usbmuxd` 与 `lockdownd` 如何发现并绑定 USB 设备端（配对记录、设备属性、通知链、配对/信任前置条件），以及宿主机 `pymobiledevice3` 侧所需的描述符与配对状态。
+>
+> 上述三项**均未产出结论**，结论须以真机实测数据回填本 §M3；在此之前不得作为已达成事实引用。
 
 ---
 

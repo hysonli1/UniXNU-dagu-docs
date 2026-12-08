@@ -1,6 +1,6 @@
 # `dagu` 音频子系统（扬声器 + 麦克风）设计底账
 
-> 状态：**Phase A / B / C / D 全部真机验收通过（2026-12-08，`v13`→`v14b`→`v15d`→`v16c`）——`v15d` 四扬声器 440/554/659/880 Hz 逐颗发声（`BR/BL/TL/TR` 四角声道全部确认）；`v16c` **CoreAudio HAL 系统出声 DONE & LIVE-VERIFIED**（`hal mount stage=5 status=0`、`host_clock 19200000 Hz`、`audio.ping 5 ms`，Settings → Sound 与音量键/控制中心滑块全部平滑）。**Phase E 麦克风录音已真机打通（2026-12-08，`v18d`/`v18e`，见 §2.3）：硬件结论已从「Bolero LPI DMIC」订正为「4× WCD938x 模拟麦经 `swr2` 进 Bolero TX Macro」；CoreAudio HAL 输入通路与真全双工同窗验证通过（`audio.cap 0 2000` → `gained_peak=932`；与 `audio.tone` 并发 `periods=347(+148) gained_peak=428`）。** **S0 实证事实冻结在 [`s0-facts.md`](s0-facts.md)**（含两处 S0 订正：`NON-HLOS.bin` 实为 FAT16、TDM 必须发 `CLOCK_SET`；另有 Phase E 对 §3.4 DMIC 结论的订正）；Phase A/B/C 实测值见 §2.1、Phase D 见 §2.2、Phase E 见 §2.3；代码进度看仓库根 `package/Audio/`（本文件不跟踪代码，避免双写）。
+> 状态：**M2 全部完成 —— Phase A / B / C / D / E 全部真机验收通过（2026-12-08，`v13`→`v14b`→`v15d`→`v16c`→`v18d`/`v18e`），M2 收口**——`v15d` 四扬声器 440/554/659/880 Hz 逐颗发声（`BR/BL/TL/TR` 四角声道全部确认）；`v16c` **CoreAudio HAL 系统出声 DONE & LIVE-VERIFIED**（`hal mount stage=5 status=0`、`host_clock 19200000 Hz`、`audio.ping 5 ms`，Settings → Sound 与音量键/控制中心滑块全部平滑）；**Phase E 麦克风录音与真全双工亦已真机验收通过**（2026-12-08，`v18d`/`v18e`，见 §2.3）：硬件结论已从「Bolero LPI DMIC」订正为「4× WCD938x 模拟麦经 `swr2` 进 Bolero TX Macro」，CoreAudio HAL 输入通路与真全双工同窗验证通过（`audio.cap 0 2000` → `gained_peak=932`；与 `audio.tone` 并发 `periods=347(+148) gained_peak=428`）。**S0 实证事实冻结在 [`s0-facts.md`](s0-facts.md)**（含两处 S0 订正：`NON-HLOS.bin` 实为 FAT16、TDM 必须发 `CLOCK_SET`；另有 Phase E 对 §3.4 DMIC 结论的订正）；Phase A/B/C 实测值见 §2.1、Phase D 见 §2.2、Phase E 见 §2.3；代码进度看仓库根 `package/Audio/`（本文件不跟踪代码，避免双写）。
 > 证据来源：真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`partition.xml` / `rawprogram4.xml` / `NON-HLOS.bin` / `super.img` 离线解析、同代参考机 `j716f`（SM8250 + iPadOS 17.7.11 21H461 实机四声道出声 + 全双工已验证）。※ 工作区 `refs/dagu/Xiaomi_Kernel_OpenSource/techpack/` **不含 `audio`**（只有 `camera`/`display`/`video`）⇒ 音频 ASOC 常量取自 `j716f` 项目与离线取证，**勿按该路径回查**。
 
 ---
@@ -28,7 +28,7 @@
 3. **Phase B 拉起 ADSP ✅**：PAS 1 启动 ADSP，打通 GLink `apr_audio_svc` 与 Q6AFE。
 4. **Phase C 先出纯音 ✅**：`TERT_TDM_RX_0/1` + 4 颗 CS35L41 ASP 直通 DAC（绕过 Halo DSP，无需 `.wmfw`）逐颗发出 440/554/659/880 Hz，四声道标定完成。
 5. **Phase D CoreAudio 接入 ✅（`v16c`）**：自研 `AudioServerPlugIn`（`DaguAudio.driver`）+ **19.2 MHz 时钟补丁**（必须，否则 IO 周期偏长 25% 导致卡顿）+ `boot.img` addon union-mount `/System/Library/Audio/Plug-Ins/HAL`。验收记录见 §2.2。
-6. **Phase E 麦克风 🔄 内核侧已打通（`v18d`）**：订正硬件结论为 **4× WCD938x 模拟麦 → TX SoundWire `swr2` → Bolero TX Macro DEC0 → `TX_CODEC_DMA_TX_3`**（原 DMIC 假设不成立），`audio.mic 0..3` 四路实采全部 `rc=0`。**`v18e`：CoreAudio HAL 输入通路已验证**（`audio.cap 0 2000` → `periods=199(+199) peak=932 resync=0`）；与 `audio.tone 0xf` 并发 `periods=347(+148) gained_peak=428`，ASM session 1（播放）+ session 2（采集）同时 `rc=0`，真全双工成立。验收记录见 §2.3。
+6. **Phase E 麦克风 ✅（`v18d` 内核 + `v18e` HAL 与真全双工，2026-12-08 已收口）**：订正硬件结论为 **4× WCD938x 模拟麦 → TX SoundWire `swr2` → Bolero TX Macro DEC0 → `TX_CODEC_DMA_TX_3`**（原 DMIC 假设不成立），`audio.mic 0..3` 四路实采全部 `rc=0`。**`v18e`：CoreAudio HAL 输入通路已验证**（`audio.cap 0 2000` → `periods=199(+199) peak=932 resync=0`）；与 `audio.tone 0xf` 并发 `periods=347(+148) gained_peak=428`，ASM session 1（播放）+ session 2（采集）同时 `rc=0`，真全双工成立。验收记录见 §2.3。
 
 ### 2.1 Phase A / B / C 实机验收记录（真机全绿）
 
@@ -78,7 +78,7 @@
 
 ### 2.3 Phase E（内置麦克风录音）实机记录 —— `v18d`/`v18e`，2026-12-08 内核通路 + HAL 输入通路 + 真全双工 DONE & LIVE-VERIFIED
 
-> 本节只写**已实机核实**的事实；未跑通的环节显式标「待验证」（截至 `v18e` 本阶段已无待验证项）。Phase A..D 内容未改动，与本阶段冲突处已在原处加注保留原文（见 §1 「麦克风」行、[`s0-facts.md`](s0-facts.md) §3.4）。
+> 本节只写**已实机核实**的事实；Phase E 截至 `v18e` 已无未验证环节，未实测内容不写入。Phase A..D 内容未改动，与本阶段冲突处已在原处加注保留原文（见 §1 「麦克风」行、[`s0-facts.md`](s0-facts.md) §3.4）。
 
 **归档镜像**：`gen/img/boot-v18d-audio-phasee-wcd938x-20261208.img`（`169,926,656 B`，SHA-256 `c90294ef2b53e35739a684ef8a7b1b8e96a76e52ef02a64bcfca084940a5d983`，内核麦克风通路打通）；`gen/img/boot-v18e-audio-phasee-captest-20261208.img`（`169,926,656 B`，SHA-256 `fd46e78c02a2d7632ca94e9c0cff2ab4577182850b4776287c7837ee55846321`，HAL 输入通路 + 真全双工验证）；host 单测 **9/9 套全过，共 3,284 CHECK**。
 
@@ -180,5 +180,6 @@ periods=347(+148) gained_peak=428
 | **已验证** | WCD938x 枚举、寄存器读写、4 路模拟麦采集（内核 `audio.mic` 通路） |
 | **已验证** | CoreAudio HAL 输入通路：`DaguAudioStream` 的 ASM session 2 capture → 128 KiB mono ring → HAL 输入流（`v18e`，`audio.cap 0 2000` → `periods=199(+199) gained_peak=932`） |
 | **已验证** | 真全双工：`audio.tone 0xf` + `audio.cap 0 1500` 并发 → `periods=347(+148) gained_peak=428`，ASM session 1/2 同时 `rc=0` |
-| 原待验证原因 | 该设备 iOS 上**没有「语音备忘录」App**（原验收口径「语音备忘录可录得清晰人声」不可用），因此改以 `audio.cap` 命令行自检验证，`v18e` 已通过 |
+| 原验收口径不可用的原因 | 该设备 iOS 上**没有「语音备忘录」App**（原口径「语音备忘录可录得清晰人声」不成立），因此改以 `audio.cap` 命令行自检验证，`v18e` 已通过 |
+
 **验收口径（本阶段）**：内核侧以 `audio.wcd` 全绿 + `audio.mic 0..3` 四路 `rc=0` 且有真实本底噪声/对称波形为零；HAL 输入侧以 `audio.cap` 的 `gained_peak` 非零 + 与 `audio.tone` 并发时 ASM session 1（播放）与 session 2（采集）同时 `rc=0` 为零。`v18e` 两侧均已达成。
