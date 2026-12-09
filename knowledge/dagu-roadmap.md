@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-10（**M4-A2（`v52`）零拷贝直扫已实机一次验收并本地提交**：`dpu-scanout=2` 让 DPU 直接扫合成器的 IOSurface（display bank stage 1 窗口），单帧 CPU 拷贝 **`23.1–24.2 ms` → `0 µs`**、`backboardd` 空闲 CPU **`9.6%` → `1.46%`**，`disp_dir 88→162→210` 与 `disp_ret` 1:1；提交 `5463893`，镜像 `gen/img/boot-v52-dpu-scanout-20261210.img`，`169,926,656 B`，SHA-256 `8cec362bba31df060ef3c6544d93a3858cf334da935f090650fa8d5d59359cd6`）。同日更早 **M4-A1（`v51`）** 修掉 `vsync=60` 刷新属性门控并加 250 ms idle watch（`backboardd` 空闲 CPU `31.3%` → `9.6%`，提交 `84d88f1`）。**90°/270° 横屏**真正拒因已钉死为用户态 `AdrenoMetal` 对 `rotation != 0` 的 texture 硬拒（`NativeBridgeMetalFrontend.mm:6269-6295` → `bridge/NativeMetalTexture.rs:73-75`）；用户拍板主线性能优先、横屏专题延后，顺序 **M4-A2 ✅ → M4-B EPSS 调频（`v53`）→ M4-C GPU M6 真中断**。上一阶段：M3 USB Phase 2 的 L1 已 2026-12-09 收口于 `v50`（[`modules/usb/status.md`](../modules/usb/status.md)）；M2 Audio Phase A–E 已 2026-12-08 全部收口。
+> **更新**：2026-12-10（**M4-B（`v54`）SM8250-AC EPSS CPU 调频已实机一次验收并本地提交**：三簇厂家 LUT 逐档对齐（`little` 17/17 `300–1805 MHz`、`big` 18/18 `710–2419 MHz`、`prime` 20/21 `845–2842 MHz`，`prime` 第 20 档 `3187 MHz cc=3` 按 `max_cores=4` 自动屏蔽）、`mode 1`/`mode 2` 真调频（`big` `710→1766→2054 MHz`、`prime` `845→1978→2362 MHz`）且 500 µs 内 `verified`、`cpu.*` 命令全通；提交 `bc9b020`，镜像 `gen/img/boot-v54-epss-mode1-20261210.img`，`169,926,656 B`，SHA-256 `8d3de472…644b11bc`）。同日更早 **M4-A2（`v52`）零拷贝直扫已实机一次验收并本地提交**：`dpu-scanout=2` 让 DPU 直接扫合成器的 IOSurface（display bank stage 1 窗口），单帧 CPU 拷贝 **`23.1–24.2 ms` → `0 µs`**、`backboardd` 空闲 CPU **`9.6%` → `1.46%`**，`disp_dir 88→162→210` 与 `disp_ret` 1:1；提交 `5463893`，镜像 `gen/img/boot-v52-dpu-scanout-20261210.img`，`169,926,656 B`，SHA-256 `8cec362bba31df060ef3c6544d93a3858cf334da935f090650fa8d5d59359cd6`）。同日更早 **M4-A1（`v51`）** 修掉 `vsync=60` 刷新属性门控并加 250 ms idle watch（`backboardd` 空闲 CPU `31.3%` → `9.6%`，提交 `84d88f1`）。**90°/270° 横屏**真正拒因已钉死为用户态 `AdrenoMetal` 对 `rotation != 0` 的 texture 硬拒（`NativeBridgeMetalFrontend.mm:6269-6295` → `bridge/NativeMetalTexture.rs:73-75`）；用户拍板主线性能优先、横屏专题延后，顺序 **M4-A2 ✅ → M4-B ✅（`v54`）→ M4-A3（`v55`）`vsync=120` → M4-C GPU M6 真中断**。上一阶段：M3 USB Phase 2 的 L1 已 2026-12-09 收口于 `v50`（[`modules/usb/status.md`](../modules/usb/status.md)）；M2 Audio Phase A–E 已 2026-12-08 全部收口。
 
 ---
 
@@ -12,7 +12,7 @@
 |---|---|---|---|
 | **Boot & 双系统** | `../uefi-dagu/Platforms/Xiaomi/daguPkg/`、`board.toml` | Mu-Silicium UEFI + DarwinBoot，`unixnu` 分区 48 GiB（LBA `0x113AF00..0x1D3AEFF`），与 Android 双系统共存 | ✅ 稳定可用 |
 | **UFS 存储与持久日志** | `package/NativeUfs-dagu/`、`package/common/bootlog/BootLog.cpp` | APFS 根卷/Data 卷持久化（`data-persist=2`），`unixnu` 末 32 MiB 为 BootLog 持久窗口 | ✅ 稳定可用 |
-| **Display 显示输出** | `package/Display/DaguDisplayGlue.cpp` + `GopFramebuffer` + `package/NativeUfs-dagu/`（显示侧 stage 1） | 1600×2560 @ 60 Hz BGRA8888，`0x9c000000` GOP 扫描输出，`gop-dst-wc=1`，`display-scale=2`，`artwork-display-gamut=sRGB`；**DPU 零拷贝直扫**（`dpu-scanout=2`；双 VIG 各 `800×2560` 共享 `0x9c000000`，`VIG1.SRC_XY.x=0x320`、`stride=0x1900`、`CTL0_FLUSH=0x1018`，DPU SID `0x0820` 走 ABL 预建的掩码 `0x402` SMR / `apps_smmu` bank 4）；**原厂 VSYNC 已真实绑定**（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`）；**`vsync=60` 刷新属性门控已由 M4-A1 修正**（`patches/dagu-display-vsync60.patch`，102 行） | ✅ 基础出帧稳定；**M4-A2（`v52`）✅ 零拷贝直扫**：单帧 CPU 拷贝 `0 µs`、`backboardd` 空闲 CPU `1.46%`（M4-A1 为 `9.6%`） |
+| **Display 显示输出** | `package/Display/DaguDisplayGlue.cpp` + `GopFramebuffer` + `package/NativeUfs-dagu/`（显示侧 stage 1） | 1600×2560 BGRA8888（**L81A 面板硬件原生 120 Hz**，当前钉 `vsync=60`，待 `v55` 切 120），`0x9c000000` GOP 扫描输出，`gop-dst-wc=1`，`display-scale=2`，`artwork-display-gamut=sRGB`；**DPU 零拷贝直扫**（`dpu-scanout=2`；双 VIG 各 `800×2560` 共享 `0x9c000000`，`VIG1.SRC_XY.x=0x320`、`stride=0x1900`、`CTL0_FLUSH=0x1018`，DPU SID `0x0820` 走 ABL 预建的掩码 `0x402` SMR / `apps_smmu` bank 4）；**原厂 VSYNC 已真实绑定**（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`）；**`vsync=60` 刷新属性门控已由 M4-A1 修正**（`patches/dagu-display-vsync60.patch`，102 行） | ✅ 基础出帧稳定；**M4-A2（`v52`）✅ 零拷贝直扫**：单帧 CPU 拷贝 `0 µs`、`backboardd` 空闲 CPU `1.46%`（M4-A1 为 `9.6%`）；**M4-A3（`v55`）待做：`vsync=120`** |
 | **Touch 触控** | `package/Touch/`（`Hx83121` + `GeniSpi` + `DaguHidInput`） | Himax HX83121A @ QUPv3 SE4 SPI（`0x990000`），IRQ TLMM 39 / RST TLMM 100 | ✅ 桌面触控可用 |
 | **Backlight 背光** | `package/Backlight/`（`DualKtz8866` + `GeniI2c`） | 双路 Kinetic KTZ8866 @ QUP wrap1 SE1/SE3 I2C `0x11`，共享 HWEN TLMM 139（0–2047） | ✅ 亮度控制可用 |
 | **Buttons 物理按键** | `package/Buttons/` | PM8150 SPMI observer 只读通道：电源/音量减（PON `0x810`）、音量加（GPIO6 `0xC05`）→ 复用 `DaguHidInput` | ✅ 按键事件可用 |
@@ -25,10 +25,10 @@
 
 > **内存现状（2026-12-08，v12h 实测）**：`board.toml:158 owned_memory_size = 0x180000000` = **6 GiB**（`dram_size` 仍 7 GiB，`dts/dagu.dts` 不动）；真机 `vm_page_bootstrap: 1510324 free + 62540 wired = 1,572,864 页 = 精确 6.0 GiB`，桌面 `free: 2159M`（`act: 771M`、`wire: 845M`）。**4 KiB bootstrap 16 页是精确硬上限**，再往上需要更大的 bootstrap 页表，不能只改数字 —— 细节见 [`hardware.md`](hardware.md)。
 
-> **当前最高焦点**：**M4 Display/GPU 进阶优化**——**M4-A2（`v52`）已实机一次验收**（`dpu-scanout=2` 零拷贝直扫：单帧 CPU 拷贝 `0 µs`、`backboardd` 空闲 CPU `1.46%`，提交 `5463893`）；M4-A1（`v51`）同日更早已验收（`vsync=60` 门控 + 250 ms idle watch，`31.3%`→`9.6%`，提交 `84d88f1`）。主线续排 **M4-B EPSS CPU 调频（`v53`）→ M4-C GPU M6 真中断**。**M3 USB Phase 2 的 L1 已于 2026-12-09 达成并收口于 `v50`**（`pymobiledevice3` 识别/配对/`syslog live`/`afc`/`crash ls` 全通，免 TWRP，详见 [`modules/usb/status.md`](../modules/usb/status.md)）；M2 Audio 已于 `v18d`/`v18e` 全部收口（[`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
+> **当前最高焦点**：**M4 Display/GPU 进阶优化**——**M4-B（`v54`）SM8250-AC EPSS CPU 调频已实机一次验收**（三簇厂家 LUT 逐档对齐、`mode 1`/`mode 2` 真调频 500 µs 内 `verified`、`cpu.freq`/`cpu.lut`/`cpu.help` 全通，提交 `bc9b020`，镜像 SHA-256 `8d3de472…644b11bc`）；M4-A2（`v52`）同日更早已验收（`dpu-scanout=2` 零拷贝直扫：单帧 CPU 拷贝 `0 µs`、`backboardd` 空闲 CPU `1.46%`，提交 `5463893`），M4-A1（`v51`）更早（`vsync=60` 门控 + 250 ms idle watch，`31.3%`→`9.6%`，提交 `84d88f1`）。主线续排 **M4-A3（`v55`）启用 `vsync=120` 零拷贝显示 → M4-C GPU M6 真中断**。**M3 USB Phase 2 的 L1 已于 2026-12-09 达成并收口于 `v50`**（`pymobiledevice3` 识别/配对/`syslog live`/`afc`/`crash ls` 全通，免 TWRP，详见 [`modules/usb/status.md`](../modules/usb/status.md)）；M2 Audio 已于 `v18d`/`v18e` 全部收口（[`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
 > **90°/270° 横屏（M1 P0-4 移交；2026-12-10 定因，专题延后）**：`p` 竖屏 / `ud` 倒立已可用；`ll`/`lr` 能触发 iPadOS 旋转（`SpringBoard` `0.09 s` 完成 `SBRotateScenesWorkspaceTransaction`），但画面仍为竖屏。真因是**用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture**（`NativeBridgeMetalFrontend.mm:6269-6295` → `bridge/NativeMetalTexture.rs:73-75`），`backboardd` 连 `[740×1600]`/`[2560×1600]` BGRA framebuffer 都 `Failed to allocate`，内核 `gpu bo` verbose 证其对 `[2560×1600]` 零 `BoAlloc`/`BoImport`；`NativeLegacyDisplay.cpp:1939-1953` 亦只接受未变换 `1600×2560`（`options==0`）⇒ **不是 UI-session stall，也无需 stackshot**。参照机 `gts7xlwifi` 同样只做到竖屏。**用户拍板：横屏需在用户态实现旋转渲染目标，作为独立专题延后**；取证见 [`modules/display/notes.md`](../modules/display/notes.md) §2.3，事实见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4.2。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
-> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏延后专题）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ ~~M3 USB Phase 2~~（✅ **L1 达成 2026-12-09 并收口于 `v50`**，详见 [`modules/usb/status.md`](../modules/usb/status.md)）→ **当前：M4 Display/GPU 进阶优化**（**M4-A1 `v51` ✅** → **M4-A2 `v52` ✅ 零拷贝直扫** → M4-B EPSS 调频 → M4-C GPU M6 真中断）→ M5 Wireless 与扩展外设，逐个推进。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏延后专题）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ ~~M3 USB Phase 2~~（✅ **L1 达成 2026-12-09 并收口于 `v50`**，详见 [`modules/usb/status.md`](../modules/usb/status.md)）→ **当前：M4 Display/GPU 进阶优化**（**M4-A1 `v51` ✅** → **M4-A2 `v52` ✅ 零拷贝直扫** → **M4-B `v54` ✅ EPSS 调频** → M4-A3 `v55` `vsync=120` → M4-C GPU M6 真中断）→ M5 Wireless 与扩展外设，逐个推进。
 
 ---
 
@@ -221,7 +221,7 @@ flowchart LR
 
 ---
 
-### M4：Display & GPU 进阶优化（M4-A1 ✅ `v51`、M4-A2 ✅ `v52`；含 GPU M5–M7 性能项）
+### M4：Display & GPU 进阶优化（M4-A1 ✅ `v51`、M4-A2 ✅ `v52`、M4-B ✅ `v54`；含 GPU M5–M7 性能项）
 
 > GPU 详细缺陷表与里程碑见 [`package/Adreno650/PLAN.md`](../../package/Adreno650/PLAN.md)；Display 历史遗留项见 [`modules/display/status.md`](../modules/display/status.md)。
 
@@ -234,17 +234,22 @@ flowchart LR
      - **M4-A2（`v52`）✅ 已实机一次验收**：`dpu-scanout=2` 零拷贝直扫（`patches/dagu-display-scanout-kona.patch`，dagu 的 DPU 9.2 偏移 `kCtlFlush 0x15018→0x1018` / `kBootIova 0xb8000000→0x9c000000` / `kBootStride 0x2fa0→0x1900`、右半屏 `vigAddrOff=3200`；UFS 侧 `planDpuSmmu()` 以掩码 `0x402` 命中 ABL 为 DPU SID `0x0820` 预建的 SMR、接管 `apps_smmu` bank 4，`dpuAttachFresh()` 冷启动动态建流兜底）——单帧 CPU 拷贝 `23.1–24.2 ms` → **`0 µs`**（`disp_cp=0`），`backboardd` 空闲 CPU `9.6%` → **`1.46%`**，`disp_dir 88→162→210` 与 `disp_ret` 1:1；提交 `5463893`，镜像 `gen/img/boot-v52-dpu-scanout-20261210.img`（SHA-256 `8cec362b…59359cd6`）。GPU 侧帧缓冲路径（`fb-gpu=1`）不再需要；
      - 回归 Display 暂停期留项：用真实 `installDefaultSurface` 替换 slot 242 stub、复查 `vsync notify` 与 `IOMFBDisplayRefresh`；原厂 VSYNC 绑定已于 v12h 落地（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`），后续只需回归不再动桩；
      - **90°/270° 横屏（M1 P0-4 移交；2026-12-10 定因，专题延后）**：`sensor.orient ll|lr` 能触发旋转与 `SBRotateScenesWorkspaceTransaction`（`0.09 s`），但画面不转——用户态 `AdrenoMetal` 对 `rotation != 0` 的 texture 硬拒（`bridge/NativeMetalTexture.rs:73-75`），`backboardd` `[2560×1600]` framebuffer `Failed to allocate` 且零 `BoAlloc`/`BoImport` ⇒ **需在用户态实现旋转渲染目标**（动扫描器旋转/DPU 无效）。用户拍板延后，先做主线性能项。
-  3. **GPU M5–M6 核心能力升级**：
+  3. **CPU 调频（M4-B，`v54` ✅ 已实机一次验收）**：
+     - 自研 EPSS 驱动（`package/Power/DaguEpss.{h,cpp}` + 纯逻辑 `DaguEpssCore.h`，宿主机单测 **664 CHECK**）直接写三簇 `REG_PERF_STATE`，取代原厂 `qcom-cpufreq-hw` 的 DVFS 投票；`cpu.freq` / `cpu.lut` / `cpu.help` 进 CDC 控制台。
+     - **接线**：`configs/dagu_defconfig:57` 是 `CONFIG_XNU_SHENG_PMGR=n` ⇒ `libShengPlatformPower.a` 不进链接，故 `DaguEpss.o` 归档进始终 `-force_load` 的 `libDaguPowerReset.a`，由 `dagu_power_halt_restart_init()` 尾部初始化（`dagu_epss_init()` 幂等且自己读 `board.toml` 的 `dagu-epss=1`）。
+     - **实机真值**：`little` 17/17 档 `300–1805 MHz`（`576–784 mV`，全 `cc=4`）、`big` 18/18 档 `710–2419 MHz`（`592–944 mV`，全 `cc=4`）、`prime` 20/21 档 `845–2842 MHz`（`580–972 mV`，`cc=4`；第 20 档 `[20] 3187 MHz 1072 mV (cc=3) [thermal]` 按 `qcom-cpufreq-hw.c:483-495` 的 `max_cores=4` 自动屏蔽）。`mode 1`：little 保持 `1517`、big `710→1766`（2.49×）、prime `845→1978`（2.34×）；`mode 2`：`1709` / `2054` / `2362 MHz`。`24.3°C` 电池下 `mode 1` 574 mA、`mode 2` 669 mA；三簇 500 µs 内回读 `verified`、`w=1 e=0`。提交 `bc9b020`。
+     - **Display 侧连带验收**：零拷贝下的自动 `log.screen=0`（console 释放）在 `v53`/`v54` 两版同步通过 ⇒ CPU 调频未扰动显示 console 释放时序。
+  4. **GPU M5–M6 核心能力升级**：
      - **M5**：异步 `Submit`（Job 表 + 完成队列 + 超时恢复）、每进程 GPU 页表隔离（GAP-22）、cache 维护、`GetSurfaceGen`(20)；
      - **M6**：接入 GIC 真中断（`kgsl_3d0_irq` SPI 300 ⇒ INTID 332，复用内核 `armcpu_spi_attach`），去掉轮询降低 CPU 占用。
-  4. **流畅度、功耗与内存上限（含 GPU M7）**：
+  5. **流畅度、功耗与内存上限（含 GPU M7）**：
      - 定位并消除快速滑动时的撕裂与偶发 respring；
      - 补齐 GPU DCVS / DDR 投票（真机 OPP 305–670 MHz）；
      - ~~评估将 `owned_memory_size` 从 4 GiB 提升至 6 GiB~~ ✅ **v12h 已落地并实机验收 6 GiB**（`0x180000000`；4 KiB bootstrap 16 页是精确硬上限，再涨须改 bootstrap 页表）；后续只需观察多任务 `memorystatus` 压力是否还需进一步放开。
-- **大致流程**：M0 Trace 采样定因 → 优先切掉最大瓶颈（DPU 零拷贝 ✅ / GPU 异步 Submit）→ 每进程页表 + SPI 300 真中断 → Display 遗留项回归 + DCVS/内存上限评估 → 长时间交互压力回归。
+- **大致流程**：M0 Trace 采样定因 → 优先切掉最大瓶颈（DPU 零拷贝 ✅ / EPSS CPU 调频 ✅ / GPU 异步 Submit）→ `vsync=120` 零拷贝显示（`v55`）+ 每进程页表 + SPI 300 真中断 → Display 遗留项回归 + DCVS/内存上限评估 → 长时间交互压力回归。
 - **前置依赖与验收里程碑**：
   - 依赖：强依赖 M0（可观测性定因），推荐 M3 就绪后加速 userspace 崩溃/性能取证。
-  - 验收：① GPU 达成 A7（异步 Submit + 真中断 + 每进程页表）；② 连续多应用切换与快滑无撕裂、无 SMMU fault、无 ring timeout、无异常 respring；③ 帧率与耗时曲线经 M0 仪表盘实测显著改善。
+  - 验收：① GPU 达成 A7（异步 Submit + 真中断 + 每进程页表）；CPU 三簇可按需调频且阶跃结果与厂家 LUT 逐档一致（M4-B ✅ `v54`）；② 连续多应用切换与快滑无撕裂、无 SMMU fault、无 ring timeout、无异常 respring；③ 帧率与耗时曲线经 M0 仪表盘实测显著改善。
 
 ---
 

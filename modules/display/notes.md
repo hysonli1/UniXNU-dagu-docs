@@ -1,6 +1,6 @@
 # display notes（证据与方法）
 
-更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控、90°/270° 横屏真实拒因，以及 M4-A2 `v52` 的 DPU 零拷贝直扫）
+更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控、90°/270° 横屏真实拒因、M4-A2 `v52` 的 DPU 零拷贝直扫；§2.5 勘正 **面板原生刷新率 = 120 Hz**，旧文「原生 60 Hz」说法作废）
 
 本文件只放**可复核的证据、命令和逆向结论**；状态摘要见 `status.md`。
 
@@ -74,11 +74,12 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 
 ### 2.2 `vsync=60` 刷新属性门控与 idle watch（M4-A1，`v51`）
 
-旧 `NativeLegacyDisplay` 的**两处** refresh 属性实现都只认 `hz > 60`：`registerService` 只在 `hz>60` 时发布 `IOMFBDisplayRefresh`，`getRefreshAttributes` 也只在 `hz>60` 时填其字。本板稳定跑在 `vsync=60`（面板原生 60 Hz）⇒ 不发布 refresh 属性，render server 退回自己的 1/60 s 心跳；且 **idle 之后注册的 vsync 客户端永远不会被 arm**（下一次 swap 之前没有发送者）。
+旧 `NativeLegacyDisplay` 的**两处** refresh 属性实现都只认 `hz > 60`：`registerService` 只在 `hz>60` 时发布 `IOMFBDisplayRefresh`，`getRefreshAttributes` 也只在 `hz>60` 时填其字。本板当时稳定跑在 `vsync=60`（**这是策略值，不是硬件上限——面板原生 120 Hz，见 §2.5**）⇒ 不发布 refresh 属性，render server 退回自己的 1/60 s 心跳；且 **idle 之后注册的 vsync 客户端永远不会被 arm**（下一次 swap 之前没有发送者）。
 
 - 修法（`patches/dagu-display-vsync60.patch`，102 行，由 `scripts/dagu/dagu-gop-display.py` 的 `BOARD_PATCHES` 打到组件副本）：把 60 Hz 当普通刷新率同等发布/填充；在既有 vsync 定时器上加 **250 ms idle watch**，使 idle 后注册的客户端也能被服务。
 - 实测（`v51`）：`backboardd` 空闲 CPU **`31.3%` → `9.6%`**；`sensor.orient ll` 不再触发 25 s 卡死、`long update sync wait : 58:989fa1e5` 消失；`SpringBoard` **`0.09 s`** 完成 `SBRotateScenesWorkspaceTransaction`。
 - 归档：`gen/img/boot-v51-display-vsync60-20261210.img`（`169,926,656 B`，SHA-256 `b437eae08dc2586dfce9740b0de0643d89e117088db801d1b9bc9110b56e3970`）；设备仓本地提交 `84d88f1`。
+- ⚠️ **踩坑回顾（勘正）**：当时把 60 Hz 当成「面板原生」，是因为我们自己把 `vsync`/`vsync-fixed` 钉在 60——`v54` 后复核面板参数（§2.5）证明**硬件原生 120 Hz**。这也解释了 `hz>60` 那个门控为什么长期没被本板以外的人发现：对真正的 120 Hz 面板它正好能过；我们人为降到 60 Hz 才正好踩上它。
 
 ### 2.3 90°/270° 横屏画面不转的真实拒因（用户态 Metal，2026-12-10 钉死）
 
@@ -101,7 +102,7 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 | `UniXNU/drivers/AdrenoMetal/bridge/NativeMetalTexture.rs:73-75` | `if self.rotation != 0 { return Err("texture rotation needs the consumer's coordinate transform") }` —— 硬拒 |
 | `UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp:1939-1953` | `validateSwap` 只接受未变换 `1600×2560`（`options==0`、rect 全屏） |
 
-⇒ 横屏**不是**内核 swap/扫描器问题（槽 178/347/296/`surface_fallback`/`A650BoArena` 一直零报错），也不是 UI-session stall：需在**用户态 `AdrenoMetal` 实现旋转渲染目标**（或补齐 consumer 侧坐标变换）。用户已拍板主线性能优先（M4-A2 `dpu-scanout=2` → M4-B EPSS 调频 → M4-C GPU M6 真中断），横屏专题延后。
+⇒ 横屏**不是**内核 swap/扫描器问题（槽 178/347/296/`surface_fallback`/`A650BoArena` 一直零报错），也不是 UI-session stall：需在**用户态 `AdrenoMetal` 实现旋转渲染目标**（或补齐 consumer 侧坐标变换）。用户已拍板主线性能优先（M4-A2 `dpu-scanout=2` ✅ → M4-B EPSS 调频 ✅ `v54` → M4-A3 `v55` `vsync=120` → M4-C GPU M6 真中断），横屏专题延后。
 
 ### 2.4 DPU 零拷贝直扫（M4-A2，`v52`）
 
@@ -117,6 +118,37 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 4. **截屏与 console 释放时机**：零拷贝后 DPU 不再读 boot framebuffer，`screen.snapshot` / `screen.start` 先调 `native_legacy_direct_snapshot()`（弱导入）把在屏 surface 拷回 framebuffer 再取像素；`dagu_video_console_active` 不能在首帧就清（零拷贝跳过了 CPU 拷贝回调，`log.screen` 会一直为 1 污染截屏），改到首次 `accepted` swap 里清（`package/Display/DaguDisplayGlue.cpp`）。实测 `log.screen 0` 后截图像素完全锐利无撕裂（`_work/tmp/m4-v52-verify/shot-v52-logscreen0.png`）。
 
 判据：`stats` 末行 `[usb] DPU: dpu_state=0x80000004 disp_dir=<n>`——`dpu_state` bit31 为 1 且低 3 位是 bank 号（`0xdead000n` 表示第 n 步拒绝）；`disp_dir`（`native_legacy_formats[5]`，display 自己管子实际取帧数）与 `disp_ret` 同步 1:1 增长即证明在屏画面来自 DPU 直扫。实测 `disp_cp=0`、`disp_dir 88→162→210`、`backboardd` 空闲 CPU **`1.46%`**（5 s 仅 73 ms）。归档：`gen/img/boot-v52-dpu-scanout-20261210.img`（`169,926,656 B`，SHA-256 `8cec362bba31df060ef3c6544d93a3858cf334da935f090650fa8d5d59359cd6`）；设备仓本地提交 `5463893`。
+
+### 2.5 勘正：L81A 面板原生刷新率 = **120 Hz**（旧文「原生 60 Hz」作废）
+
+§2.2 与 `status.md` 曾把本板面板写成「原生 60 Hz」——**错**。60 Hz 只是我们把 `vsync`/`vsync-fixed` 钉下来的值。三条只读取证：
+
+1. **面板 XML 的刷新率字段**（`.cache/device-dump-20261201/xbl_a.img@0x3513a7` 的 XML 块；同一份文件也作为 RAW blob 收在固件仓 `../uefi-dagu/Binaries/dagu/RawFiles/Panel_L81A_42_04_0a_dualdsi_dphy_lcd_vid.xml`）：
+   ```text
+   <PanelDescription>L81A 42 04 0a Dual DSI DPHY Vid Mode LCD Panel (1600x2560 24bpp)</PanelDescription>
+   <VerticalActive>2560</VerticalActive>
+   <VerticalFrontPorch>160</VerticalFrontPorch>
+   <VerticalBackPorch>18</VerticalBackPorch>
+   <VerticalSyncPulse>4</VerticalSyncPulse>
+   <DSIRefreshRate>0x780000</DSIRefreshRate>
+   ```
+   `0x780000` 是 **Q16.16 定点**：`0x780000 / 0x10000 = 120.0 Hz`（对照：60 Hz 写作 `0x3c0000`；该值在这个 dump 里也出现，但属于**别的**面板——`Panel_J2_*`/`J1S`/`K11A` 等 AMOLED，见固件仓 `RawFiles/`；同为 LCD 的 `K81` 两份 panel XML 也是 `0x780000`）。`VerticalFrontPorch = 160 (0xa0)` 正是 120 Hz 时序的 VFP（`2560+160+18+4 = 2742` 行 × 120 Hz ≈ 329 kHz 行频）。
+2. **`DSIInitSequence` 里没有切刷新率的 DCS**（同一 XML 的第 81–107 行，共 20 余条）：`FD 03`（延时）、`39 B9…`/`39 BD…`/`39 E2…`/`39 D1…`/`39 BF…`/`39 BA…`/`39 D9…`/`39 B2…`/`39 E4…`（厂家 Page 切换与 Gamma/亮度表）、`39 35 00`（Set Address Mode）、`39 51 0F FF`（亮度）、`39 53 24`（Backlight Control）、`39 11`（Sleep Out）、`39 29`（Display On）——**没有任何降频/切时序命令**，即面板一上电就以 120 Hz VID 时序运行。
+3. **stock FDT 只给这一路面板一组 timing**（`.cache/device-dump-20261201/fdt.dts:30298-30332`，`mi,panel-id = <0x4c383141 0x420400>` 即 **`L81A`**，`0x4c='L' 0x38='8' 0x31='1' 0x41='A'`）：
+   ```dts
+   qcom,dsi-supported-dfps-list = <0x78 0x3c>;                       /* 120 / 60 Hz */
+   qcom,mdss-dsi-pan-fps-update = "dfps_immediate_porch_mode_vfp";   /* 纯 VFP 方式切档 */
+   timing@0 {
+       qcom,mdss-dsi-panel-framerate = <0x78>;    /* 120 */
+       qcom,mdss-dsi-panel-width     = <0x320>;   /* 800 (双 DSI 各半屏) */
+       qcom,mdss-dsi-panel-height    = <0xa00>;   /* 2560 */
+       qcom,mdss-dsi-v-front-porch   = <0xa0>;    /* 160 */
+   };
+   ```
+   本面板节点内**只有这一处 `timing@0`**（DTS 里其它 `timing@0` 分属别的 panel 节点）；DFPS 是 **120↔60 双档、靠改 VFP 实现**，不是固定 60 Hz。
+4. **`../uefi-dagu/` 没有 DSI/DPU 驱动代码**（`Platforms/Xiaomi/daguPkg/` 只通过 `Include/RAW.inc` 把上面那份面板 XML 当 RAW 数据收进来）⇒ 120 Hz 不是固件侧帮我们建的，是我们自己的显示补丁把 `vsync` 钉成 60 才跑 60。
+
+⇒ **结论**：面板硬件原生 **120 Hz**；`vsync=60` 是可控策略值。**M4-A3（`v55`）** 的计划就是把零拷贝直扫切到 `vsync=120`（DPU 侧只改时序常量：按 120 Hz 时序 `2742` 行（`2560+160+18+4`）与对应像素时钟重算；拓扑/IOVA `0x9c000000`/`stride=0x1900`/`CTL0_FLUSH=0x1018` 不变，见 §2.4），验收通过后进 M4-C GPU M6 真中断。
 
 ## 3. 实验时间线（2026-11-30 显示相关）
 
