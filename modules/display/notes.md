@@ -1,6 +1,6 @@
 # display notes（证据与方法）
 
-更新：2026-12-08（补 dagu `kernel.macho` 侧坐标与 v12h VSYNC 真实绑定）
+更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控与 90°/270° 横屏真实拒因）
 
 本文件只放**可复核的证据、命令和逆向结论**；状态摘要见 `status.md`。
 
@@ -11,14 +11,14 @@
 | 槽 | `__ZTV` 偏移 | 绑定到 | 用途 |
 |---|---|---|---|
 | 174 | `+0x580` | `NativeLegacyDisplay::opaque174Ejj` | `default_fb_surface` 的“是否存在默认 surface”查询 |
-| **178** | `+0x5a0` | **`NativeLegacyDisplay::swap_submit`** = `0xfffffff00578f224`（dagu VA） | 提交 swap；**90°/270° 横屏 stall 的内核嫌疑槽**（v12h 实测零报错） |
+| **178** | `+0x5a0` | **`NativeLegacyDisplay::swap_submit`** = `0xfffffff00578f224`（dagu VA） | 提交 swap；曾被视为横屏卡点，**2026-12-10 已排除**（内核零报错，真因在用户态 Metal，见 §2.3） |
 | 211 | `+0x6a8` | `NativeLegacyDisplay::opaque211EjPvj` | soft-guard（只回 success） |
 | 213 | `+0x6b8` | `NativeLegacyDisplay::supportedFrameInfoEjPjPcS0_` | 帧信息（count=1, mask=0, 空 key） |
 | 242 | `+0x7a0` | `IOMobileFramebufferLegacy::opaque242Ev` | 取 surface id；当前由我们 override 成 stub（`success, id=0`） |
 | 290 | `+0x920` | `NativeLegacyDisplay::kickSwapQueueEv` | swap 队列推进 |
 | 296 | `+0x950` | `NativeLegacyDisplay::validateSwapEPK25OriginalLegacySwapRequest` = `0xfffffff005795bb4`（dagu VA） | 校验（此前我们在此拒绝过 swap，v12h 已解除拒绝） |
 | 306 | `+0x9a0` | `NativeLegacyDisplay::opaque306EPvb` | soft-guard（只回 success） |
-| **347** | `+0xad8` | **`0xfffffff0057941f8`（dagu VA）** | surface/refresh 路径上的第二个可疑点（v12h 实测零报错） |
+| **347** | `+0xad8` | **`0xfffffff0057941f8`（dagu VA）** | surface/refresh 路径（v12h 实测零报错；横屏已排除在内核之外，见 §2.3） |
 
 **坐标口径（务必分清）**：
 
@@ -69,7 +69,38 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
   - `_native_legacy_set_refresh_properties` = `0xfffffff00579ebb8`
 - 同时移除 `package/Display/DaguDisplayGlue.cpp` 里的空壳桩，并解除 `validateSwap`（槽 296）拒绝与 `surface_fallback` 的 6 次日志盲区。
 - 判据：`validateSwap` 不再返回拒绝；`vsync notify` 有真实回调计数；`surface_fallback` 日志不再是 6 条后静默。
-- **未解**：90°/270° 横屏稳态 UI-session stall（槽 178/347/296 + `A650BoArena` 内核侧全零报错）⇒ 走 §4 stackshot 取证。
+- **已解（2026-12-10，`v51`）**：90°/270° 横屏与槽 178/347/296 无关——内核一直零报错，真因在用户态 `AdrenoMetal` 的 rotation 拒绝，见 §2.3。
+
+### 2.2 `vsync=60` 刷新属性门控与 idle watch（M4-A1，`v51`）
+
+旧 `NativeLegacyDisplay` 的**两处** refresh 属性实现都只认 `hz > 60`：`registerService` 只在 `hz>60` 时发布 `IOMFBDisplayRefresh`，`getRefreshAttributes` 也只在 `hz>60` 时填其字。本板稳定跑在 `vsync=60`（面板原生 60 Hz）⇒ 不发布 refresh 属性，render server 退回自己的 1/60 s 心跳；且 **idle 之后注册的 vsync 客户端永远不会被 arm**（下一次 swap 之前没有发送者）。
+
+- 修法（`patches/dagu-display-vsync60.patch`，102 行，由 `scripts/dagu/dagu-gop-display.py` 的 `BOARD_PATCHES` 打到组件副本）：把 60 Hz 当普通刷新率同等发布/填充；在既有 vsync 定时器上加 **250 ms idle watch**，使 idle 后注册的客户端也能被服务。
+- 实测（`v51`）：`backboardd` 空闲 CPU **`31.3%` → `9.6%`**；`sensor.orient ll` 不再触发 25 s 卡死、`long update sync wait : 58:989fa1e5` 消失；`SpringBoard` **`0.09 s`** 完成 `SBRotateScenesWorkspaceTransaction`。
+- 归档：`gen/img/boot-v51-display-vsync60-20261210.img`（`169,926,656 B`，SHA-256 `b437eae08dc2586dfce9740b0de0643d89e117088db801d1b9bc9110b56e3970`）；设备仓本地提交 `84d88f1`。
+
+### 2.3 90°/270° 横屏画面不转的真实拒因（用户态 Metal，2026-12-10 钉死）
+
+`p`/`ud` 可用；`ll`/`lr` 下 iPadOS 旋转事务已完成（`0.09 s`）但**画面仍是竖屏**。三步取证：
+
+1. **像素级**：`sensor.orient ll` 下的实机截图（`_work/tmp/m4-v51-verify/shot-ll-live.png`、`shot-ll-check2.png`）与 `p` 下截图逐像素比对 ⇒ 内容完全一致，没有旋转。
+2. **未缓冲 syslog**（`PYTHONUNBUFFERED=1`，`_work/tmp/m4-v51-verify/syslog-v51-ll.txt`）：
+   ```text
+   backboardd{QuartzCore}[58] <ERROR>: Failed to allocate [740 x 1600] BGRA framebuffer MTLPixelFormatBGRA8Unorm
+   backboardd{QuartzCore}[58] <ERROR>: Failed to allocate [2560 x 1600] BGRA framebuffer MTLPixelFormatBGRA8Unorm   (连续多次)
+   ```
+   `[740×1600]` 是 render server 在横屏下要的尺寸（1600 高 − 状态栏/安全区），`[2560×1600]` 是整屏旋转后的目标。
+3. **内核反证**：`gpu bo` verbose 日志里 `pid=58 (backboardd)` 对 `[2560×1600]` **零 `BoAlloc`/`BoImport`** —— 分配请求根本没进内核。
+
+拒绝点（已对当前打包的 `NativeAdrenoMetal` 二进制 `strings` 确认编入）：
+
+| 位置 | 行为 |
+|---|---|
+| `UniXNU/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm:6269-6295` | 读 `MTLTextureDescriptor.rotation`（`textureRotation(d)`）后交给 bridge |
+| `UniXNU/drivers/AdrenoMetal/bridge/NativeMetalTexture.rs:73-75` | `if self.rotation != 0 { return Err("texture rotation needs the consumer's coordinate transform") }` —— 硬拒 |
+| `UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp:1939-1953` | `validateSwap` 只接受未变换 `1600×2560`（`options==0`、rect 全屏） |
+
+⇒ 横屏**不是**内核 swap/扫描器问题（槽 178/347/296/`surface_fallback`/`A650BoArena` 一直零报错），也不是 UI-session stall：需在**用户态 `AdrenoMetal` 实现旋转渲染目标**（或补齐 consumer 侧坐标变换）。用户已拍板主线性能优先（M4-A2 `dpu-scanout=2` → M4-B EPSS 调频 → M4-C GPU M6 真中断），横屏专题延后。
 
 ## 3. 实验时间线（2026-11-30 显示相关）
 
@@ -86,6 +117,8 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 | `boot-canoaccel2/3` | 内核注入 `CA_NO_ACCEL=1` | 注入确认执行；仍 4 帧；结论：WindowServer 无软件 server |
 
 ## 4. 用户态证据链（stackshot）
+
+> 注：90°/270° 横屏已定因到用户态 Metal rotation（§2.3），本节是**通用** userspace 卡点取证手段，不再是该问题的首选路径。
 
 Data 卷取证（TWRP 只读）：
 

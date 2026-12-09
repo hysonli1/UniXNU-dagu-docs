@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-09（**M3 USB Phase 2 的 L1 真机达成并收口于 `v50`**——macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备：`usbmux list`、`lockdown info`（**1.44 s**）、**`syslog live` 实时设备 userspace 日志（4 s = 1,317 行）**、`afc` **256 KiB / 1 MiB 双向 SHA-256 逐字节一致**（1 MiB `pull` 2.24 s）、`crash ls`（**407 条**真实目录项）全部实测通过（`v50` 镜像 `gen/img/boot-v50-usb-tcpseq32-20261209.img`，`169,926,656 B`，SHA-256 `699b7f7c134cfa9d6ec75c8fcce59ac1999a851ce854dd88b470e13688aaecac`），**免 TWRP**；同日修掉 TCP 序号 16 位跨 64 KiB 回绕缺陷（升 RFC 793 32 位，host 单测 **2,230 checks**）。六层因果链见 [`modules/usb/status.md`](../modules/usb/status.md)。**当前焦点转入 M4 Display/GPU 进阶优化**）。上一阶段 M2 Audio Phase A/B/C/D/E 已于 2026-12-08 全部真机验收通过并收口（`v13`/`v14b`/`v15d`/`v16c` + `v18d`/`v18e`）。
+> **更新**：2026-12-10（**M4-A1（`v51`）已实机验收**：修掉 `vsync=60` 刷新属性门控（两处 refresh 属性原实现都只认 `hz>60`，60 Hz 面板既不发布 `IOMFBDisplayRefresh` 也不填属性）并加 250 ms idle watch——`backboardd` 空闲 CPU **`31.3%` → `9.6%`**，`sensor.orient ll` 不再 25 s 卡死与 `long update sync wait`，`SpringBoard` **`0.09 s`** 完成 `SBRotateScenesWorkspaceTransaction`；本地提交 `84d88f1`，镜像 `gen/img/boot-v51-display-vsync60-20261210.img`，`169,926,656 B`，SHA-256 `b437eae08dc2586dfce9740b0de0643d89e117088db801d1b9bc9110b56e3970`）。同日**钉死 90°/270° 横屏真正的拒因**：用户态 `AdrenoMetal` 对 `rotation != 0` 的 texture 硬拒（`NativeBridgeMetalFrontend.mm:6269-6295` → `bridge/NativeMetalTexture.rs:73-75`），`backboardd` 连 `[2560×1600]` framebuffer 都 `Failed to allocate` 且未进内核 ⇒ **不是** UI-session stall，需用户态旋转渲染目标；**用户拍板主线性能优先、横屏专题延后**，顺序 **M4-A2 `dpu-scanout=2` → M4-B EPSS 调频 → M4-C GPU M6 真中断**。上一阶段：M3 USB Phase 2 的 L1 已 2026-12-09 收口于 `v50`（[`modules/usb/status.md`](../modules/usb/status.md)）；M2 Audio Phase A–E 已 2026-12-08 全部收口。
 
 ---
 
@@ -11,7 +11,7 @@
 | 模块 | 代码 / 资产位置 | 硬件与通路事实 | 当前状态 |
 | **Boot & 双系统** | `../uefi-dagu/Platforms/Xiaomi/daguPkg/`、`board.toml` | Mu-Silicium UEFI + DarwinBoot，`unixnu` 分区 48 GiB（LBA `0x113AF00..0x1D3AEFF`），与 Android 双系统共存 | ✅ 稳定可用 |
 | **UFS 存储与持久日志** | `package/NativeUfs-dagu/`、`package/common/bootlog/BootLog.cpp` | APFS 根卷/Data 卷持久化（`data-persist=2`），`unixnu` 末 32 MiB 为 BootLog 持久窗口 | ✅ 稳定可用 |
-| **Display 显示输出** | `package/Display/DaguDisplayGlue.cpp` + `GopFramebuffer` | 1600×2560 @ 60 Hz BGRA8888，`0x9c000000` GOP 扫描输出，`gop-dst-wc=1`，`display-scale=2`，`artwork-display-gamut=sRGB`；**原厂 VSYNC 已真实绑定**（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`，`dagu-gop-display.py` 6/6 字节校验） | ✅ 基础出帧稳定（待 M4 进阶优化：90°/270° 横屏稳态） |
+| **Display 显示输出** | `package/Display/DaguDisplayGlue.cpp` + `GopFramebuffer` | 1600×2560 @ 60 Hz BGRA8888，`0x9c000000` GOP 扫描输出，`gop-dst-wc=1`，`display-scale=2`，`artwork-display-gamut=sRGB`；**原厂 VSYNC 已真实绑定**（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`，`dagu-gop-display.py` 6/6 字节校验）；**`vsync=60` 刷新属性门控已由 M4-A1 修正**（`patches/dagu-display-vsync60.patch`，102 行） | ✅ 基础出帧稳定；**M4-A1（`v51`）已验收**：`backboardd` 空闲 CPU `31.3%`→`9.6%`（待继续 M4-A2/B/C 性能项） |
 | **Touch 触控** | `package/Touch/`（`Hx83121` + `GeniSpi` + `DaguHidInput`） | Himax HX83121A @ QUPv3 SE4 SPI（`0x990000`），IRQ TLMM 39 / RST TLMM 100 | ✅ 桌面触控可用 |
 | **Backlight 背光** | `package/Backlight/`（`DualKtz8866` + `GeniI2c`） | 双路 Kinetic KTZ8866 @ QUP wrap1 SE1/SE3 I2C `0x11`，共享 HWEN TLMM 139（0–2047） | ✅ 亮度控制可用 |
 | **Buttons 物理按键** | `package/Buttons/` | PM8150 SPMI observer 只读通道：电源/音量减（PON `0x810`）、音量加（GPIO6 `0xC05`）→ 复用 `DaguHidInput` | ✅ 按键事件可用 |
@@ -20,14 +20,14 @@
 | **USB Phase 2（原生 usbmux 设备链路，M3）** | `package/UsbDagu/`（`dagu-usb-id=apple`；`DaguUsbMux`/`DaguUsbHostMarker`）、`scripts/dagu/dagu-lockdown-pairtrust.py`、`patches/xnu/*` | 同一 DWC3 控制器上 3 接口 IAD 复合：CDC 控制 0 + CDC 数据 1 + vendor 2（`0x05AC/0x8600`）；vendor bulk 对（dep6/dep7）运 `AppleUSBDeviceMux` 帧，proto 6 真 TCP 段桥接到内核 socket `127.0.0.1:62078` → lockdownd；补丁 `ask_user_to_trust` + `/usr/libexec` union-mount + TC `constraintCategory=7`；**TCP `seq`/`ack` 为 32 位 RFC 793**（mux v2 帧头 `txSeq`/`rxSeq` 仍 16 位） | ✅ **L1 达成并收口（2026-12-09，`v50` 真机）**：识别/配对/`syslog live`/`afc`（256 KiB / 1 MiB 逐字节一致）/`crash ls`（407 条）全通，host 单测 2,230 checks；主机 `idevice*` 因 `PairRecordPath` 不兼容不可用（改用 `pymobiledevice3`） |
 | **Adreno 650 GPU / Metal** | `package/Adreno650/`（详情见 [`PLAN.md`](../../package/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端；**`A650BoArena` `other_busy=1` 并发缺陷已根治**（`Entry::pending_iova` + 跨连接重叠检查 + `ReentrantSmmu` 回归锁单测） | ✅ **A6 达成**（`fl55` 全彩桌面）；`v12g`/`v12h` 长跑 `other_busy=1`/`map refused` 归零（转入 M4/GPU M5） |
 | **可观测性与基础闭环（M0）** | `package/common/DebugUtil/`、`package/Monitor/`、`package/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
-| **Sensors Hub P0（M1）** | `package/Sensors/`（`hub/` + `dagu/` + `qcom/`，`scripts/dagu/dagu-sensors.py` → `libDaguSensors.a`） | `dagu-sensors=15`：霍尔 GPIO 110/121（NORTH，`pull=3`）→ `IOPMrootDomain` Clamshell + `DaguBacklight`；双 TI BQ27Z561（SE0 `0x980000` / SE13 `0xa94000`，1S2P 合成）→ PM8150B SID 2 `qpnp-smb5` → `IOPMPowerSource`；**合成 Motion HID** 3 台独立 `IOHIDDevice`（`SPU`/`Built-In`/Report ID 5 `0xff0c`） | ✅ **P0-1/P0-2/P0-3（v11b）+ P0-4 `p`/`ud` 旋转（v12h）已实机验收**；⏳ 90°/270° 横屏稳态归 M4 |
+| **Sensors Hub P0（M1）** | `package/Sensors/`（`hub/` + `dagu/` + `qcom/`，`scripts/dagu/dagu-sensors.py` → `libDaguSensors.a`） | `dagu-sensors=15`：霍尔 GPIO 110/121（NORTH，`pull=3`）→ `IOPMrootDomain` Clamshell + `DaguBacklight`；双 TI BQ27Z561（SE0 `0x980000` / SE13 `0xa94000`，1S2P 合成）→ PM8150B SID 2 `qpnp-smb5` → `IOPMPowerSource`；**合成 Motion HID** 3 台独立 `IOHIDDevice`（`SPU`/`Built-In`/Report ID 5 `0xff0c`） | ✅ **P0-1/P0-2/P0-3（v11b）+ P0-4 `p`/`ud` 旋转（v12h）已实机验收**；90°/270° 横屏 2026-12-10 定因（用户态 Metal rotation 拒绝）→ 延后专题 |
 
 > **内存现状（2026-12-08，v12h 实测）**：`board.toml:158 owned_memory_size = 0x180000000` = **6 GiB**（`dram_size` 仍 7 GiB，`dts/dagu.dts` 不动）；真机 `vm_page_bootstrap: 1510324 free + 62540 wired = 1,572,864 页 = 精确 6.0 GiB`，桌面 `free: 2159M`（`act: 771M`、`wire: 845M`）。**4 KiB bootstrap 16 页是精确硬上限**，再往上需要更大的 bootstrap 页表，不能只改数字 —— 细节见 [`hardware.md`](hardware.md)。
 
-> **当前最高焦点**：**M4 Display/GPU 进阶优化**（用 M0 Trace/仪表盘定因，落地零拷贝显示与 GPU 异步 Submit/真中断/页表隔离；同时回归 90°/270° 横屏稳态）。**M3 USB Phase 2 的 L1 已于 2026-12-09 真正达成并收口于 `v50`**：macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备（`pymobiledevice3` 识别/配对/`syslog live`/`afc`/`crash ls` 全通，1 MiB `afc` 双向逐字节一致，免 TWRP），详见 [`modules/usb/status.md`](../modules/usb/status.md)；M2 Audio 已于 `v18d`/`v18e` 全部收口（[`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
-> **M4 前置专项（当前焦点的一部分）—— 90°/270° 横屏稳态**：M1 P0-4 已把合成 Motion HID 打通（`p` 竖屏 / `ud` 倒立实机流畅），`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 用户态取证优先，**M3 达成后已有现成手段**：`pymobiledevice3 syslog live` + `usb.procs`/`usb.thr`/`usb.mach`（TWRP 拉 Data 卷只作兜底）。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
+> **当前最高焦点**：**M4 Display/GPU 进阶优化**——**M4-A1（`v51`）已实机验收**（`vsync=60` 刷新属性门控 + 250 ms idle watch，`backboardd` 空闲 CPU `31.3%`→`9.6%`，提交 `84d88f1`）；主线续排 **M4-A2 `dpu-scanout=2` 零拷贝直扫 → M4-B EPSS 调频 → M4-C GPU M6 真中断**。**M3 USB Phase 2 的 L1 已于 2026-12-09 达成并收口于 `v50`**（`pymobiledevice3` 识别/配对/`syslog live`/`afc`/`crash ls` 全通，免 TWRP，详见 [`modules/usb/status.md`](../modules/usb/status.md)）；M2 Audio 已于 `v18d`/`v18e` 全部收口（[`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
+> **90°/270° 横屏（M1 P0-4 移交；2026-12-10 定因，专题延后）**：`p` 竖屏 / `ud` 倒立已可用；`ll`/`lr` 能触发 iPadOS 旋转（`SpringBoard` `0.09 s` 完成 `SBRotateScenesWorkspaceTransaction`），但画面仍为竖屏。真因是**用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture**（`NativeBridgeMetalFrontend.mm:6269-6295` → `bridge/NativeMetalTexture.rs:73-75`），`backboardd` 连 `[740×1600]`/`[2560×1600]` BGRA framebuffer 都 `Failed to allocate`，内核 `gpu bo` verbose 证其对 `[2560×1600]` 零 `BoAlloc`/`BoImport`；`NativeLegacyDisplay.cpp:1939-1953` 亦只接受未变换 `1600×2560`（`options==0`）⇒ **不是 UI-session stall，也无需 stackshot**。参照机 `gts7xlwifi` 同样只做到竖屏。**用户拍板：横屏需在用户态实现旋转渲染目标，作为独立专题延后**；取证见 [`modules/display/notes.md`](../modules/display/notes.md) §2.3，事实见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4.2。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
-> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ ~~M3 USB Phase 2~~（✅ **L1 达成 2026-12-09 并收口于 `v50`**：`pymobiledevice3` 识别/配对/`syslog live`/`afc` 1 MiB 双向逐字节一致/`crash ls` 407 条，详见 [`modules/usb/status.md`](../modules/usb/status.md)）→ **当前：M4 Display/GPU 进阶优化** → M5 Wireless 与扩展外设，逐个推进。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏延后专题）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ ~~M3 USB Phase 2~~（✅ **L1 达成 2026-12-09 并收口于 `v50`**，详见 [`modules/usb/status.md`](../modules/usb/status.md)）→ **当前：M4 Display/GPU 进阶优化**（**M4-A1 `v51` ✅** → M4-A2 `dpu-scanout=2` → M4-B EPSS 调频 → M4-C GPU M6 真中断）→ M5 Wireless 与扩展外设，逐个推进。
 
 ---
 
@@ -119,7 +119,7 @@ flowchart LR
   2. **`dagu/`（板级外挂采集，纯 C/C++）**：
      - 霍尔翻盖 ×2（AP TLMM GPIO 110 / 121，15 ms 去抖）+ `DaguHallCore.h` ✅；
      - 电量计 **TI BQ27Z561 ×2**（AP I2C `0x55` ×2，复用 `GeniI2c`：master SE13 `i2c@a94000`、slave SE0 `i2c@980000`）+ `DaguFuelGaugeCore.h` ✅；
-     - 合成重力源（`DaguMotionCore.h`：`p`/`ll`/`lr`/`ud` 四向重力矢量 + `raw X Y Z` 标定）✅ v12h（`p`/`ud` 实机旋转流畅；`ll`/`lr` 稳态待 M4）。
+     - 合成重力源（`DaguMotionCore.h`：`p`/`ll`/`lr`/`ud` 四向重力矢量 + `raw X Y Z` 标定）✅ v12h（`p`/`ud` 实机旋转流畅；`ll`/`lr` 画面旋转需用户态 `AdrenoMetal` 旋转渲染目标，2026-12-10 定因）。
   3. **`qcom/`（SoC / PMIC 片上采集，纯 C/C++）**：
      - 充电状态 `qpnp-smb5`（PM8150B **SID 2** SPMI observer，`chgr=30 dcdc=31 usbin=33`）+ `DaguPmicPowerCore.h` ✅；
      - 温度采集（SoC TSENS `0xc222000` / `0xc223000` + PMIC ADC5，供监控与热保护使用）⏳ P2-1。
@@ -127,7 +127,7 @@ flowchart LR
 - **大致流程**：`P0-1` Hub 骨架与构建接入 ✅ → `P0-2` 霍尔翻盖熄屏/亮屏 ✅ → `P0-3` BQ27Z561 + SMB5 真实电量/充电态 ✅ → `P0-4` 合成 Motion HID ✅（`p`/`ud` 实机；`ll`/`lr` 稳态转 M4）→ `P2-1` TSENS/ADC 温度并入监控 → `P1-0` SLPI 止损探针（拉取 `slpi.mdt` 与 `sensors/config/*.json` 验 PAS `0x0c` 鉴权）→ 通过则展开 `P1-1..P1-3` 接入真实 IMU/ALS，失败则止损保留合成横屏。
 - **前置依赖与验收里程碑**：
   - 依赖：复用已有 `GeniI2c`、SPMI observer 与 `DaguHidInput` 骨架；温度/电量监控消费端对接 M0。
-  - 验收：① ✅ **P0-1/P0-2/P0-3 已达成（v11b 真机验收）**：合盖熄屏/背光联动 OK、状态栏真实百分比与充电图标 OK、`sensor.status` 电量/充电/hall 三项实证；② ✅ **P0-4 部分达成（v12h）**：`p` 竖屏与 `ud` 倒立竖屏实机旋转流畅可交互；⏳ 90°/270° 横屏稳态未达成（UI-session stall，归 M4）；③ P1-0 产出明确可复核结论（SLPI 能否被 TZ 鉴权拉起并公告服务 400）。
+  - 验收：① ✅ **P0-1/P0-2/P0-3 已达成（v11b 真机验收）**：合盖熄屏/背光联动 OK、状态栏真实百分比与充电图标 OK、`sensor.status` 电量/充电/hall 三项实证；② ✅ **P0-4 部分达成（v12h）**：`p` 竖屏与 `ud` 倒立竖屏实机旋转流畅可交互；90°/270° 横屏 2026-12-10 定因为用户态 Metal rotation 拒绝（非内核）⇒ 延后专题；③ P1-0 产出明确可复核结论（SLPI 能否被 TZ 鉴权拉起并公告服务 400）。
 
 #### M1 实施进展（2026-12-07，v11b 真机验收）
 
@@ -157,7 +157,7 @@ flowchart LR
 - **上报面**：3 台独立 `IOHIDDevice`（Accel / Gyro / Orientation），`Transport="SPU"`、`Built-In=true`；Accel/Gyro 用 `Unit Exponent -3` 的 int16（mg / mrad）+ 双对 `DeviceUsagePairs`；Orientation 用 **10 字节原生 Report ID 5**（`0xff0c/{0x64..0x6a}`）+ `0xff00/0x23` Physical collection + `0xff15/0x02` 64 bit 字段，由事件驱动发送。
 - **交互**：开机默认 `p`（竖屏）；`sensor.orient <p|ll|lr|ud|raw X Y Z>` 切向/标定；`sensor.motion <on|off|ts 0|1|2>` 控开关与时间戳注入；`sensors_motion_test.cpp` 173 CHECK，三套 host 单测全绿。
 - **实机**：`p`（0°）与 `ud`（180°）旋转流畅、可正常交互。
-- **⚠️ 勘误（推翻旧假设）**：`gts7xlwifi` **并未实现可用 90°/270° 横屏**（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）。dagu 在 `ll`/`lr` 能触发 iPadOS 旋转（`ll→p` 可见横屏过渡帧），但 90°/270° 稳态进入 UI-session stall（内核槽 178 `swap_submit` / 槽 347 / `validateSwap` / `surface_fallback` / `A650BoArena` 均已零报错）⇒ 横屏归 M4，先做 userspace 取证。
+- **⚠️ 勘误（推翻旧假设）**：`gts7xlwifi` **并未实现可用 90°/270° 横屏**（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）。dagu 在 `ll`/`lr` 能触发 iPadOS 旋转（可见横屏过渡帧），旧记录把 90°/270° 稳态不转记为「UI-session stall」——**2026-12-10 已订正**：真因是用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture，`backboardd` `[2560×1600]` framebuffer `Failed to allocate`，内核侧本就零报错 ⇒ 横屏归 M4 且需用户态旋转渲染目标，延后专题。
 
 ---
 
@@ -220,7 +220,7 @@ flowchart LR
 
 ---
 
-### M4：Display & GPU 进阶优化（含 GPU M5–M7 性能项）
+### M4：Display & GPU 进阶优化（M4-A1 ✅ `v51`；含 GPU M5–M7 性能项）
 
 > GPU 详细缺陷表与里程碑见 [`package/Adreno650/PLAN.md`](../../package/Adreno650/PLAN.md)；Display 历史遗留项见 [`modules/display/status.md`](../modules/display/status.md)。
 
@@ -229,9 +229,10 @@ flowchart LR
 - **子模块拆分**：
   1. **瓶颈定因（数据先行）**：利用 M0 `DebugUtil` Trace 与监控仪表盘，拆解每帧在 GPU Submit/Fence、CPU copy（16 MiB/帧）、swap 队列与内存回收上的真实耗时分布。
   2. **Display 管线减拷贝与收尾**：
+     - **M4-A1（`v51`）✅ 已实机验收**：`vsync=60` 刷新属性门控 + 250 ms idle watch（`patches/dagu-display-vsync60.patch` 由 `scripts/dagu/dagu-gop-display.py` 应用）；`backboardd` 空闲 CPU `31.3%`→`9.6%`，`ll` 不再 25 s 卡死；提交 `84d88f1`，镜像 `gen/img/boot-v51-display-vsync60-20261210.img`（SHA-256 `b437eae0…56e3970`）；
      - 评估并验证 DPU 零拷贝直扫（`dpu-scanout=2`）或 GPU 侧帧缓冲路径（`fb-gpu=1`），消除全屏 16 MiB CPU 拷贝开销；
      - 回归 Display 暂停期留项：用真实 `installDefaultSurface` 替换 slot 242 stub、复查 `vsync notify` 与 `IOMFBDisplayRefresh`；原厂 VSYNC 绑定已于 v12h 落地（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`），后续只需回归不再动桩；
-     - **90°/270° 横屏稳态（M1 P0-4 移交）**：`sensor.orient ll|lr` 已能触发 iPadOS 旋转，但稳态 UI-session stall；内核槽 178 `swap_submit`、槽 347、`validateSwap`、`surface_fallback`、`A650BoArena` 均已零报错 ⇒ 先 TWRP 拉 Data 卷做 userspace stackshot 定位，再决定是否动扫描器旋转/DPU。
+     - **90°/270° 横屏（M1 P0-4 移交；2026-12-10 定因，专题延后）**：`sensor.orient ll|lr` 能触发旋转与 `SBRotateScenesWorkspaceTransaction`（`0.09 s`），但画面不转——用户态 `AdrenoMetal` 对 `rotation != 0` 的 texture 硬拒（`bridge/NativeMetalTexture.rs:73-75`），`backboardd` `[2560×1600]` framebuffer `Failed to allocate` 且零 `BoAlloc`/`BoImport` ⇒ **需在用户态实现旋转渲染目标**（动扫描器旋转/DPU 无效）。用户拍板延后，先做主线性能项。
   3. **GPU M5–M6 核心能力升级**：
      - **M5**：异步 `Submit`（Job 表 + 完成队列 + 超时恢复）、每进程 GPU 页表隔离（GAP-22）、cache 维护、`GetSurfaceGen`(20)；
      - **M6**：接入 GIC 真中断（`kgsl_3d0_irq` SPI 300 ⇒ INTID 332，复用内核 `armcpu_spi_attach`），去掉轮询降低 CPU 占用。

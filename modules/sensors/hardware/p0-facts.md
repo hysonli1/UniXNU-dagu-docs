@@ -1,6 +1,6 @@
 # M1 P0 硬件与 21H461 ABI 精核事实（S0）
 
-> 状态：**S0 取证完成（2026-12-07）；P0-1..P0-3 已 v11b 验收、P0-4 合成 Motion HID 已 v12h 实机落地（`p`/`ud` 旋转通过），本文件对应事实已按实机回读标 ✅ 实测；90°/270° 横屏稳态未闭环（§4.2）**。本文件只记硬件/ABI 事实与实现抓手，不记进度与计划（进度见 [`../design.md`](../design.md)、[`../../../knowledge/dagu-roadmap.md`](../../../knowledge/dagu-roadmap.md) §M1）。
+> 状态：**S0 取证完成（2026-12-07）；P0-1..P0-3 已 v11b 验收、P0-4 合成 Motion HID 已 v12h 实机落地（`p`/`ud` 旋转通过），本文件对应事实已按实机回读标 ✅ 实测；90°/270° 横屏已定因为用户态 Metal rotation 拒绝（§4.2），非内核问题**。本文件只记硬件/ABI 事实与实现抓手，不记进度与计划（进度见 [`../design.md`](../design.md)、[`../../../knowledge/dagu-roadmap.md`](../../../knowledge/dagu-roadmap.md) §M1）。
 >
 > 记号：**✅** = 本仓内可复核（给出行号/符号偏移，任何人能重跑）；**📄** = 来自 Android 下游内核源码行号（源码不在本仓，需按行号回查）；**⚠️** = 推断；**❓** = 未确认，真机再判。
 >
@@ -184,7 +184,7 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 
 ---
 
-## 4. 合成 Motion HID（P0-4；✅ v12h 已实机落地 `p`/`ud`，90°/270° 稳态未闭环）
+## 4. 合成 Motion HID（P0-4；✅ v12h 已实机落地 `p`/`ud`；90°/270° 拒因 2026-12-10 已钉死，见 §4.2）
 
 ### 4.1 21H461 的 kext/prelink 事实
 
@@ -206,13 +206,14 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 - 开机默认 `p`（竖屏），`sensor.orient <p|ll|lr|ud|raw X Y Z>` 与 `sensor.motion <on|off|ts 0|1|2>` 实机可切；
 - **`p`（0°）与 `ud`（180°）旋转流畅、可交互**——说明重力矢量链路与 iPadOS 旋转消费者已打通。
 
-**⏳ 未成立：90°/270° 横屏稳态**
-- `ll`/`lr` **能触发**旋转（可见 `ll→p` 横屏过渡帧、设置页滚动条按横屏布局响应），但 90°/270° 稳态进入用户态/显示 UI-session stall；
-- 内核侧已 100% 排清：槽 178 `swap_submit`（`0xfffffff00578f224`）、槽 347（`0xfffffff0057941f8`）、槽 296 `validateSwap`（`0xfffffff005795bb4`）、`surface_fallback`、`A650BoArena` 全程零报错 ⇒ 不是内核提交/映射问题；
-- 下一步取证：TWRP 拉 Data 卷 `stacks+*.ips`（方法见 [`../../display/notes.md`](../../display/notes.md) §4），定位 userspace stall 在哪一步；必要时再评估扫描器旋转/DPU 方案（M4）。
+**⏳ 未成立：90°/270° 横屏——拒因已钉死（2026-12-10，`v51`）**
+- `ll`/`lr` **能触发**旋转（`SBRotateScenesWorkspaceTransaction` 在 **`0.09 s`** 内完成），但画面仍竖屏；内核侧（槽 178 `swap_submit` `0xfffffff00578f224`、槽 347 `0xfffffff0057941f8`、槽 296 `validateSwap` `0xfffffff005795bb4`、`surface_fallback`、`A650BoArena`）**一直零报错** ⇒ 不是内核提交/映射问题，也不是 UI-session stall；
+- 实机未缓冲 syslog（`PYTHONUNBUFFERED=1`）给出明确拒绝：`backboardd{QuartzCore}[58] <ERROR>: Failed to allocate [740 x 1600] BGRA framebuffer MTLPixelFormatBGRA8Unorm` 与连续 `Failed to allocate [2560 x 1600] ...`；内核 `gpu bo` verbose 证 `pid=58 (backboardd)` 对 `[2560×1600]` 零 `BoAlloc`/`BoImport` ⇒ 请求根本没进内核；
+- 用户态拒绝点：`NativeBridgeMetalFrontend.mm:6269-6295` 读 `MTLTextureDescriptor.rotation` → `bridge/NativeMetalTexture.rs:73-75` `if self.rotation != 0 { return Err("texture rotation needs the consumer's coordinate transform") }`（已对打包的 `NativeAdrenoMetal` 二进制 `strings` 确认编入）；`NativeLegacyDisplay.cpp:1939-1953` 也只接受未变换 `1600×2560`（`options==0`）；
+- ⇒ 90°/270° 需在**用户态 `AdrenoMetal` 实现旋转渲染目标**（或补 consumer 侧坐标变换），与扫描器/DPU/swap 无关。用户已拍板主线性能优先（M4-A2 `dpu-scanout=2` → M4-B EPSS 调频 → M4-C GPU M6 真中断），横屏专题延后。取证方法见 [`../../display/notes.md`](../../display/notes.md) §2.3。
 
 **⚠️ 勘误（旧假设作废）**
-- 旧记录写"`gts7xlwifi` 同 SoC 同 21H461 已实证横屏"——**错**。`UniXNU-gts7xlwifi/README.md:24,29` 原文："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait" ⇒ 参考机**同样只做到竖屏**，dagu 并未比它落后；不要再按"参考机已通"排优先级。
+- 旧记录写"`gts7xlwifi` 同 SoC 同 21H461 已实证横屏"——**错**。`UniXNU-gts7xlwifi/README.md:24,29` 原文："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait" ⇒ 参考机**同样只做到竖屏**，dagu 并未比它落后；不要再按"参考机已通"排优先级。另：旧「90°/270° 稳态 = UI-session stall」结论也已作废（2026-12-10 定因为用户态 Metal rotation 拒绝，见 §4.2）。
 - `0xff15/1` vs `/2` 的 A/B（旧 §5 U2）已有答案：**报告内嵌 `0xff15/0x02` 可行**，`ts` 三档实机切换无事件风暴。
 
 ---
@@ -227,7 +228,7 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 | U4 | SPMI 位定义（`0x210:0x06` 状态编码、APSD 结果码） | 已实测基础非快充插入态：`st=3`（充电中）、`apsd=17/1`、`path=149`、`jei=0`、`flt=0`；**9 V/12 V PD 诱骗与 APSD 各结果码仍未逐字节 dump** |
 | U5 | GPIO 110 的 NFC 共存是否影响 NFC 功能（XNU 现在不跑 NFC，但别配 OE） | 配置后读回 `CTL`：OE 必须为 0、pull 必须为 up；v11b 实测 110/121 均已置 `pull=3` + OE=0 且翻盖检测正常（❓ 对 NFC 本体影响未验证，XNU 当前不跑 NFC） |
 | U6 | `perr=4`：`DaguButtons`（10 ms）与 `DaguPmicPower`（2 s）并发访问 SPMI v5 observer 未共锁 | ✅ v11b 实测 650 s 内偶发 4 次读错、`ferr=0`、UI 无感知；加一把共享轻量锁后应归零（判据：长跑 `perr=0`） |
-| U7 | **90°/270° 横屏稳态 UI-session stall**（`ll`/`lr` 已能触发旋转） | 内核侧零报错（槽 178/347/296/`surface_fallback`/`A650BoArena`）⇒ 需 userspace 证据：TWRP 拉 Data 卷 `stacks+*.ips`，看 `backboardd`/`WindowServer` 卡在哪一步 |
+| U7 | **90°/270° 横屏**（`ll`/`lr` 已能触发旋转、画面不转） | ✅ **已定因（2026-12-10，`v51`）**：不是 UI-session stall——用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture（`bridge/NativeMetalTexture.rs:73-75`），`backboardd` `[2560×1600]` framebuffer `Failed to allocate` 且零 `BoAlloc`/`BoImport`；待办转为「在用户态实现旋转渲染目标」（专题延后），不再需 stackshot |
 
 ---
 
@@ -244,8 +245,9 @@ PPID 编码 = `(SID << 8) | (外设字节地址 >> 8)`（先例 `package/Buttons
 | 双 BQ / SMB5 采集 | `package/Sensors/dagu/DaguFuelGauge.*`、`package/Sensors/qcom/DaguPmicPower.*` | ✅ 已落地并 **v11b 实机验收**（`on=0x3 soc=94% 4298mV 1135mA avg=1130mA 28.6C 8364mAh/8857mAh cc=390`；`usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0`） |
 | `IOPMPowerSource` 上报 | `package/Sensors/hub/DaguPowerSource.cpp` | ✅ 已落地并 **v11b 实机验收**（`Kext __kernel__ registered class DaguPowerSource.`；状态栏电量与充电图标正常；注册走正常 `__mod_init_func`，§3.4） |
 | Hub 分发 / 轮询 / 门控 | `package/Sensors/hub/DaguSensorHub.*`、`DaguSensorHubProbe.cpp` | ✅ 已落地（v11b `dagu-sensors=7`、`polls=52641 ferr=0 perr=4 ps=1`；v12h 起 `=15` 含 Motion） |
-| 合成 Motion HID | `package/Sensors/hub/DaguSensorHid.{h,cpp}`、`package/Sensors/hub/DaguMotionCore.h` | ✅ **v12h 实机验收**（3 台 `SPU`/`Built-In` 设备、Report ID 5、`p`/`ud` 旋转通过）；⏳ 90°/270° 稳态见 §5 U7 |
+| 合成 Motion HID | `package/Sensors/hub/DaguSensorHid.{h,cpp}`、`package/Sensors/hub/DaguMotionCore.h` | ✅ **v12h 实机验收**（3 台 `SPU`/`Built-In` 设备、Report ID 5、`p`/`ud` 旋转通过）；90°/270° 拒因见 §5 U7（用户态 Metal rotation，专题延后） |
 | Motion 主机单测 | `package/Sensors/tests/sensors_motion_test.cpp`（+ `run-host-tests.sh`） | ✅ 173 CHECK 全过；`DaguMotionCore.h` 纯头实现，四向重力与 10 字节布局可直接在 host 断言 |
 
-> **验收基线（2026-12-08，v12h）**：`gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`，`dagu-sensors=15`，`kernel_args` 611 B，410+ s 零报错（6 GiB 内存 + Motion + Display VSYNC 绑定同镜像）。
+> **当前引导基线（2026-12-10，v51）**：`gen/img/boot-v51-display-vsync60-20261210.img`（`169,926,656 B`，SHA-256 `b437eae0…56e3970`）——`vsync=60` 刷新属性门控 + 250 ms idle watch，`backboardd` 空闲 CPU `31.3%`→`9.6%`；本文件 §4.2 的横屏取证即在该镜像上完成。
+> **上一验收基线（2026-12-08，v12h）**：`gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`，`dagu-sensors=15`，`kernel_args` 611 B，415 s 零报错（6 GiB 内存 + Motion + Display VSYNC 绑定同镜像）。
 > 上一基线 v11b（P0-1..P0-3，`dagu-sensors=7`，650 s 零回归，`perr=4`）仍可作为回退参照。
