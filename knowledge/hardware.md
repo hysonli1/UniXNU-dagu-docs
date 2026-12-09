@@ -75,7 +75,7 @@
 
 ## USB / PCIe / Wi-Fi / BT / 音频 / 电源
 
-- 本清单**不含** USB / PCIe / Wi-Fi / BT 控制器节点 ⇒ 这些子系统的地址与 IRQ 待验证；唯一相关是互连 TBU `anoc_1_pcie_tbu@151a1000`（`0x151a1000+0x1000`，状态口 `0x15182238+0x8`）— 来源 `旧 HW-INVENTORY:412（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
+- 本清单**不含** USB / PCIe / Wi-Fi / BT 控制器节点 ⇒ 这些子系统的地址与 IRQ 待验证；唯一相关是互连 TBU `anoc_1_pcie_tbu@151a1000`（`0x151a1000+0x1000`，状态口 `0x15182238+0x8`）— 来源 `旧 HW-INVENTORY:412（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`。**M5 S0 已补 Wi-Fi/BT 控制器事实（见下节「M5 外设（S0 取证）」），USB 控制器仍待验证。**
 - Wi-Fi/IPA 只留了固件与 SMMU 线索：`pil_wlan_fw_region@86700000+0x100000`；IPA 在 `ipa@1e00000`，其 4 个 CB `ipa_smmu_ap/wlan/uc/11ad` = `iommus <0x47 0x5c0..0x5c3 0x0>` — 来源 `旧 HW-INVENTORY:359（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
 - 音频 Codec = **WCD938x**；`bolero-cdc` 下 `tx-macro@3220000`（`tx_swr_master`，`qcom,swr-mstr`，`swr_master_irq/swr_wake_irq`）、`rx-macro@3200000`（IRQ SPI `0x12a`）、`wsa-macro@3240000`（IRQ SPI `0xca`）— 来源 `旧 HW-INVENTORY:1309（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
 - SoundWire 从设备：`wcd938x-tx-slave` reg `0xd01170223`、`wcd938x-rx-slave` reg `0xd01170224`；WSA881x 四个 `@20170211/12/21170213/14` — 来源 `旧 HW-INVENTORY:1317（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
@@ -84,10 +84,19 @@
 - FDT 里唯一的固件名是 `CAMERA_ICP.elf`（`/soc/qcom,a5@ac00000` 的 `fw_name`）⇒ GPU/视频/音频固件名不在 DT 里 — 来源 `旧 HW-INVENTORY:1954（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
 - 电源/充电在小米开源仓 `dagu-s-oss` 有专属驱动可作寄存器参考：`bq27z561_fg_dagu.c`、`qpnp-smb5-dagu.c`、`smb5-lib-dagu.c`、`bq2597x_charger_dagu.c`、`pd_policy_manager_dagu.c`、`drivers/usb_dagu/`（USBC 只有这条路，DT 无节点）— 来源 `旧 HW-INVENTORY:137（已删，可用 tools/forensics/fdt_inventory.py 从 stock.fdt 重建）`
 
+## M5 外设（S0 取证，2026-12-10）
+
+> 来源：厂商 `dagu-sm8250.dtsi` + 本仓 `dts/dagu.dts` + 平板 `/vendor/firmware_mnt/image/` 固件清单核对。只记 M5 立项前的硬件事实，驱动设计见 `modules/` 对应模块。
+
+- **Nanosic NS803 磁吸键盘盖**：挂在 GENI I2C **SE2**（`0x988000`），7-bit 地址 **`0x4c`**；**无固件依赖**（HID 报文直接走 I2C 往返），可复用现有 `GeniI2c` + `DaguHidInput` 上报键盘/触控板 ⇒ **推荐作为 M5 首站**（链路最短、风险最低）。
+- **QCA6390 Bluetooth**：走 GENI UART **SE5**（`0x994000`；FDT IRQ **SPI 606**、GPIO **12–15**、reset GPIO **21**、sw-ctrl GPIO **124**）；固件不在 AP 分区，需从平板 `/vendor/firmware_mnt/image/` 提取 `qca/*`（否则控制器停在 ROM 下载态）。
+- **QCA6390 Wi-Fi**：`cnss-qca6390` + **PCIe0** 链路；依赖 `pil_wlan_fw_region@86700000`（no-map，1 MiB）、`amss.bin`、`m3.bin` 与**板级专属 BDF `bd_l81a.elf`**（`bd_l81a` 即本机 L81A 板型代号，通用 BDF 会因校准/电源表不匹配失败）。⚠️ 本仓 `dts/dagu.dts:44-57` 仍误写 `wcn6855`，**待修正为 QCA6390**（只影响节点描述与后续驱动匹配，不阻塞当前 bring-up）。
+- **AW8697 线性马达**：厂商 `dagu-sm8250.dtsi` 对该节点显式 `status = "disabled"`，本机**无该芯片**（无 I2C 应答 / 无振动反馈）⇒ 从 M5 清单**标为不存在并移除**，不要再为它做 S0 探针。
+
 ## 未覆盖章节（原文没有，别在这里找）
 
 - **CPU 拓扑 / GIC / armv8 timer**：清单按子系统筛选，未收录 `/cpus`、`interrupt-controller@17…`、`timer` ⇒ 待验证（回查 `inputs/stock.fdt`）。
-- **USB / PCIe / Wi-Fi / BT 控制器节点**：同样未收录（只有互连侧 `anoc_1_pcie_tbu` 与 IPA SMMU 线索）⇒ 待验证。
+- **USB 控制器节点**：仍未收录（只有互连侧 `anoc_1_pcie_tbu` 与 IPA SMMU 线索）⇒ 待验证；Wi-Fi/BT 控制器事实已于 2026-12-10 M5 S0 取证补齐（见「M5 外设（S0 取证）」）。
 - **KTZ8866 亮度编码与上限**：FDT 只有节点，`max_level` 在 vendor dtsi；已知只有 `max_brightness=2047` ⇒ 待验证。
 - **Himax 实际 SPI 频率 / `spi-cpha` / 是否需固件**：FDT 的 `himax_ts@0` 只有 compatible 与两个 GPIO ⇒ 待验证。
 - **ADSP/CDSP/SLPI 固件名与 GLINK/QRTR/IPCC 拓扑**：本清单只到预留区级别，未列固件名 ⇒ 待验证。
