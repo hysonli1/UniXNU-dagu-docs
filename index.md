@@ -2,9 +2,15 @@
 
 更新：2026-12-10
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
-**焦点（2026-12-10）：M4 Display/GPU 进阶优化 —— M4-A1（`v51`）已实机验收并本地提交（`84d88f1`）。** 一句话概括：**`vsync=60` 刷新属性门控修复 + 250 ms idle watch**——两处 refresh 属性原实现都只认 `hz>60`，60 Hz 面板既不发布 `IOMFBDisplayRefresh` 也不填 refresh 属性，render server 只能走自己的 1/60 s 心跳、idle 后 vsync 客户端永不 arm。改动 `patches/dagu-display-vsync60.patch`（102 行）+ `scripts/dagu/dagu-gop-display.py` + `patches/README.md`；镜像 `gen/img/boot-v51-display-vsync60-20261210.img`（`169,926,656 B`，SHA-256 `b437eae08dc2586dfce9740b0de0643d89e117088db801d1b9bc9110b56e3970`，含 Audio HAL + lockdownd `cc=7` + Metal 插件）。实机收益：`backboardd` 空闲 CPU **`31.3%` → `9.6%`**；`sensor.orient ll` 不再触发 25 s 卡死与 `long update sync wait : 58:989fa1e5`，`SpringBoard` 在 **`0.09 s`** 内完成 `SBRotateScenesWorkspaceTransaction`。
+**焦点（2026-12-10）：M4 Display/GPU 进阶优化 —— M4-A2（`v52`）零拷贝直扫已实机一次验收并本地提交（`5463893`）。** 一句话概括：**`dpu-scanout=2` 让 DPU 直接扫合成器的 IOSurface**（走 display bank 的 stage 1 窗口），不再每帧把 16 MiB 全屏 CPU 拷贝进 boot framebuffer。改动 **12 个文件**（`patches/dagu-display-scanout-kona.patch` 73 行、UFS 侧 `SmmuTakeover.h` 的 `planDpuSmmu()` + `NativeUfs.cpp` 的 `dpuAttachFresh()` 兜底、`package/Adreno650/service/A650Publish.cpp` 的 fence 强符号、零拷贝控制台自动释放 3 行补齐）；镜像 `gen/img/boot-v52-dpu-scanout-20261210.img`（`169,926,656 B`，SHA-256 `8cec362bba31df060ef3c6544d93a3858cf334da935f090650fa8d5d59359cd6`，含 Metal 插件 + Audio HAL + lockdownd `cc=7`）。
+- ✅ **三代实机对比（同一台机、同一份 `stats` 只读快照）**：单帧 CPU 拷贝 **`23.3–28.7 ms`（`v50`）→ `23.1–24.2 ms`（`v51`）→ `0 µs`（`v52`）**；`backboardd` 空闲 CPU **`31.3%` → `9.6%` → `1.46%`**（5 s 仅 73 ms）；`disp_dir`（display 自己管子实际取帧数）`88→162→210` 与 `disp_ret` **1:1 同步增长**，证明在屏画面确实由 DPU 直扫、而非残留 boot framebuffer。
+- ✅ **SM8250-AC DPU 拓扑与 SMMU 实机定论**：`DAGU-DPU: ready state=0x80000004 vig0=(sz=a000320 xy=0 addr=9c000000 str=1900) vig1=(sz=a000320 xy=320 addr=9c000000 str=1900) ctl=(l0=1000005 l1=1000028 fl=0)`——双 VIG 各 `800×2560` 共享平面基址 `0x9c000000`，`VIG1.SRC_XY.x = 0x320 (800)`、`stride = 0x1900 (6400 B)`、`CTL0_FLUSH = 0x1018`（hardware clears to 0）。ABL 原生已为 DPU SID `0x0820` 预建**带掩码 `0x402`** 的 SMR 并挂在 `apps_smmu` **bank 4**（旧 `usb.smmu` 只做无掩码精确匹配，故一直不打印）；`NativeUfs` 改掩码匹配后**一次命中 bank 4、零 fault 开启 Stage-1**，`dpuAttachFresh()` 动态建流只作冷启动兜底。
+- ✅ **两个连带缺陷一并根治**：① `ADRENO_STUBS_SOURCE` 弱桩返回 `false` 使显示侧 `gpuWrote()` 每 200 µs 轮询到 5 s 超时（每帧死锁）→ `A650Publish.cpp` 导出真实 `native_adreno_fences`/`_fences_detail`/`native_adreno_surface_fence` 强符号覆盖；② 零拷贝跳过 CPU 拷贝回调导致 `dagu_video_console_active` 恒 1 污染截屏 → 释放移入首次 `accepted` swap，并把 `native_legacy_direct_snapshot()` 接进 `screen.snapshot`（实测 `log.screen 0` 后截图像素完全锐利无撕裂）。
+- ✅ **回归**：`pymobiledevice3 usbmux list` 正常，`audio.survey` 4/4 功放与 ADSP 正常。
+- ➡️ **排期（用户拍板：主线性能优先，横屏专题延后）**：**下一步 M4-B SM8250-AC EPSS CPU 调频（`v53`）→ M4-C GPU M6 真中断**；90°/270° 横屏必须先在**用户态 `AdrenoMetal` 实现旋转渲染目标**（与内核扫描器/swap 无关），继续延后。
+
+上一阶段（2026-12-10 早，已完成留档）：**M4-A1（`v51`）`vsync=60` 刷新属性门控 + 250 ms idle watch**。结论一行概括：两处 refresh 属性原实现都只认 `hz>60`，60 Hz 面板既不发布 `IOMFBDisplayRefresh` 也不填 refresh 属性，render server 只能走自己的 1/60 s 心跳、idle 后 vsync 客户端永不 arm；修在 `patches/dagu-display-vsync60.patch`（102 行）。镜像 `gen/img/boot-v51-display-vsync60-20261210.img`（`169,926,656 B`，SHA-256 `b437eae08dc2586dfce9740b0de0643d89e117088db801d1b9bc9110b56e3970`），本地提交 `84d88f1`。实机收益：`backboardd` 空闲 CPU **`31.3%` → `9.6%`**；`sensor.orient ll` 不再触发 25 s 卡死与 `long update sync wait : 58:989fa1e5`，`SpringBoard` 在 **`0.09 s`** 内完成 `SBRotateScenesWorkspaceTransaction`。
 - ✅ **90°/270° 横屏画面不转的真正根因已钉死（推翻旧的「未知 UI-session stall」表述）**：`ll` 下实机截图逐像素确认仍是竖屏；未缓冲 syslog（`PYTHONUNBUFFERED=1`）直接抓到 `backboardd{QuartzCore}[58] <ERROR>` 连续 `Failed to allocate [740 x 1600] / [2560 x 1600] BGRA framebuffer MTLPixelFormatBGRA8Unorm`，内核 `gpu bo` verbose 证明 `pid=58 (backboardd)` 对 `[2560×1600]` **零 `BoAlloc`/`BoImport`**（压根没进内核）。拒绝点在用户态：`UniXNU/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm:6269-6295` 读 `MTLTextureDescriptor.rotation` → `bridge/NativeMetalTexture.rs:73-75` 直接 `Err("texture rotation needs the consumer's coordinate transform")`（对当前打包的 `NativeAdrenoMetal` 二进制 `strings` 已确认编入）；`NativeLegacyDisplay.cpp:1939-1953` 亦只接受未变换 `1600×2560`（`options==0`）。取证与方法见 [`modules/display/notes.md`](modules/display/notes.md) §2.3。
-- ➡️ **排期（用户拍板：主线性能优先，横屏专题延后）**：90°/270° 必须在**用户态 `AdrenoMetal` 实现旋转渲染目标**，与内核扫描器/swap 无关；主线顺序 **M4-A2 `dpu-scanout=2` 零拷贝直扫 → M4-B EPSS 调频 → M4-C GPU M6 真中断**。
 
 上一阶段（2026-12-09，已完成留档）：**M3 USB Phase 2（L1）达成并收口于 `v50`**。M3 结论一行概括：**macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备使用**（`v50` 镜像 `gen/img/boot-v50-usb-tcpseq32-20261209.img`，`169,926,656 B`，SHA-256 `699b7f7c134cfa9d6ec75c8fcce59ac1999a851ce854dd88b470e13688aaecac`）：`usbmux list` → `21H461 / DAGUDBG01 / USB`，`lockdown info` **1.44 s**（`Activated` / `21H461` / `J120AP`），**`syslog live` 实时设备 userspace 日志（4 s = 1,317 行）**、`afc` **256 KiB / 1 MiB 双向逐字节一致**（1 MiB `pull` 2.24 s）、`crash ls` **407 条真实崩溃目录项**，**免 TWRP**。六层因果链、5 个 XNU 补丁、`usb.*` 命令清单与 v50 验收表见 [`modules/usb/status.md`](modules/usb/status.md)。
 - ✅ **M3 六层因果链全部闭环（2026-12-09；单笔提交 `ca71b5b`，`19 files changed, +10042 −496`，合并原 v19–v49 的 21 笔 + v50 seq32 修复；基线 `81cd218`）**：① ADT `model="iPad7,1iFPGA"` 命中苹果 FPGA 分支跳过 FairPlay（v38）→ ② 按 `AppleUSBDeviceMux` 修正出站帧（`tx_seq` 从 0、`rx_seq` 初值 `0xFFFF`、数据段 ACK `0x10`、magic `FACEFACE`，v43）→ ③ 发布 IOKit `AppleUSBDeviceMux`（门控）+ `IOUSBDeviceInterface`（`USBDeviceFunction=AppleUSBMux`、`IsActive`，v44/v45）→ ④ patch `ask_user_to_trust`（VA `0x100016278` → `mov x0,#0; ret`）并 union-mount 覆盖 `/usr/libexec`（v47/v48）→ ⑤ TrustCache `constraintCategory` 0→**7** 过 AMFI 约束（v49）→ ⑥ 主机改用 `pymobiledevice3`（Apple usbmuxd 的 `SavePairRecord` 要 `PairRecordPath`，libusbmuxd 2.1.1 不发）。阶段标记 `（vNN）` 是该能力首次真机通过点，现全部落在 `ca71b5b` 内。
@@ -70,7 +76,7 @@
 | 官方 UniXNU 流程 | `knowledge/unixnu-official-flow.md` |
 | 环境/工具就绪状态 | `modules/env/status.md` |
 | 真机启动状态/卡点分析 | `modules/bringup/status.md`、`modules/bringup/notes.md` |
-| 显示子系统状态与暂停留项 | `modules/display/status.md`、`modules/display/notes.md` |
+| 显示子系统状态（零拷贝直扫 / 横屏专题 / 证据方法） | `modules/display/status.md`、`modules/display/notes.md` |
 | **GPU 计划与进度** | `../package/Adreno650/PLAN.md` |
 | **GPU 架构与判据** | `../package/Adreno650/ARCHITECTURE.md` |
 | **GPU 硬件/取证参考** | `modules/gpu/`（目录布局见上「焦点」末条） |
@@ -99,7 +105,7 @@
 | `knowledge/scripts-catalog.md` | living | 脚本增删/引用变化 |
 | `modules/env/status.md`、`notes.md` | living / 追加 | 环境状态 |
 | `modules/bringup/status.md`、`notes.md` | living / 追加 | 真机启动状态 |
-| `modules/display/status.md`、`notes.md`、`park.md` | living / 追加 | 显示子系统状态与回归项 |
+| `modules/display/status.md`、`notes.md`、`park.md` | living / 追加 | 显示子系统状态、零拷贝直扫与横屏专题、证据方法（`park.md` 为 2026-12-01 暂停期快照） |
 | `modules/gpu/hardware/*` | living | 硬件事实订正（寄存器/序列/ABI） |
 | `modules/gpu/evidence/*` | 只追加 | 新取证材料（trace/反编译/日志分析） |
 | `modules/gpu/known-facts.md`、`sk-verify.md`、`gpu-audit-master.md`、`irq-design.md` | living | 事实清单、骨架回归判据、审计结论、中断方案 |
