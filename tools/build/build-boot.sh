@@ -96,10 +96,18 @@ if [ "$skip_payload" -eq 0 ]; then
         if [ -n "${GPU_EXTRA_CDHASH:-}" ]; then
             for h in ${GPU_EXTRA_CDHASH}; do extra+=(--extra-cdhash "$h"); done
         fi
+        # GPU_TC_CATEGORY: per-CDHash constraintCategory overrides, "cdhash:value" space separated
+        # (TrustCacheEntry2_t byte 22; AMFI evaluates one launch-constraint template per category).
+        # Empty means the historic 0 for every extra CDHash.
+        category=()
+        if [ -n "${GPU_TC_CATEGORY:-}" ]; then
+            for c in ${GPU_TC_CATEGORY}; do category+=(--entry-constraint-category "$c"); done
+        fi
         python3 "$ROOT/scripts/dagu/build-dagu-owner-trust.py" \
             --bundle "$BUNDLE" \
             --trust "$UNIXNU/build/adreno-metal-plugin/trust.json" \
             ${extra[@]+"${extra[@]}"} \
+            ${category[@]+"${category[@]}"} \
             "$OWNER_BUNDLE"
         BUNDLE="$OWNER_BUNDLE"
         echo "== payload carries GPU addon: $GPU_ADDON =="
