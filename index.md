@@ -1,9 +1,15 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-12-08
+更新：2026-12-09
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 
-**焦点（2026-12-08）：M3 USB Phase 2 启动 —— M2 Audio 已全部收口。** M2 结论一行概括：**Phase A–E 全部真机验收通过**（`v13` 4× CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz、`v16c` CoreAudio HAL 系统出声、`v18d`/`v18e` 内置麦克风录音与真全双工）。**M3 目标：原生 USB 设备端 → `usbmuxd`/`pymobiledevice3`：实时 userspace syslog、崩溃报告、文件传输，免 TWRP。**
+**焦点（2026-12-09）：M3 USB Phase 2（L1）已达成 —— 焦点切向 M4 Display/GPU 进阶优化。** M3 结论一行概括：**macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备使用**（`v50` 镜像 `gen/img/boot-v50-usb-tcpseq32-20261209.img`，`169,926,656 B`，SHA-256 `699b7f7c134cfa9d6ec75c8fcce59ac1999a851ce854dd88b470e13688aaecac`）：`usbmux list` → `21H461 / DAGUDBG01 / USB`，`lockdown info` **1.44 s**（`Activated` / `21H461` / `J120AP`），**`syslog live` 实时设备 userspace 日志（4 s = 1,317 行）**、`afc` **256 KiB / 1 MiB 双向逐字节一致**（1 MiB `pull` 2.24 s）、`crash ls` **407 条真实崩溃目录项**，**免 TWRP**。六层因果链、5 个 XNU 补丁、`usb.*` 命令清单与 v50 验收表见 [`modules/usb/status.md`](modules/usb/status.md)。
+- ✅ **M3 六层因果链全部闭环（2026-12-09；单笔提交 `ca71b5b`，`19 files changed, +10042 −496`，合并原 v19–v49 的 21 笔 + v50 seq32 修复；基线 `81cd218`）**：① ADT `model="iPad7,1iFPGA"` 命中苹果 FPGA 分支跳过 FairPlay（v38）→ ② 按 `AppleUSBDeviceMux` 修正出站帧（`tx_seq` 从 0、`rx_seq` 初值 `0xFFFF`、数据段 ACK `0x10`、magic `FACEFACE`，v43）→ ③ 发布 IOKit `AppleUSBDeviceMux`（门控）+ `IOUSBDeviceInterface`（`USBDeviceFunction=AppleUSBMux`、`IsActive`，v44/v45）→ ④ patch `ask_user_to_trust`（VA `0x100016278` → `mov x0,#0; ret`）并 union-mount 覆盖 `/usr/libexec`（v47/v48）→ ⑤ TrustCache `constraintCategory` 0→**7** 过 AMFI 约束（v49）→ ⑥ 主机改用 `pymobiledevice3`（Apple usbmuxd 的 `SavePairRecord` 要 `PairRecordPath`，libusbmuxd 2.1.1 不发）。阶段标记 `（vNN）` 是该能力首次真机通过点，现全部落在 `ca71b5b` 内。
+- ✅ **v50 收口修复（同日，同一提交 `ca71b5b`）**：TCP `seq`/`ack`/`ourIsn`/`ourSeq`/`hostIsn`/`hostSeq`（含 `daguMuxQueueRefusal`）由 `UINT16` 升 RFC 793 **`UINT32`**，mux v2 帧头 `txSeq`/`rxSeq` 仍 16 位；根除单方向 >64 KiB 跨 65,535 B 回绕卡死 30 s。host 单测 **`PASS: 2230 checks`**（ASan/UBSan + `-Werror`）；构建补传 Audio HAL CDHash（`0f0d74cf…`）与 patched lockdownd（`09ef339b…`，`constraintCategory=7`）双哈希。终检 `usb.mux` `bad=0 tx_dropped=0 timeouts=0`、`usb.tcpstat rcvbadsum=0`。
+- ⚠️ **M3 遗留（不阻塞 L1）**：设备 `WiFiAddress` 返回 NULL（`libMobileGestalt: Failed to find key WMac`）迫使 `pmd3-venv` 两处本地 `None` 过滤补丁；主机 `idevice*`（libimobiledevice）协议不匹配不可用；`dagu-lockdown-trace.patch`/`dagu-death-report.patch` 等诊断探针可评估裁剪；`board.toml:114-117` 注释仍写 legacy 为默认（实际 `:119` 已钉 `apple`，本次未改）。
+- ➡️ **下一步：M4 Display/GPU 进阶优化**（§M4；现在可用 `pymobiledevice3 syslog live` + `usb.procs/thr` 做横屏 stall 的 userspace 取证）。
+
+**上一阶段（2026-12-08，已完成留档）：M2 Audio 全部收口。** M2 结论一行概括：**Phase A–E 全部真机验收通过**（`v13` 4× CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz、`v16c` CoreAudio HAL 系统出声、`v18d`/`v18e` 内置麦克风录音与真全双工）。
 - ✅ **M2 Phase A（`v13`）**：4× CS35L41 **Rev B2**（`DEVID` 命 `0x00035a40`、`REVID 0xb2`）；`VA/VP` 常供电成立；`NON-HLOS.bin` 实测 **FAT16 / 4096 B 扇区**（`DaguFatFs` 兼支持 FAT16+FAT32）；`modem_a` 固件读取通路打通。
 - ✅ **M2 Phase B（`v14b`）**：ADSP **144 ms** 启动（PAS 1 + 37 MiB 固件铺放）；**RPMh 用 TCS 1**（TCS 0 被 USB 占用）；**GLink 6 ms**、**Q6AFE 6 ms** 就绪。
 - ✅ **M2 Phase C（`v15d`）**：ADSP SMMU **`0x80001801` bypass** + DMA 全 **`<4 GiB`**；Tertiary TDM **6.144 MHz**（`CLOCK_SET` `TER_TDM_IBIT=0x204`、`clk_attri=0x1`）；4 颗功放 `pup=1`；**24/24 DMA 完成**；四角逐颗纯音通过，`slot0..3 = BR/BL/TL/TR`。
@@ -12,7 +18,6 @@
 - ✅ **Host 单测 7 套 = 1,616 CHECK 全绿**（新增 `audio_abi_test` 58 CHECK 钉 HAL↔内核 ABI、`audio_stream_test` 306 CHECK 钉 `[R,L,L,R]` slot 标定与 19.2 MHz `ticks_per_frame`）。
 - ✅ **Phase E 内核侧（`v18d`）**：**硬件结论订正——本机无 Bolero LPI DMIC 焊接**（`v17` 实扫 LPI GPIO 6/7/8/9 采出精确全 0），实为 **4× WCD938x 模拟麦 → TX SoundWire `swr2` → Bolero TX Macro DEC0 → `TX_CODEC_DMA_TX_3`**；新增 `package/Audio/dsp/DaguSwrWcd.{h,cpp}`（裸机 SWR v1.5 主控 + WCD938x），修掉 5 处寄存器级缺陷（LPI TX SWR 引脚 OE 误置 / Bolero SWR 复位脉冲缺失 / SWRM `CLK_DIV` 错致活帧字 `0x0005010F` 应为 `0x0005000F` / WCD938x TX-hold 只置不清 / Bolero `ADC_MUX0_CFG0` 1-based 差 1）；镜像 `gen/img/boot-v18d-audio-phasee-wcd938x-20261208.img`（SHA-256 `c90294ef2b53e35739a684ef8a7b1b8e96a76e52ef02a64bcfca084940a5d983`）；`audio.wcd` 全绿（`probed=1 init=1 mic=1 rc=0 stage=12 chip=00000d01`）、`audio.mic 0..3 1000` 四路均 `rc=0 got=100/100 96000B`（peak 6447/102/94/2225）且有真实本底噪声/零直流偏置。详见 [`modules/audio/design.md`](modules/audio/design.md) §2.3。
 - ✅ **Phase E HAL 输入通路 + 真全双工（`v18e`，2026-12-08，已验证）**：`DaguAudioStream` 的 ASM session 2 capture → 128 KiB mono ring → HAL 输入流已真机跑通——`audio.cap 0 2000` → `rc=0 ms=2000 periods=199(+199) peak=932 resync=0 in_rc=0 stage=32 active=1`，`gained_peak=932`（HAL 输入环确有真实数据）；与 `audio.tone 0xf 440 4000 -18 0123 1` 并发 → `periods=347(+148) gained_peak=428`，ASM session 1（播放）+ session 2（采集）同时 `rc=0`，**真全双工成立**。镜像 `gen/img/boot-v18e-audio-phasee-captest-20261208.img`（`169,926,656 B`，SHA-256 `fd46e78c02a2d7632ca94e9c0cff2ab4577182850b4776287c7837ee55846321`），host 单测 **9 套 3,284 CHECK**；Phase E 代码已提交 `8b3f695`（主体）+ `81cd218`（标签规范化）。本机 iOS **无「语音备忘录」App**，故验收改用 `audio.cap` 命令行自检。硬件事实底账见 [`modules/audio/s0-facts.md`](modules/audio/s0-facts.md) §3.4 订正。
-- ➡️ **下一步：M3 USB Phase 2**（只读取证启动，三个并行方向见 [`knowledge/dagu-roadmap.md`](knowledge/dagu-roadmap.md) §M3）。
 - **同日更早里程碑（v12h，2026-12-08 01:11；M1 P0-4 + 6 GiB + GPU + Display）**：
 - ✅ **v12h 真机验收**：镜像 `gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5`，`dagu-sensors=15`，`kernel_args` 611 B，415 s 零报错。
 - ✅ **6 GiB 内存扩容实机通过**：`board.toml:158 owned_memory_size = 0x180000000`（6 GiB；`dram_size` 仍 7 GiB、`dts/dagu.dts` 不动；受 4 KiB bootstrap **16 页硬上限**约束）；真机 `vm_page_bootstrap: 1510324 free pages, 62540 wired pages`（合计 **1,572,864 页 = 精确 6.0 GiB**），桌面空闲从 4 GiB 时的 35~450 MiB 涨到 `free: 2159M`（`act: 771M`、`wire: 845M`），GPU SMMU `TTBR0=0xd72f4000`，连续运行 415 s+ 零报错。详见 [`knowledge/hardware.md`](knowledge/hardware.md)。
@@ -71,6 +76,7 @@
 | **传感器 P0 硬件与 21H461 ABI 事实（S0 精核）** | `modules/sensors/hardware/p0-facts.md` |
 | **音频子系统（`package/Audio/`）设计底账** | `modules/audio/design.md` |
 | **音频 S0 实证事实（固件段表 / 功放拓扑 / TDM / ADSP 常量）** | `modules/audio/s0-facts.md` |
+| **USB 子系统（`package/UsbDagu/`）：CDC 控制台 + 原生 usbmux 设备链路** | `modules/usb/status.md` |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md`（旧；现行进展直接看顶部「焦点」） |
 
@@ -99,6 +105,7 @@
 | `modules/sensors/hardware/p0-facts.md` | living | 传感器 P0 硬件/ABI 事实订正（引脚、PPID、寄存器、合成规则） |
 | `modules/audio/design.md` | living | 音频拓扑/S0 取证/分阶段路线变化 |
 | `modules/audio/s0-facts.md` | living | 音频 S0 实证事实订正（分区/FAT32/adsp 段表、功放 I2C+GPIO、TDM、ADSP/IPC/SMMU 常量、`j716f` 差异） |
+| `modules/usb/status.md` | living | USB 身份/复合描述符、usbmux 六层因果链、XNU 补丁与 `usb.*` 命令、镜像验收与遗留项 |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `tools/monitor/dagu-monitor.py` | living | 遥测字段/仪表盘视图/采样参数变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
@@ -109,7 +116,7 @@
 _work/
 ├── index.md  decisions.md  assets.md        顶层：路由 / 决策 / 资产
 ├── knowledge/                                现行通用知识（8 份）
-├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/
+├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/ usb/
 │   └── <m>/tmp/                             ← 模块专属临时产物（gitignore）
 ├── tools/                                    build/ dual_sys/ forensics/ + README.md
 ├── third-party/LLM-Docs/                    上游文档副本
@@ -122,7 +129,7 @@ _work/
 ## 规则（2026-11-30 起）
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
-- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`）。
+- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`、`usb`）。
 - GPU 的**进度**只写 `../package/Adreno650/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
 - 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓共 **15 个**随代码提交的构建脚本，分两处：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属脚本（`dagu-<module>.py` 命名；`__pycache__` 不入库）。`board.toml` 里 dagu 脚本写 `dagu/<name>.py`（相对 `tree/scripts/`），另一类写 `scripts/dagu/<name>.py`（相对树根）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。

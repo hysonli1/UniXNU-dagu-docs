@@ -1,6 +1,6 @@
 # 资产：仓库 / 工具 / 外部输入
 
-更新：2026-11-30
+更新：2026-12-09
 原则：二进制与专有大文件**不进 git**（`AGENTS.md` §2.7）；这里只登记「名字 + 大小 + 路径 +（能算的）sha256」。
 
 ## 1. 本机三个工作仓库（`/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/`）
@@ -48,7 +48,7 @@
 | `.cache/firmware/data-21H461.dbr` | 1,056,896 B | `7c422c939d0e71beb6178501e582c6e6…`（encoded） | 32 GiB packed DBRDISK1 Data seed；绑定本次安装的 APFS UUID，**换安装即不同** |
 | `.cache/firmware/ipsw-21H461-trust.bundle` | 62,104 B | `aaf8776be018ced81ebfaf915df90f28…` | owner trust cache；StaticTrustCache + Cryptex1,SystemTrustCache + AppTrustCache |
 
-## 3.2 本次全链产物（`out/…/dagu/`，gitignored）
+## 3.2 首次全链安装产物（`out/…/dagu/`，gitignored；2026-11-30 建，**现行值见 §3.3**）
 
 | 产物 | 大小 | sha256（前 16） |
 |---|---|---|
@@ -59,6 +59,24 @@
 | `userdata/userdata-root.sparse.img` | 8,811,400,488 B | `80e4010399bce698` |
 | `uefi-dagu/Build/daguPkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd` | 3,145,728 B | `10a2733ec7b859bd` |
 
+## 3.3 M3 USB 归档镜像与设备侧产物（2026-12-09，`v50` 现行）
+
+| 产物 | 大小 | sha256 |
+|---|---|---|
+| `gen/img/boot-v50-usb-tcpseq32-20261209.img`（**M3 收口验收镜像**） | 169,926,656 B | `699b7f7c134cfa9d6ec75c8fcce59ac1999a851ce854dd88b470e13688aaecac` |
+| `out/…/kernel/kernel.macho`（v50） | 129,191,936 B | `30990adb2b568f454b4b7c9b5dd69eb397d305b984c185c29806c0b67c6fdde3` |
+| `out/…/payload/payload.img`（v50） | 167,772,160 B | `03d9428fa868139c7af4a37a23d10d03019d01fca4eebaf751403aa7ea9693c8` |
+| `build/dagu-plugin/dagu-gpu-audio-lockdown-addon.bin`（v49/v50 同 SHA） | 9,683,200 B | `2764e6cc76bdaa91dd02e428c9ca62fc3dd574cd4a868d2514bcd7d23b291d22` |
+| `../UniXNU/build/adreno-metal-plugin/owner-trust.bundle`（v50，双 CDHash） | 62,252 B | `f48e80040b34817ebf8e15fa5362cce06e7f5168d3f627f5d432c7458bf22de1` |
+| addon 内 `lockdown/lockdownd`（补丁件） | 1,823,680 B | CDHash `09ef339b9318174cebe36acfb7afe8ab03e761cc`（page 4096，TC `constraintCategory=7`） |
+| Audio HAL `DaguAudio.driver` | — | CDHash `0f0d74cf204ab23707bb289681111ef372f767c3`（page 4096，v50 已进 owner TC） |
+| `gen/img/boot-v49-usb-cc7-20261209.img`（上一版：L1 首通） | 169,926,656 B | `44499b955d8f80e7dbfe6981891f2c7958f845bdb313f1dad06312ed6ed02e0f` |
+
+- **v50 vs v49**：v50 唯一的代码变量是 `package/UsbDagu/` 的 TCP `seq`/`ack` 16→32 位（mux v2 帧头 `txSeq`/`rxSeq` 不变），故 `kernel.macho` 变化而 addon 不变；构建补齐了 Audio HAL CDHash，owner trust bundle 从 `62,228 B`（`02e62b26…`，v49）变为 `62,252 B`（多 24 B，即一条 TC 条目）。
+- v49 与 v48 的关系（历史）：v49 是**单变量实验**——`kernel.macho` 与 addon 逐字节未变，整包只差 TC 条目 `constraintCategory` 的 1 个字节。
+- `gen/`、`build/`、`out/` 均在 `.gitignore` 内，仅存本机。
+- 归档信息以 [`modules/usb/status.md`](modules/usb/status.md) §5 为唯一事实源；重建方式见其 §7.1。
+
 ## 4. 自研工具（`UniXNU-dagu/scripts/`）
 
 位置与用途见 [`tools/README.md`](tools/README.md) 与 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md)。要点：
@@ -68,8 +86,26 @@
 - 取证：`_work/tools/forensics/`（`abi-scripts/`、`bootlog-tools/`、`data-store/`（`dump-data-store.py`、`rebuild-data-image.py`，现役）、`fdt_inventory.py`；`tests/` 与 `bootlog-tools/hosted/` 已于 2026-12-06 删除）。
 - 双系统：`_work/tools/dual_sys/`。
 - 2026-11-30 已删除：`dagu_build.py`、`parse_fdt.py`、`audit-storage-interface.py`、`pull-bootlog.ps1`（理由见 catalog §5）。
+## 5. 主机工具链（2026-12-09 起：原生 usbmux）
 
-## 5. 官方资料
+- `pymobiledevice3` **11.71.0**（Python **3.12.10**）装在 `/Users/lihaisong/Desktop/work/unixnu/tools/pmd3-venv`，**仓外、无版本控制**：
+
+  ```sh
+  python3 -m venv pmd3-venv && pmd3-venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pymobiledevice3
+  ```
+
+- **两处本地补丁必须重打**（根因：设备 `WiFiAddress` 返回 NULL，`plistlib` 拒绝序列化 `None`）：
+
+  | 文件 | 位置 | 改法 |
+  |---|---|---|
+  | `lib/python3.12/site-packages/pymobiledevice3/service_connection.py` | `build_plist()`，当前 `:66-78` | 序列化前递归剔除 `None`（`_strip_none()`，丢弃的键打到 stderr） |
+  | 同目录 `lockdown.py` | `save_pair_record()`，当前 `:1183-1184` | `_clean = {k: v for k, v in self.pair_record.items() if v is not None}` 后 `plistlib.dumps(_clean)` |
+
+- 设备端给出合成 `WiFiAddress` 后两处补丁可删：`pip install --force-reinstall pymobiledevice3` 复原。
+- **不可用**：`idevice*`（libimobiledevice）——Apple usbmuxd 的 `SavePairRecord`/`ReadPairRecord` 要求 `PairRecordPath`，libusbmuxd 2.1.1 只发 `PairRecordID`/`PairRecordData`（主机侧协议不匹配，与设备无关）。
+- 验收与复现命令见 [`modules/usb/status.md`](modules/usb/status.md) §7。
+
+## 6. 官方资料
 
 - UniXNU 上游：https://github.com/UniXNU/UniXNU ；文档 https://unixnu.com ；GPU/显示进展在 `UniXNU/LLM-Docs`
 - 本项目：https://github.com/lihaisong1/UniXNU-dagu ；https://github.com/lihaisong1/UniXNU-uefi-dagu

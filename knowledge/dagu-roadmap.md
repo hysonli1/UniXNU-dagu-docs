@@ -2,7 +2,7 @@
 
 > **定位**：小米平板 5 Pro 12.4（`dagu`，SM8250-AC，iPadOS 17.7.11 / 21H461）的**全机后续硬件点亮路线图（大纲级）**。只回答「有哪些大模块、拆成什么子模块、按什么先后流程推进、验收判据是什么」。
 > **互补文档**：每个模块进入实操后，统一的取证、编码、构建、真机排障与验收门禁见 [`bringup-playbook.md`](bringup-playbook.md)；本文不复述通用规范，也不展开寄存器/源码细节。
-> **更新**：2026-12-08（**M2 Audio Phase A/B/C/D/E 全部真机验收通过，M2 收口**——`v13` 4×CS35L41 Rev B2 + FAT16 固件通路、`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms、`v15d` SMMU bypass + TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz、**`v16c` CoreAudio HAL 系统出声**（`hal mount: stage=5 status=0`、`host_clock hz=19200000`、`audio.ping` 5 ms，四扬声器播 iPadOS 系统音频干净、音量键/控制中心滑块平滑）、**`v18d`/`v18e` 内置麦克风录音与真全双工**（4× WCD938x 模拟麦 → `swr2` → Bolero DEC0）。**当前焦点：M3 USB Phase 2 —— 原生 USB 设备端 → `usbmuxd`/`pymobiledevice3`，免 TWRP 的实时 userspace syslog、崩溃报告与文件传输**）。
+> **更新**：2026-12-09（**M3 USB Phase 2 的 L1 真机达成并收口于 `v50`**——macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备：`usbmux list`、`lockdown info`（**1.44 s**）、**`syslog live` 实时设备 userspace 日志（4 s = 1,317 行）**、`afc` **256 KiB / 1 MiB 双向 SHA-256 逐字节一致**（1 MiB `pull` 2.24 s）、`crash ls`（**407 条**真实目录项）全部实测通过（`v50` 镜像 `gen/img/boot-v50-usb-tcpseq32-20261209.img`，`169,926,656 B`，SHA-256 `699b7f7c134cfa9d6ec75c8fcce59ac1999a851ce854dd88b470e13688aaecac`），**免 TWRP**；同日修掉 TCP 序号 16 位跨 64 KiB 回绕缺陷（升 RFC 793 32 位，host 单测 **2,230 checks**）。六层因果链见 [`modules/usb/status.md`](../modules/usb/status.md)。**当前焦点转入 M4 Display/GPU 进阶优化**）。上一阶段 M2 Audio Phase A/B/C/D/E 已于 2026-12-08 全部真机验收通过并收口（`v13`/`v14b`/`v15d`/`v16c` + `v18d`/`v18e`）。
 
 ---
 
@@ -16,17 +16,18 @@
 | **Backlight 背光** | `package/Backlight/`（`DualKtz8866` + `GeniI2c`） | 双路 Kinetic KTZ8866 @ QUP wrap1 SE1/SE3 I2C `0x11`，共享 HWEN TLMM 139（0–2047） | ✅ 亮度控制可用 |
 | **Buttons 物理按键** | `package/Buttons/` | PM8150 SPMI observer 只读通道：电源/音量减（PON `0x810`）、音量加（GPIO6 `0xC05`）→ 复用 `DaguHidInput` | ✅ 按键事件可用 |
 | **KeyStore & PMGR 垫片** | `AppleKeyStoreState`、`package/KeyStore/`、`package/Power/PlatformPower.cpp` | `aks=1` 解决 `liveactivitiesd` 崩溃；`ApplePMGRNub` 垫片解锁 AMFI | ✅ 稳定可用 |
-| **USB Phase 1（CDC 控制台）** | `package/UsbDagu/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道 |
+| **USB Phase 1（CDC 控制台）** | `package/UsbDagu/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道（`legacy` 身份保留，可随时回退） |
+| **USB Phase 2（原生 usbmux 设备链路，M3）** | `package/UsbDagu/`（`dagu-usb-id=apple`；`DaguUsbMux`/`DaguUsbHostMarker`）、`scripts/dagu/dagu-lockdown-pairtrust.py`、`patches/xnu/*` | 同一 DWC3 控制器上 3 接口 IAD 复合：CDC 控制 0 + CDC 数据 1 + vendor 2（`0x05AC/0x8600`）；vendor bulk 对（dep6/dep7）运 `AppleUSBDeviceMux` 帧，proto 6 真 TCP 段桥接到内核 socket `127.0.0.1:62078` → lockdownd；补丁 `ask_user_to_trust` + `/usr/libexec` union-mount + TC `constraintCategory=7`；**TCP `seq`/`ack` 为 32 位 RFC 793**（mux v2 帧头 `txSeq`/`rxSeq` 仍 16 位） | ✅ **L1 达成并收口（2026-12-09，`v50` 真机）**：识别/配对/`syslog live`/`afc`（256 KiB / 1 MiB 逐字节一致）/`crash ls`（407 条）全通，host 单测 2,230 checks；主机 `idevice*` 因 `PairRecordPath` 不兼容不可用（改用 `pymobiledevice3`） |
 | **Adreno 650 GPU / Metal** | `package/Adreno650/`（详情见 [`PLAN.md`](../../package/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端；**`A650BoArena` `other_busy=1` 并发缺陷已根治**（`Entry::pending_iova` + 跨连接重叠检查 + `ReentrantSmmu` 回归锁单测） | ✅ **A6 达成**（`fl55` 全彩桌面）；`v12g`/`v12h` 长跑 `other_busy=1`/`map refused` 归零（转入 M4/GPU M5） |
 | **可观测性与基础闭环（M0）** | `package/common/DebugUtil/`、`package/Monitor/`、`package/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
 | **Sensors Hub P0（M1）** | `package/Sensors/`（`hub/` + `dagu/` + `qcom/`，`scripts/dagu/dagu-sensors.py` → `libDaguSensors.a`） | `dagu-sensors=15`：霍尔 GPIO 110/121（NORTH，`pull=3`）→ `IOPMrootDomain` Clamshell + `DaguBacklight`；双 TI BQ27Z561（SE0 `0x980000` / SE13 `0xa94000`，1S2P 合成）→ PM8150B SID 2 `qpnp-smb5` → `IOPMPowerSource`；**合成 Motion HID** 3 台独立 `IOHIDDevice`（`SPU`/`Built-In`/Report ID 5 `0xff0c`） | ✅ **P0-1/P0-2/P0-3（v11b）+ P0-4 `p`/`ud` 旋转（v12h）已实机验收**；⏳ 90°/270° 横屏稳态归 M4 |
 
 > **内存现状（2026-12-08，v12h 实测）**：`board.toml:158 owned_memory_size = 0x180000000` = **6 GiB**（`dram_size` 仍 7 GiB，`dts/dagu.dts` 不动）；真机 `vm_page_bootstrap: 1510324 free + 62540 wired = 1,572,864 页 = 精确 6.0 GiB`，桌面 `free: 2159M`（`act: 771M`、`wire: 845M`）。**4 KiB bootstrap 16 页是精确硬上限**，再往上需要更大的 bootstrap 页表，不能只改数字 —— 细节见 [`hardware.md`](hardware.md)。
 
-> **当前最高焦点**：**M3 USB Phase 2 —— 原生 USB 设备端 → `usbmuxd` / `pymobiledevice3`**（目标：免 TWRP 的实时 userspace syslog、`.ips` 崩溃报告拉取与 AFC 文件传输；2026-12-08 启动，三个只读取证方向并行，见 §3「M3 启动」）。**M2 Audio 已于 `v18d`/`v18e` 全部收口**（Phase A–E 真机验收通过，详见 [`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
-> **M4 前置专项（已移交，非当前焦点）—— 90°/270° 横屏稳态**：M1 P0-4 已把合成 Motion HID 打通（`p` 竖屏 / `ud` 倒立实机流畅），`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 不再按"参考机已实证"推进，改走 userspace 取证（TWRP 拉 Data 卷 stackshot）+ Display/GPU 专项。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
+> **当前最高焦点**：**M4 Display/GPU 进阶优化**（用 M0 Trace/仪表盘定因，落地零拷贝显示与 GPU 异步 Submit/真中断/页表隔离；同时回归 90°/270° 横屏稳态）。**M3 USB Phase 2 的 L1 已于 2026-12-09 真正达成并收口于 `v50`**：macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备（`pymobiledevice3` 识别/配对/`syslog live`/`afc`/`crash ls` 全通，1 MiB `afc` 双向逐字节一致，免 TWRP），详见 [`modules/usb/status.md`](../modules/usb/status.md)；M2 Audio 已于 `v18d`/`v18e` 全部收口（[`modules/audio/design.md`](../modules/audio/design.md) §2.3）。
+> **M4 前置专项（当前焦点的一部分）—— 90°/270° 横屏稳态**：M1 P0-4 已把合成 Motion HID 打通（`p` 竖屏 / `ud` 倒立实机流畅），`ll`/`lr` 能触发 iPadOS 旋转但在 90°/270° 稳态进入 UI-session stall，内核侧已零错。参照机 `gts7xlwifi` **亦未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）⇒ 用户态取证优先，**M3 达成后已有现成手段**：`pymobiledevice3 syslog live` + `usb.procs`/`usb.thr`/`usb.mach`（TWRP 拉 Data 卷只作兜底）。详见 [`modules/sensors/hardware/p0-facts.md`](../modules/sensors/hardware/p0-facts.md) §4。
 > **M0 已关门（2026-12-07）**：`DebugUtil v2` + `DebugTrace` 计时环 + `DaguMonitor` Step 1/Step 2 `DaguHud` + `PE_halt_restart` PSCI 闭环 + 全仓 7 包 `types.h` 全部 v10 真机验收 PASSED；关机链路另有两项已知遗留（长按物理电源键无响应、设置内滑动关机卡背光灰屏）按用户决定「当后边遗留项，后续再看」。
-> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ **当前：M3 USB Phase 2** → M4 Display/GPU 进阶优化 → M5 Wireless 与扩展外设，逐个推进。
+> **推进顺序**：~~M0 基础设施与可观测性~~（✅ 已达成）→ ~~M1 Sensors~~（P0-1..P0-4 ✅，横屏移交 M4）→ ~~M2 Audio~~（✅ **Phase A/B/C/D/E 全部真机验收通过并收口**：`v13`/`v14b`/`v15d`/`v16c` + **Phase E ✅ `v18d`/`v18e`**）→ ~~M3 USB Phase 2~~（✅ **L1 达成 2026-12-09 并收口于 `v50`**：`pymobiledevice3` 识别/配对/`syslog live`/`afc` 1 MiB 双向逐字节一致/`crash ls` 407 条，详见 [`modules/usb/status.md`](../modules/usb/status.md)）→ **当前：M4 Display/GPU 进阶优化** → M5 Wireless 与扩展外设，逐个推进。
 
 ---
 
@@ -55,7 +56,7 @@ flowchart LR
 | **M0** | **基础设施与可观测性** | 统一日志/Trace、实时性能与状态监控、完善重启/关机闭环 | 无（**✅ 2026-12-07 v10 验收通过，已关门**） | ✅ USB/Mac 仪表盘与板载悬浮窗可见核心指标；日志可热控不淹没 `msgbuf`；重启链稳定 |
 | **M1** | **Sensors Hub** (`package/Sensors/`) | 磁吸翻盖、真实电量与充电态、系统原生横屏、温度采集；探索 SLPI 真实 IMU/光感 | M0 ✅（监控出口共用） | P0 四件套真机可用（P0-1..P0-3 ✅ v11b；P0-4 `p`/`ud` ✅ v12h，90°/270° 横屏转 M4）；SLPI 完成 P1-0 止损判定（通过则接真实自动旋转/亮度） |
 | **M2** | **Audio** (`package/Audio/`) | 四扬声器功放出声 + CoreAudio 接入 + 麦克风全双工 | M0 ✅ + S0 取证 ✅（2026-12-08） | ✅ **Phase A/B/C/D/E 全部真机验收通过（M2 收口）**：`v13` 4× CS35L41 Rev B2；`v14b` ADSP 144 ms + TCS 1 + GLink/Q6AFE 各 6 ms；`v15d` TDM 6.144 MHz + 24/24 DMA + 四扬声器逐颗 440/554/659/880 Hz；`v16c` CoreAudio 系统出声（`hal mount stage=5 status=0`、`host_clock hz=19200000`、`audio.ping 5 ms`）。**Phase E（`v18d`/`v18e`）实测**：4× WCD938x 模拟麦 → `swr2` → Bolero DEC0，`audio.wcd probed=1 init=1 mic=1 rc=0 stage=12 chip=00000d01`；`audio.mic 0..3 1000` 四路 `rc=0 got=100/100 96000B`（peak 6447/102/94/2225）；`audio.cap 0 2000` → `periods=199(+199) gained_peak=932`，与 `audio.tone 0xf 440 4000` 并发 `periods=347(+148) gained_peak=428`（真全双工） |
-| **M3** | **USB Phase 2** | 原生 USB 设备端（XDCI）+ `usbmuxd` / `pymobiledevice3` 联通 | M0（保留早段 CDC 抢救能力） | 宿主机可走 usbmux 实时看 userspace 日志、拉崩溃报告、传文件/装工具 |
+| **M3** | **USB Phase 2** | 原生 usbmux 设备端 + `lockdown` 联通（同控制器 Apple 复合身份，非 XDCI 移交） | M0（CDC 兜底保留） | ✅ **L1 达成并收口（2026-12-09，`v50` 真机）**：宿主机 `pymobiledevice3` 识别/配对、实时 userspace syslog（4 s = 1,317 行）、`afc` 256 KiB / 1 MiB 双向逐字节一致、`crash ls` 407 条、TCP 序号 32 位（host 单测 2,230 checks），免 TWRP |
 | **M4** | **Display & GPU 进阶优化** | 用观测数据定位瓶颈，落地零拷贝显示与 GPU 异步提交/真中断/页表隔离 | M0（Trace/仪表盘）+ M3（推荐） | 滑屏流畅无明显撕裂与 respring，GPU 达成 A7 里程碑 |
 | **M5** | **Wireless 与扩展外设** | Wi-Fi/BT 联网、原装磁吸键盘盖、线性马达及远期多媒体外设 | M0–M4 基础稳固 | 按子项逐个立项点亮 |
 
@@ -197,28 +198,25 @@ flowchart LR
 
 ---
 
-### M3：USB Phase 2（原生 USB Mux / ADB-like 通道）
+### M3：USB Phase 2（原生 USB Mux）—— ✅ L1 达成并收口（2026-12-09，`v50` 真机）
 
-**目标**：从内核自研 CDC 调试串口升级为 iPadOS 原生 USB 设备端通道，解锁 `usbmuxd` / `pymobiledevice3`，实现免进 TWRP 的实时 userspace 日志、崩溃报告拉取、文件传输与 `daguhud` 侧载。
+> 详细架构、六层因果链、5 个 XNU 补丁、`usb.*` 命令清单与 v50 验收表见 [`modules/usb/status.md`](../modules/usb/status.md)；本节只保留路线图级别的目标与结论。
 
-- **子模块拆分**：
-  1. **`QcomDwc3` 设备端驱动**：复用 21H461 原生 USB 设备控制器 IOKit ABI，适配 SM8250 DWC3 控制器硬件与中断/DMA 路径。
-  2. **CDC → XDCI 热切换机制**：开机早段继续由 USB Phase 1（CDC-ACM）兜底以保证内核崩溃与早期初始化可观测；待用户态就绪后按可控策略（或命令/boot-arg）将 DWC3 控制器移交给原生 XDCI 栈。
-  3. **`usbmuxd` / 宿主机工具链联通**：对接 iPadOS `usbmuxd` / `lockdownd`，在 Mac 侧使用 `pymobiledevice3` 验证设备识别、syslog 流、crashreport 拉取与 AFC/文件传输。
-- **大致流程**：21H461 USB 设备端 ABI 与 DWC3 硬件复核 → `QcomDwc3` 最小枚举探针（宿主机 `ioreg`/`lsusb` 看到 Apple 设备描述符）→ CDC→XDCI 移交与异常回退策略 → `usbmuxd` / `pymobiledevice3` 全链路联通。
+**目标**：从内核自研 CDC 调试串口升级出 iPadOS 原生 USB 设备端通道，解锁 `usbmuxd` / `pymobiledevice3`，实现免进 TWRP 的实时 userspace 日志、崩溃报告拉取、文件传输。
+
+**实际路径（与原计划不同，已落地）**：原计划是复用 21H461 的 XDCI 设备端 IOKit 栈；实证后改为**继续用本仓裸机 DWC3 驱动**，在同一控制器上以 Apple 复合身份（`dagu-usb-id=apple`）自实现 usbmux 设备侧，把 proto 6 TCP 段桥接到本机 `127.0.0.1:62078`（lockdownd）。因此**没有 CDC→XDCI 热切换**：CDC 控制台与 vendor usbmux 同处一个 3 接口 IAD 复合设备，早段/救砖通道天然保留，`legacy` 身份可随时回退。
+
+- **子模块（实际交付）**：
+  1. `DaguUsbMux.{h,cpp}`：纯逻辑编解码 + 设备侧 TCP 状态机（无 IOKit/socket/USB），host 单测 **2,230 CHECK** 钉死两份真实抓包 + 三组 32 位序号用例（128 KiB 跨 64 KiB、`hostSeq=0x00010000`、ISN `0xFFFFFF80` 的 2^32 回绕）；
+  2. `DaguUsbCdc.cpp`：Apple 复合描述符（98 B / 3 接口 / IAD）、vendor bulk 对（dep6/dep7）、4 槽 mux 会话与内核 socket 桥、`usb.*` 诊断命令；
+  3. `DaguUsbHostMarker.{h,cpp}`：IOKit `AppleUSBDeviceMux`（扫描门控）+ `IOUSBDeviceInterface`（`USBDeviceFunction=AppleUSBMux`、`IsActive`）两个 marker；
+  4. `scripts/dagu/dagu-lockdown-pairtrust.py` + `patches/xnu/dagu-lockdown-pairtrust-mount.patch` + owner TC `constraintCategory=7`：让 lockdownd 在弹窗不可显示时视为已信任，并以 `/usr/libexec` union-mount 保证原路径即补丁件；
+  5. 主机工具链：`pymobiledevice3`（Apple usbmuxd 的 `SavePairRecord` 要 `PairRecordPath`，libusbmuxd 2.1.1 不发 ⇒ `idevice*` 不可用）。
+- **大致流程（已完成）**：ADT `iPad7,1iFPGA` 跳 FairPlay → `AppleUSBDeviceMux` 帧格式 → IOKit 门控 → `ask_user_to_trust` patch + union-mount → AMFI/TC `cc=7` → 主机 `pymobiledevice3` 全链路 → TCP `seq`/`ack` 升 32 位（v50，根除跨 65,535 B 回绕卡死）。
 - **前置依赖与验收里程碑**：
-  - 依赖：M0（确保切走 CDC 前后日志与重启兜底不丢失）；需要保留「只开 Phase 1 CDC」的 boot-arg 开关用于救砖/低层排障。
-  - 验收：① Mac 端 `pymobiledevice3` 可稳定识别设备并实时拉取 userspace syslog；② 可直接从主机传输文件/拉取 `.ips` 崩溃报告，不再频繁拆挂 Data 卷或重启进 TWRP。
-
-#### M3 启动（2026-12-08）
-
-> **M3 于 2026-12-08 正式启动**（M2 Audio Phase A–E 全部收口后焦点切换）。当前阶段**只做只读取证，不改动 USB 控制器工作模式**：Phase 1 CDC-ACM 主调试通道保持现状，随时可回退。三个方向**并行推进**，未实测的一律写「调研中」：
->
-> 1. **原生 USB 设备端内核 ABI 逆向（调研中）**：21H461 内核内 USB 设备端控制器栈（XDCI 系 IOKit 类层次、provider 契约、端点/中断/DMA 模型、枚举与控制传输时序），目标是把「`QcomDwc3` 需要精确满足哪些 ABI 面」整理成可逐条核对的清单。
-> 2. **SM8250 DWC3 硬件与现有 CDC 实现交接面（调研中）**：本板 DWC3 控制器在 Phase 1 CDC-ACM 下已被占用的资源基线（全局寄存器、事件缓冲/TRB 环、端点使能状态、中断路由）与原生 XDCI 栈的冲突面，以及「早段 CDC 兜底 → 用户态就绪后移交」的可行切换点、幂等复位与失败回退策略。
-> 3. **`usbmuxd` / `lockdownd` 发现路径（调研中）**：设备端 `usbmuxd` 与 `lockdownd` 如何发现并绑定 USB 设备端（配对记录、设备属性、通知链、配对/信任前置条件），以及宿主机 `pymobiledevice3` 侧所需的描述符与配对状态。
->
-> 上述三项**均未产出结论**，结论须以真机实测数据回填本 §M3；在此之前不得作为已达成事实引用。
+  - 依赖：M0（CDC/日志/重启兜底）。
+  - 验收：① ✅ `pymobiledevice3 usbmux list` 识别 `21H461 / DAGUDBG01 / USB`；② ✅ `lockdown info`（**1.44 s**，`Activated`/`21H461`/`J120AP`）、**`syslog live` 实时设备 userspace 日志（4 s = 1,317 行）**、`afc` **256 KiB / 1 MiB 双向 SHA-256 逐字节一致**（1 MiB `push` 13.28 s / `pull` 2.24 s）、`crash ls` **407 条真实目录项**（8.34 s / 8.04 s 两次）、`processes ps` 1.08 s（13,889 B）、`audio.ping` 11 ms 全通；③ ✅ **TCP 序号 32 位化**（RFC 793；mux v2 帧头仍 16 位）根除单方向 >64 KiB 回绕卡死，host 单测 **`PASS: 2230 checks`**、终检 `usb.mux bad=0 timeouts=0` / `usb.tcpstat rcvbadsum=0`；④ ⏳ `.ips` 崩溃报告**通道**已验证（`crash ls` 有 407 条真实目录项），尚未逐份导出解析；⑤ ⏳ `daguhud` 侧载未做（AFC 通道已具备条件）；⑥ ⏳ 信任弹窗本体的「凭据正规化」未做（现靠二进制 patch 绕过）。
+- **遗留（不阻塞）**：设备 `WiFiAddress` 返回 NULL 迫使 `pmd3-venv` 两处本地 `None` 过滤补丁（重建 venv 需重打，位置见 [`../modules/usb/status.md`](../modules/usb/status.md) §7.3）；`idevice*` 主机协议不匹配；`dagu-lockdown-trace.patch`/`dagu-death-report.patch` 可评估裁剪；`board.toml:114-117` 注释与 `usb.help` 命令列表存在漂移。
 
 ---
 
