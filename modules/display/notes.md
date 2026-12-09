@@ -1,6 +1,6 @@
 # display notes（证据与方法）
 
-更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控、90°/270° 横屏真实拒因、M4-A2 `v52` 的 DPU 零拷贝直扫；§2.5 勘正 **面板原生刷新率 = 120 Hz**，旧文「原生 60 Hz」说法作废）
+更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控、90°/270° 横屏真实拒因、M4-A2 `v52` 的 DPU 零拷贝直扫；§2.5 勘正 **面板原生刷新率 = 120 Hz**，并新增 §2.5.1 的 `v55b` 实机 `INTF1` 铁证——旧文「原生 60 Hz」与「需重算 DPU VFP 时序」均作废）
 
 本文件只放**可复核的证据、命令和逆向结论**；状态摘要见 `status.md`。
 
@@ -148,7 +148,23 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
    本面板节点内**只有这一处 `timing@0`**（DTS 里其它 `timing@0` 分属别的 panel 节点）；DFPS 是 **120↔60 双档、靠改 VFP 实现**，不是固定 60 Hz。
 4. **`../uefi-dagu/` 没有 DSI/DPU 驱动代码**（`Platforms/Xiaomi/daguPkg/` 只通过 `Include/RAW.inc` 把上面那份面板 XML 当 RAW 数据收进来）⇒ 120 Hz 不是固件侧帮我们建的，是我们自己的显示补丁把 `vsync` 钉成 60 才跑 60。
 
-⇒ **结论**：面板硬件原生 **120 Hz**；`vsync=60` 是可控策略值。**M4-A3（`v55`）** 的计划就是把零拷贝直扫切到 `vsync=120`（DPU 侧只改时序常量：按 120 Hz 时序 `2742` 行（`2560+160+18+4`）与对应像素时钟重算；拓扑/IOVA `0x9c000000`/`stride=0x1900`/`CTL0_FLUSH=0x1018` 不变，见 §2.4），验收通过后进 M4-C GPU M6 真中断。
+⇒ **结论**：面板硬件原生 **120 Hz**；`vsync=60` 是可控策略值。**M4-A3（`v55b`）** 已把零拷贝直扫切到 `vsync=120` 并实机验收（证据见 §2.5.1）：**实际无需改 DPU 时序常量**——面板上电即以 120 Hz VID 时序运行，`INTF1` 回读的 `per=0x11dd92 = 427 × 2742` 证明扫描侧一直按 `2742` 行时序在跑；拓扑/IOVA `0x9c000000`/`stride=0x1900`/`CTL0_FLUSH=0x1018` 亦不变（§2.4）。下一步 **M4-C GPU M6 真中断（GIC SPI 300 / INTID 332）**。
+
+#### 2.5.1 `v55b` 实机铁证：DPU 已在 120 Hz 物理扫描（无需改 VFP 时序）
+
+M4-A3（`v55b`）以 `"vsync=120"`（配 `vsync-fixed=1`、`dpu-scanout=2`、`dagu-epss=1`）出机；`patches/dagu-display-scanout-kona.patch`（76 行）在既有 `DAGU-DPU: ready state=…` 之后新增一行 **`INTF1`/`INTF2` 只读寄存器回读**（`0x6a800` / `0x6b000`，纯只读、不写），实机抓到：
+
+```text
+[45.578699]: DAGU-DPU: intf1=(en=1 per=11dd92 fc=143c) intf2=(en=0 per=11dd92 fc=143c)
+```
+
+- `INTF1` `en=1`（接口已使能）；`per=0x11dd92 = 1,170,834 = 427 × 2742`，而 `2742 = 2560 + 160 + 18 + 4` 正是 §2.5 面板 XML/FDT 的 120 Hz 时序总行数 ⇒ **扫描侧确实按 120 Hz 的 `2742` 行时序在跑**，不是我方补丁重算出来的。
+- `fc` 是帧计数：同一行 `fc=0x143c = 5180`（`45.58 s` 时），`v55` 在 `65.10 s` 为 `fc=0x1d3d = 7485`，量级与 120 Hz 物理扫描一致。
+- `INTF2` `en=0`（本板未使能第二路接口），但 `per`/`fc` 与 INTF1 同值（同源时序寄存器），可作对照。
+
+⇒ **结论**：`vsync=120` 只需把内核侧的刷新率/刷新属性对齐到 120 Hz（`board.toml` 一个开关），**DPU 的 VFP/porch 时序常量不需要重算或修改**；`INTF1`/`INTF2` 回读是纯取证手段。运行态同时满足 `disp_hz=120`、`disp_cp=0`、`dpu_state=0x80000004`、`disp_dir == disp_ret`（`9 → 10 → 14 → 17 → 23`）与 `log.screen=0`（自动释放，截屏无叠字）；120 Hz 空闲开销（12.3 s 窗口）仅 `backboardd +384 ms`（~3.1% 单核）/ `SpringBoard +453 ms`（~3.7% 单核），电池 `24.0°C / 558 mA`。全机回归全绿（EPSS `1517/1766/1978 MHz`、GPU `670 MHz` fence `1261`、sensor `0xf`、audio `amp 0xf`、usbmux `DAGUDBG01`）。
+
+归档：镜像 `gen/img/boot-v55b-display-120hz-datawait-20261210.img`（`169,926,656 B`，SHA-256 `7dfe3247e48930e0a5698be5677b6a553cb2486da3b2909f091ad57d3907b180`）；设备仓本地提交 `8bf2a57`（显示，`board.toml` + 补丁 + `patches/README.md`）与 `46a81ef`（同版 Data 卷 10 s 退避 `patches/xnu/dagu-data-mount-wait.patch`）。
 
 ## 3. 实验时间线（2026-11-30 显示相关）
 
