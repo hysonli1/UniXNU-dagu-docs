@@ -2,7 +2,18 @@
 
 更新：2026-12-10
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
-**焦点（2026-12-10）：GPU M5-1（异步 `Submit` + 显示 fence / cache / BO-drain 护栏）已实机一次验收全绿并本地提交（`3cde262`）。** 一句话概括：**把 `SubmitIbs` 从「入环后同步等 fence」改成「入环即返」**——`dagu-gpu-async=1`（`board.toml`）时锁内只做「确认环有空间 → 分配单调 seq → 入环 → 写 WPTR」，不再等 fence，完成等待交给客户端 `kMethodWaitFence`（真中断/轮询）；显示端改问 `A650Cp::FenceProgress()` 的 `issued`/`retired`，并补齐三道护栏：**显示 fence**（`surf_target[0]` 填 `issued` 不再填 0、进度不可信一律按「未完成」等，宁停不撕）、**cache**（提交前先 clean+invalidate 导入 BO，fence retire 后再刷一次）、**BO-drain**（`BoFree` 等不到 retire 返回 `Busy`，`clientClose`/`free` 等不到 2 s 就跳过回收，宁泄漏不拆 PTE）。本地提交 `3cde262`（`feat(a650): enable async GPU Submit with display-fence, cache, and BO-drain guardrails (M5-1 v58)`，**11 文件 / +546 −60**）；归档镜像 `gen/img/boot-v58-gpu-async-m5-20261210.img`（`169,926,656 B`，SHA-256 `89eaf4249adcf66b4801d5b8af67d9e63b6406a57c9e56bc43c0981d9d6ef6a7`）。
+**焦点（2026-12-10 晚）：M5 逐项上机验收连下三项——充电 Step 1/2（`v59`/`v60` ✅）、蓝牙 Phase C-1（`v75` ✅ → C-2）、Wi-Fi Phase C-1（`v77` ✅ → C-2）。** 最新归档镜像 `gen/img/boot-v77-wifi-ep-link-bhie-20261210.img`（`169,926,656 B`，SHA-256 `1ecb730efee5c1f85751ca28ff1cf9af8dc137c2ee9ac2cc41ebe554a76cb3e6`）；两条无线主线现在停在同一个入口——**C-2 才能让用户态真正用上**（蓝牙要 `设置 → 蓝牙` 能扫、Wi-Fi 要 QMI 把 `regdb.bin`/`bd_l81a.elf`/`m3.bin` 下发到芯片）。
+- ✅ **蓝牙 Phase C-1（`v73`/`v75`，2026-12-10）**：`bt.irqtest` 把 SE6 的 **GIC SPI 607（INTID 639）接成真中断**并跑通两次 HCI 往返（`count=6 wakes=2 rx_bytes=28 rx_frames=2 poll_fallback=0 ok=1`），原生 **QCA IBS**（`0xFD` WAKE_IND → `0xFC` WAKE_ACK，`0xFE`/`0xFC` 被吸收）不再污染 H4 帧流；`bt.sk start` 让 **`kern_control "com.apple.uart.sk.bluetooth"` + Skywalk kpipe `"com.apple.kpipe.uart.bluetooth"` + 动态 sysctl `kern.qbt_{boot,firmware,power_on}`**（补齐 `CTLFLAG_OID2` + `SYSCTL_OID_VERSION` 防 arm64 panic）三件套落地（`state=running boot=0 baud=3200000 fw=htbtfw20.tlv@3`，零 panic）；host **1,742 checks PASS**。归档镜像 `gen/img/boot-v73-wifi-iova-bt-ibs-20261210.img`（SHA-256 `71b8bfd5…c84d1f2`）、`gen/img/boot-v75-wifi-civac-ap-bt-oid2-20261210.img`（SHA-256 `ecc8fc7e…dc3ff9`）；细节 [`modules/bluetooth/status.md`](modules/bluetooth/status.md) §9，下一步 [`modules/bluetooth/phase-c2-plan.md`](modules/bluetooth/phase-c2-plan.md)。
+- ✅ **Wi-Fi Phase A/B/C-1（`v62`/`v69`/`v77`，2026-12-10）**：`v62` PCIe0 上电 + 99 步 QMP PHY + Gen2 x1 **L0 in 12 ms** + EP `17cb:1101`（`stg=9 err=0`）；`v69` 私有 stage-1 **CB 72**（CB 73 留给 UFS 共享 bypass）+ PARF 256 槽清零 + 32-bit IOVA `0xA0000000`（`T0SZ=32`）+ arena 尾部 MSI sink `0xA07FF000` + MHI/BHI 首读（`bstg=10 berr=0`）；`v77` 一条 `wifi.phasec` 直达 **AMSS Mission Mode**：`cstg=10 cerr=0 cfail=0x000 rom=0x111 bhi_st=0x80005eed mhi_st=0x00000201 bhie_st=0x80005eee ee=2 gfsr=0 cfsr=0x400 ms=345`（345 ms 装完 9 段 4,352,144 B `amss20.bin`）。四个真机突破：`dc civac + dsb sy` 缓存清理、CB 72 叶子 PTE `0xE43`（`AP[1]=1`）、C1-0 后 `restoreEndpointLink()`（清 EP ASPM + 重配 MSI `MME=2`）、ER0 SBL EE 事件消费。四份固件（`amss20.bin`/`m3.bin`/`bd_l81a.elf`/`regdb.bin`，`present=0xF`）gitignored + `proprietary-files.txt` 登记 + `.incbin` 嵌入；host **1,797 checks, 0 failed**。细节 [`modules/wifi/status.md`](modules/wifi/status.md)；下一步 C-2 = MHI QMI 通道 20/21 下发三份固件。
+- ✅ **充电（`v59` 只读摸底 / `v60` 提流）**：一句话概括：**PM8150B SMB5 的输入限流从「APSD 判成 SDP 后停在 500 mA」抬到策略值 2500 mA**——`v59`（`gen/img/boot-v59-chg-step1-readonly-20261210.img`，SHA-256 `1f276fbc…0fd67a`）只读证实 `own=0/0/0/0`（CHGR `0x210`/DCDC `0x211`/USBIN `0x213`/TYPEC `0x215` 全归 AP EE0，写权限成立）、端口 `cc=3.0 A` 而 `icl=500/500/500/500 mA`、`fcc=2000 mA`、`jeita=0x00`（PMIC 自带热保护是关的）、电池 `+596 mA` 持续掉电；`v60`（`gen/img/boot-v60-chg-step2-boost-20261210.img`，`169,926,656 B`，SHA-256 `d2f57004…660fc98`）只写四个白名单寄存器（`0x1340`/`0x1342`/`0x1370`/`0x1061`，50 mA/LSB）即得 `icl=2500/2500/2500/2500 mA`、`fcc=2500 mA`、`ovr=0x01`，电池由掉电翻转为**净充入 `−1305 mA`**（avg `−1337 mA`，`26.6°C`、`zone=normal`、1 s SW JEITA 巡检、`w=5 r=0 e=0`）。
+- ✅ **安全红线全在模块内**：绝不写 FV/ITerm/Ship（`0x1070`/`0x1067`/`0x1068`/`0x1240`，策略层即拒）、写前验 EE0 ownership（`DaguSpmiV5WriteByte()` 每字节再验）、ICL/FCC 双轨 **3000 mA 硬夹**、**SW JEITA** `≥42°C` 降流 `≤1000 mA` / `≥48°C` 停充 / 恢复窗 `3..45°C` 迟滞 / 无温度走保守 1.5 A、每次写后回读校验。
+- ✅ **宿主机单测 329 + 4669 + 93 checks PASS**：`package/common/qcom/tests`（arbiter v5，329）、`package/Power/charging/tests`（决策引擎 ASan/UBSan + 假 SPMI 端到端 + 内核半 `-fsyntax-only` + 无静态构造函数，4669）、`package/Sensors/tests`（共享 SPMI 消费方回归，93）。
+- 📌 **后续优化**：`DaguPmicPower`（2 s）与 `chg.*`（1 s）各走一遍 SPMI `obsrvr` 通道，偶发 `perr=3` / `errs=8` ⇒ 计划合并成一次共享采样（与 M1 遗留「Sensors/Buttons 未共锁」同一笔账）。
+- ✅ **M5 其余子项**：**NS803 磁吸键盘盖跳过（无实物）**；**QCA6390 蓝牙 C-1（`package/Bluetooth/`，1,742 checks）与 Wi-Fi C-1（`package/Wifi/`，1,797 checks）已真机验收**（`dagu-bt`/`dagu-wifi` 缺省 0＝不动硬件，`bt.irqtest`/`bt.sk`/`wifi.phasec` 均人按才跑），两端下一阶段都是 C-2。
+- 📁 **大件目录规范（已确认）**：`package/Power/{platform,charging}`、`package/Performance/epss`（待纯重构迁移，现仍在 `package/Power/DaguEpss*`）、`package/Bluetooth/`、`package/Wifi/`、`package/common/qcom/DaguSpmiV5.h`（SPMI arbiter v5 等跨模块公共总线，全树唯一一份）；`package/Sensors/` 后续按器件分目录（`hall/imu/fuel/pmic/hub`）提升可读性。
+- ➡️ **排期**：M5 无线两端并行进 **C-2**（蓝牙 = `BlueTool`/`QcaBTType0` union-mount + TrustCache；Wi-Fi = MHI QMI 通道 20/21 下发 `regdb`/BDF/`m3`），充电只余共享 SPMI 采样合并；GPU 主线余项（每进程页表 GAP-22 / `GetSurfaceGen`(20)）并行推进。无线细节见 [`modules/bluetooth/status.md`](modules/bluetooth/status.md) 与 [`modules/wifi/status.md`](modules/wifi/status.md)。
+
+**上一阶段（2026-12-10 早，已完成留档）：GPU M5-1（异步 `Submit` + 显示 fence / cache / BO-drain 护栏）已实机一次验收全绿并本地提交（`3cde262`）。** 一句话概括：**把 `SubmitIbs` 从「入环后同步等 fence」改成「入环即返」**——`dagu-gpu-async=1`（`board.toml`）时锁内只做「确认环有空间 → 分配单调 seq → 入环 → 写 WPTR」，不再等 fence，完成等待交给客户端 `kMethodWaitFence`（真中断/轮询）；显示端改问 `A650Cp::FenceProgress()` 的 `issued`/`retired`，并补齐三道护栏：**显示 fence**（`surf_target[0]` 填 `issued` 不再填 0、进度不可信一律按「未完成」等，宁停不撕）、**cache**（提交前先 clean+invalidate 导入 BO，fence retire 后再刷一次）、**BO-drain**（`BoFree` 等不到 retire 返回 `Busy`，`clientClose`/`free` 等不到 2 s 就跳过回收，宁泄漏不拆 PTE）。本地提交 `3cde262`（`feat(a650): enable async GPU Submit with display-fence, cache, and BO-drain guardrails (M5-1 v58)`，**11 文件 / +546 −60**）；归档镜像 `gen/img/boot-v58-gpu-async-m5-20261210.img`（`169,926,656 B`，SHA-256 `89eaf4249adcf66b4801d5b8af67d9e63b6406a57c9e56bc43c0981d9d6ef6a7`）。
 - ✅ **启动三行（实机）**：`[56.093007] spi 332 attached: readback=0xa002 router=0x0` → `[56.135481] submit mode: async=1 (dagu-gpu-async, 0=synchronous)` → `[56.304879] spi 332 unmasked (drained=0x0 isr=0)`——真中断先挂好、异步开关随之生效，CP 自检通过后才 unmask。
 - ✅ **运行态三采样 1:1:1 + 零故障**（`gpu_fence == count == wakes == iss == ret`）：`t=213.7 s` `GPU-IRQ: attached=1 masked=0 count=314 wakes=314 sleeps=76 errs=0 hangs=0 seen=0x100000 async=1 iss=314 ret=314`；`t=217.2 s` `count=427 wakes=427 sleeps=110 ... iss=427 ret=427`；`t=229.5 s` `count=594 wakes=594 sleeps=115 ... iss=594 ret=594`——零撕裂、零 `ring full` / `ring timeout` / `Submit failed`、零 `cb0_fsr` TF。
 - ✅ **阻塞等待降约 10×**：同一 `count=314` 下 `sleeps=76`（异步）vs `v56b` 同步模式 `sleeps=766` ⇒ 客户端不再为每次提交阻塞整段 fence 时间，提交线程只睡在真正需要结果的 `WaitFence` 上。
@@ -117,6 +128,8 @@
 | **音频子系统（`package/Audio/`）设计底账** | `modules/audio/design.md` |
 | **音频 S0 实证事实（固件段表 / 功放拓扑 / TDM / ADSP 常量）** | `modules/audio/s0-facts.md` |
 | **USB 子系统（`package/UsbDagu/`）：CDC 控制台 + 原生 usbmux 设备链路** | `modules/usb/status.md` |
+| **充电子系统（`package/Power/charging/`）：SMB5 安全提流 + 软件 JEITA** | `modules/charging/status.md`、`../package/Power/charging/DaguChargingCore.h`（白名单/策略/温区）、`../package/common/qcom/DaguSpmiV5.h`（arbiter v5）、`../package/Power/charging/tests/`、`chg.*` 控制台 |
+| **M5 无线 Phase C-1（`package/Bluetooth/`、`package/Wifi/`）** | `modules/bluetooth/status.md` §9 + `phase-c2-plan.md`、`modules/wifi/status.md` + `phase-c-design.md`、`../package/Bluetooth/DaguBtSkCore.h`（naming/kpipe/OID2 契约）、`../package/Wifi/DaguWifiPhaseC.h`（BHI/BHIe 判据）、`bt.*`/`wifi.*` 控制台 |
 | **CPU 调频（EPSS，M4-B `v54`）** | `../package/Power/DaguEpssCore.h`（LUT/上限决策与常量）、`../package/Power/DaguEpss.h`（控制台 ABI）、`../package/Power/tests/epss_core_test.cpp`、本文顶部「焦点」 |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md`（旧；现行进展直接看顶部「焦点」） |
@@ -147,6 +160,11 @@
 | `modules/audio/design.md` | living | 音频拓扑/S0 取证/分阶段路线变化 |
 | `modules/audio/s0-facts.md` | living | 音频 S0 实证事实订正（分区/FAT32/adsp 段表、功放 I2C+GPIO、TDM、ADSP/IPC/SMMU 常量、`j716f` 差异） |
 | `modules/usb/status.md` | living | USB 身份/复合描述符、usbmux 六层因果链、XNU 补丁与 `usb.*` 命令、镜像验收与遗留项 |
+| `modules/charging/status.md` | living | 充电提流策略/安全红线、SW JEITA、`chg.*`、镜像验收与后续优化 |
+| `modules/bluetooth/status.md` | living | 蓝牙 Phase A/B 验收、Phase C-1 真机验收（`v73` 中断 + IBS、`v75` `bt.sk`）、踩坑史与 C-2 入口 |
+| `modules/bluetooth/phase-b-design.md`、`phase-c-design.md`、`phase-c2-plan.md` | living | 蓝牙 Phase B/C 设计与 C-2（BlueTool/QcaBTType0 union-mount + TrustCache）实施计划 |
+| `modules/wifi/status.md` | living | Wi-Fi Phase A/B/C-1 真机验收（`v62`/`v69`/`v77`）、固件清单、门控与 C-2 入口 |
+| `modules/wifi/phase-b-design.md`、`phase-c-design.md` | living | Wi-Fi Phase B（私有 stage-1/BAR0/MHI）与 Phase C（BHI/BHIe/QMI/CE）设计 |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `tools/monitor/dagu-monitor.py` | living | 遥测字段/仪表盘视图/采样参数变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
@@ -157,7 +175,7 @@
 _work/
 ├── index.md  decisions.md  assets.md        顶层：路由 / 决策 / 资产
 ├── knowledge/                                现行通用知识（8 份）
-├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/ usb/
+├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/ usb/ charging/ bluetooth/ wifi/
 │   └── <m>/tmp/                             ← 模块专属临时产物（gitignore）
 ├── tools/                                    build/ dual_sys/ forensics/ + README.md
 ├── third-party/LLM-Docs/                    上游文档副本
@@ -170,7 +188,7 @@ _work/
 ## 规则（2026-11-30 起）
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
-- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`、`usb`）。
+- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`、`usb`、`charging`、`bluetooth`、`wifi`）。
 - GPU 的**进度**只写 `../package/Adreno650/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
 - 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓共 **15 个**随代码提交的构建脚本，分两处：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属脚本（`dagu-<module>.py` 命名；`__pycache__` 不入库）。`board.toml` 里 dagu 脚本写 `dagu/<name>.py`（相对 `tree/scripts/`），另一类写 `scripts/dagu/<name>.py`（相对树根）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。
