@@ -10,7 +10,8 @@
 #
 # Usage: _work/tools/build/build-boot.sh [--skip-payload] [--skip-bootimg]
 # Env:   OUT, TRUST_BUNDLE, UNIXNU_UEFI, UNIQUE_CHIP_ID, UI_SCALE, DEVICE_DIR,
-#        EXTRA_KERNEL_ARGS (space separated, e.g. "data-reset=1")
+#        EXTRA_KERNEL_ARGS (space separated, e.g. "data-reset=1"), DATA_SEED
+#        (explicit Data seed; default: unixnu.local.toml's data_ramdisk)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -23,7 +24,17 @@ DEVICE_DIR="${DEVICE_DIR:-$OUT/dagu/ipados-17.7.11-21H461/dagu}"
 UNIQUE_CHIP_ID="${UNIQUE_CHIP_ID:-ac6ddcb54ddd360b}"
 UI_SCALE="${UI_SCALE:-4}"
 DTB="$UEFI/Resources/DTBs/dagu.dtb"
-DATA_SEED="${DATA_SEED:-$ROOT/.cache/firmware/data-21H461.dbr}"
+# No hardcoded default: --data-ramdisk overrides unixnu.local.toml's data_ramdisk, so a
+# default here silently swapped the 37 GiB Data seed (data-21H461-37g.dbr) for the small
+# data-21H461.dbr. Only an explicit DATA_SEED is forwarded (see the payload block).
+DATA_SEED="${DATA_SEED:-}"
+
+# First uncommented data_ramdisk from the local config; prints nothing when unset.
+cfg_data_ramdisk() {
+    [ -f "$ROOT/unixnu.local.toml" ] || return 0
+    sed -nE 's/^[[:space:]]*data_ramdisk[[:space:]]*=[[:space:]]*"([^"]{1,})".*/\1/p' \
+        "$ROOT/unixnu.local.toml" | head -n1
+}
 
 skip_payload=0
 skip_bootimg=0
@@ -113,10 +124,22 @@ if [ "$skip_payload" -eq 0 ]; then
         echo "== payload carries GPU addon: $GPU_ADDON =="
     fi
     echo "== payload (owner trust cache: $(basename "$BUNDLE")) =="
-    [ -f "$DATA_SEED" ] || { echo "missing Data seed: $DATA_SEED" >&2; exit 1; }
+    # unixnu.local.toml carries data_ramdisk (whatever seed it currently names); an explicit
+    # --data-ramdisk would override it. Pass that flag only for an explicit DATA_SEED, and
+    # validate whichever seed actually takes effect (explicit > config > 37g fallback file).
+    data_seed="${DATA_SEED:-$(cfg_data_ramdisk)}"
+    [ -n "$data_seed" ] || data_seed=".cache/firmware/data-21H461-37g.dbr"
+    case "$data_seed" in
+        /*) ;;
+        *) data_seed="$ROOT/$data_seed" ;;
+    esac
+    [ -f "$data_seed" ] || { echo "missing Data seed: $data_seed" >&2; exit 1; }
+    echo "== data seed: $data_seed =="
     payload_cmd=(python3 ./unixnu build payload -D "$ROOT" --config "$ROOT/unixnu.local.toml" --out "$OUT"
-                 --unique-chip-id "$UNIQUE_CHIP_ID" --owner-trust-cache "$BUNDLE"
-                 --data-ramdisk "$DATA_SEED" --skip-setup)
+                 --unique-chip-id "$UNIQUE_CHIP_ID" --owner-trust-cache "$BUNDLE" --skip-setup)
+    if [ -n "${DATA_SEED:-}" ]; then
+        payload_cmd+=(--data-ramdisk "$DATA_SEED")
+    fi
     [ -n "${GPU_ADDON:-}" ] && payload_cmd+=(--gpu-addon "$GPU_ADDON")
     for arg in ${EXTRA_KERNEL_ARGS:-}; do payload_cmd+=(--kernel-arg "$arg"); done
     [ -n "${EXTRA_KERNEL_ARGS:-}" ] && echo "== extra kernel args: ${EXTRA_KERNEL_ARGS} =="
