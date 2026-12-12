@@ -30,7 +30,7 @@
 | `data-store/dump-data-store.py`、`rebuild-data-image.py` | Data 卷离线取证：dump store → 重建可挂载镜像 | 见 `modules/display/notes.md` §4 |
 | `fdt_inventory.py` | 原厂 FDT → Markdown 硬件清单（`knowledge/hardware.md` 由此而来） | `UNIXNU_STOCK_FDT=inputs/stock.fdt fdt_inventory.py > hardware.md` |
 | `dagu-trace.py` | `DebugTrace v2` 事件流取回 → Perfetto（`ui.perfetto.dev`）/ FlameGraph / **逐帧 SQLite**；`--replay` 离线重跑、`--sql-summary` 直出 Top 帧与热点 | `python3 _work/tools/forensics/dagu-trace.py --duration 20 --sql-summary`（详见 §1.5） |
-| `dagu-cdc.py` | USB 控制台统一诊断 + **PC 自动符号化**：`status/stats/watch/replay`、`loglevel`（按子模块名算掩码）、`thr --sym`、`sym` | `python3 _work/tools/forensics/dagu-cdc.py loglevel gpu i client,bo --dry-run`（详见 §1.5） |
+| `dagu-cdc.py` | USB 控制台统一诊断 + **PC 自动符号化**：`status/stats/watch/fps/replay`、`loglevel`（按子模块名算掩码）、`thr --sym`、`sym` | `python3 _work/tools/forensics/dagu-cdc.py loglevel gpu i client,bo --dry-run`（详见 §1.5） |
 
 ### 1.3 `dual_sys/` —— 双系统分区（**写操作，先备份**）
 
@@ -84,12 +84,23 @@ log.off → [stats.on 200] → trace.clear → trace.on → 等待 --duration �
 python3 _work/tools/forensics/dagu-cdc.py status                    # 一次性板级状态
 python3 _work/tools/forensics/dagu-cdc.py stats                     # 一次性 STATS（monitor ABI 行）
 python3 _work/tools/forensics/dagu-cdc.py watch --interval 1.0 --out run.log
+python3 _work/tools/forensics/dagu-cdc.py fps --interval 0.5 --count 3   # 实时 FPS/提交率（Ctrl-C 停）
+python3 _work/tools/forensics/dagu-cdc.py fps --interval 1 --csv /tmp/fps.csv
 python3 _work/tools/forensics/dagu-cdc.py replay --out boot.log      # 控制台日志环形区
 python3 _work/tools/forensics/dagu-cdc.py loglevel gpu i client,bo --dry-run
 python3 _work/tools/forensics/dagu-cdc.py thr 72 --sym               # usb.thr + pc/lr 还原
 python3 _work/tools/forensics/dagu-cdc.py sym 0xfffffff00700e514 0x100004a20
 ```
 
+- `fps [--interval 1.0] [--count 0] [--csv PATH]`：发 `stats.on <ms>` 收 `STATS v=1` 流，每收到**连续两行**就算一条样本，打印一行
+  `up/fps/sub/s/gpu/disp/gpu_busy/mem_free`；`--count 0` 一直跑，Ctrl-C 优雅停，**退出时一定发 `stats.off`**，并打印
+  `samples=N avg_fps=... min_fps=... max_fps=... avg_sub=.../s (skipped=N)`。`--csv` 写入（覆盖）标准表头 + 每样本一行（`ts,up_s,dup_s,fps,sub_per_s,gpu_mhz,disp_hz,gpu_busy_pct,gpu_busy_mhz,mem_free_mib`）。
+  **换算口径（单位已核实，勿再猜）**：`fps = Δdisp_ret/Δup_s`（真实送显帧率，不是 `disp_cp`/`disp_tx`——零拷贝路径上恒 0）；
+  `sub/s = Δgpu_fence/Δup_s`（`gpu_fence` 报的是 **retired**，UINT32）；`gpu_busy` 是 GMU `XOCLK_0` 的**累计 19.2 MHz XO tick 计数**
+  （`DAGU_MONITOR_GPU_XO_HZ`，1 tick = 52.083 ns，**不是百分比/ns/GPU 周期**），故 `gpu_busy% = Δticks/(Δup_s×19.2e6)×100`；
+  `mem_free` 是**空闲页数**（×`mem_pg` 才是字节）。`Δup_ms<=0` 或计数器回退（重启 / 32-bit fence 回绕）只打 `[skip]` 不计样本，不崩。
+- 实跑口径示例（`gen/trace/fps-check/meta.json` 的 15 行真机 `STATS` 回放）：`samples=14 avg_fps=73.71 min_fps=53.92 max_fps=114.43 avg_sub=80.41/s (skipped=0)`；
+  单条 200 ms 样本天然抖动（11~23 帧/窗），要看稳态取 `avg_fps` 或加长 `--interval`。
 - `loglevel <mod> <v|d|i|w|e> <sub1,sub2|all|0>`：掩码由 `DebugTags.def` 按**子模块名**算（写错名字直接报错并列出可用项），不再手算 hex；`--dry-run` 只打印命令。
 - **内核地址**（`>= 0xfffffff000000000`）：自动找 `build/*/kernel.macho` / `out/ipsw/*/kernelcache*`（或 `--kernel`），`xcrun llvm-nm -n --defined-only` 一次导出后缓存到 `/tmp/dagu-ksym-<mtime>.json`，Python `bisect` 出 `symbol+0xoff`；`--kslide` 折算 KASLR。
 - **用户态地址**：找本地 `dyld_shared_cache*`（或 `--dsc`）后调 `/usr/local/bin/ipsw dyld a2s` 给 `dylib!symbol+off`；找不到就明确降级为 `(no dyld_shared_cache; pass --dsc)`，**不猜**。

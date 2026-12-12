@@ -7,12 +7,20 @@ Zero third-party dependencies (Python standard library only). One binary replace
     status                     one-shot board state
     stats                      one-shot STATS line (the monitor ABI line)
     watch [--interval 1.0]     stream STATS live (like dagu-monitor.py, but minimal)
+    fps [--interval 1.0] [--count 0] [--csv PATH]
+                               two consecutive `STATS v=1` lines -> real panel FPS,
+                               submit rate and GPU busy% (units verified, see below)
     replay [--out FILE]        dump the console's buffered log ring, optionally to a file
     loglevel <mod> <v|d|i|w|e> <sub1,sub2|all|0>
                                build the sub-module bitmask from DebugTags.def -- no more
                                hand-computed hex; --dry-run prints, does not send
     thr <pid> [--sym]          usb.thr <pid>, then symbolize every PC/LR
     sym <addr...>              offline batch symbolication (kernel + user addresses)
+
+`fps` is delta-only arithmetic on the pinned monitor line:
+`fps = d(disp_ret)/d(up_s)`, `sub/s = d(gpu_fence)/d(up_s)`,
+`gpu_busy% = d(gpu_busy)/(d(up_s) * 19.2e6) * 100` -- `gpu_busy` counts GPU busy
+cycles on the 19.2 MHz XO clock, it is not a percentage (see the section comment).
 
 Symbolication deliberately shells out to the tools already on this host instead of
 re-implementing Mach-O parsing:
@@ -35,6 +43,7 @@ Usage:
     python3 _work/tools/forensics/dagu-cdc.py loglevel display d all
     python3 _work/tools/forensics/dagu-cdc.py thr 72 --sym
     python3 _work/tools/forensics/dagu-cdc.py sym 0xfffffff007004000 0x100004a20
+    python3 _work/tools/forensics/dagu-cdc.py fps --interval 0.5 --count 3
     python3 _work/tools/forensics/dagu-cdc.py --self-test
 """
 
@@ -255,6 +264,137 @@ def open_port(args):
     if not port:
         sys.exit("[cdc] no /dev/cu.usbmodem* found; pass --port")
     return SerialPort(port, args.baud)
+
+
+# ---------------------------------------------------------------------------
+# fps: `STATS v=1` -> real panel FPS / submit rate
+# ---------------------------------------------------------------------------
+# Field provenance and UNITS, verified against the producers (do not re-guess):
+#   up_ms      mach_absolute_time -> ms, monotonic (package/Monitor/DaguMonitor.cpp).
+#   disp_ret   display retirement count (UINT64, monotonic). One bump == one frame the
+#              display really retired to the panel. NOT disp_cp/disp_tx (CPU copies -- 0
+#              on the zero-copy scanout path) and NOT disp_vs (delivered vsync events).
+#   gpu_fence  GPU fence counter, UINT32 (DaguMonitor.h). A650Publish reports `retired`
+#              (CP really finished), never `issued`; 32-bit, so it wraps after ~4.29 G
+#              submissions -- a wrap is a skipped sample, not a 4 GHz submit rate.
+#   gpu_busy   A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0 (A650Publish.cpp): a cumulative
+#              *tick* counter of GPU busy cycles on the 19.2 MHz XO clock
+#              (DAGU_MONITOR_GPU_XO_HZ = 19200000, 1 tick = 52.0833 ns). It is NOT a
+#              percentage, NOT nanoseconds and NOT GPU core cycles, so
+#              `d(gpu_busy) / (d(up_s) * 19.2e6)` is the only correct conversion -- the
+#              same arithmetic package/Monitor/DaguHud.cpp uses for its busy bar.
+#   disp_hz    nominal vsync rate (120 on dagu); gpu_mhz is the requested OPP.
+#   mem_free   a FREE PAGE COUNT, not bytes: multiply by mem_pg (page size on the same
+#              line, 4096 on dagu) before scaling to MiB.
+XO_HZ = 19_200_000
+STATS_RE = re.compile(r"\bSTATS v=(\d+)\b(.*)")
+FPS_KEYS = ("up_ms", "gpu_mhz", "gpu_busy", "gpu_fence", "disp_ret", "disp_hz", "mem_free")
+CSV_COLUMNS = ("ts", "up_s", "dup_s", "fps", "sub_per_s", "gpu_mhz", "disp_hz",
+               "gpu_busy_pct", "gpu_busy_mhz", "mem_free_mib")
+FPS_LEGEND = ("[cdc] fps = d(disp_ret)/d(up_s) | sub/s = d(gpu_fence)/d(up_s) | "
+              "gpu_busy = d(ticks)/(d(up_s)*19.2e6) from GMU XOCLK_0 @19.2 MHz "
+              "(1 tick = 52.083 ns)")
+
+
+class SamplesReached(Exception):
+    """`--count N` met: unwind out of the serial pump instead of polling forever."""
+
+
+def parse_stats(line):
+    """`STATS v=1 up_ms=... k=v ...` -> {field: int} (plus `_v`); None otherwise.
+
+    Only v=1 is accepted: that field set is the pinned monitor ABI
+    (`dagu_monitor_format_kv()`), so on any other version these deltas would be a guess.
+    The `[usb] STATS: ...` human summary never matches -- it has no `v=`.
+    """
+    m = STATS_RE.search(line)
+    if not m or int(m.group(1)) != 1:
+        return None
+    vals = {"_v": 1}
+    for tok in m.group(2).split():
+        if "=" not in tok:
+            continue
+        key, value = tok.split("=", 1)
+        try:
+            vals[key] = int(value, 10)
+        except ValueError:
+            continue
+    if any(key not in vals for key in FPS_KEYS):
+        return None
+    return vals
+
+
+def fps_sample(prev, cur):
+    """Two consecutive STATS dicts -> (sample, None), or (None, reason) to skip.
+
+    A sample is dropped, never guessed, when the clock did not advance or a counter went
+    backwards: a reboot, a 32-bit `gpu_fence` wrap and a re-read of the same line all
+    look like that, and pretending otherwise prints a fake 0 fps or a 4 GHz submit rate.
+    """
+    dup_ms = cur["up_ms"] - prev["up_ms"]
+    if dup_ms <= 0:
+        return None, "up_ms did not advance (%d -> %d)" % (prev["up_ms"], cur["up_ms"])
+    dup_s = dup_ms / 1000.0
+    for key in ("disp_ret", "gpu_fence", "gpu_busy"):
+        if cur[key] < prev[key]:
+            return None, "%s went backwards (%d -> %d: counter wrap or reboot)" % (
+                key, prev[key], cur[key])
+    d_ret = cur["disp_ret"] - prev["disp_ret"]
+    d_sub = cur["gpu_fence"] - prev["gpu_fence"]
+    d_busy = cur["gpu_busy"] - prev["gpu_busy"]
+    page = cur.get("mem_pg") or 4096
+    return {
+        "up_s": cur["up_ms"] / 1000.0,
+        "dup_s": dup_s,
+        "frames": d_ret,
+        "subs": d_sub,
+        "fps": d_ret / dup_s,
+        "sub_per_s": d_sub / dup_s,
+        "gpu_mhz": cur["gpu_mhz"],
+        "disp_hz": cur["disp_hz"],
+        "busy_pct": 100.0 * d_busy / (dup_s * XO_HZ),
+        "busy_mhz": d_busy / dup_s / 1e6,
+        "busy_ticks_per_s": d_busy / dup_s,
+        "mem_free_mib": cur["mem_free"] * page / float(1 << 20),
+    }, None
+
+
+def format_fps_row(index, sample, wall=None):
+    """One self-describing line: every derived value carries its unit."""
+    return ("[%3d] %s up=%9.3fs  fps=%7.2f  sub/s=%7.2f  gpu=%4dMHz  disp=%4dHz  "
+            "gpu_busy=%6.2f%% (%.2fMHz of 19.2MHz XO)  mem_free=%5.0fMiB"
+            % (index, wall or time.strftime("%H:%M:%S"), sample["up_s"], sample["fps"],
+               sample["sub_per_s"], sample["gpu_mhz"], sample["disp_hz"],
+               sample["busy_pct"], sample["busy_mhz"], sample["mem_free_mib"]))
+
+
+def format_fps_summary(samples, skipped=0):
+    """The exit line, one fixed shape: samples/avg_fps/min_fps/max_fps/avg_sub."""
+    if not samples:
+        return ("[cdc] summary: samples=0  avg_fps=--  min_fps=--  max_fps=--  "
+                "avg_sub=--/s  (skipped=%d)" % skipped)
+    fps = [s["fps"] for s in samples]
+    sub = [s["sub_per_s"] for s in samples]
+    return ("[cdc] summary: samples=%d  avg_fps=%.2f  min_fps=%.2f  max_fps=%.2f  "
+            "avg_sub=%.2f/s  (skipped=%d)"
+            % (len(samples), sum(fps) / len(fps), min(fps), max(fps),
+               sum(sub) / len(sub), skipped))
+
+
+def fps_csv_row(sample, stamp=None):
+    """One CSV row in `CSV_COLUMNS` order (no quoting needed: no field has a comma)."""
+    return ",".join([
+        stamp or time.strftime("%Y-%m-%d %H:%M:%S"),
+        "%.3f" % sample["up_s"],
+        "%.3f" % sample["dup_s"],
+        "%.2f" % sample["fps"],
+        "%.2f" % sample["sub_per_s"],
+        str(sample["gpu_mhz"]),
+        str(sample["disp_hz"]),
+        "%.2f" % sample["busy_pct"],
+        "%.2f" % sample["busy_mhz"],
+        "%.0f" % sample["mem_free_mib"],
+    ])
 
 
 # ---------------------------------------------------------------------------
@@ -499,6 +639,72 @@ def cmd_watch(args):
     return 0 if count else 1
 
 
+def cmd_fps(args):
+    """Live FPS/submit-rate from the STATS stream (two consecutive lines per sample)."""
+    ser = open_port(args)
+    interval_ms = max(50, int(round(args.interval * 1000)))
+    limit = max(0, args.count)
+    samples, skipped = [], []
+    prev = {}
+    sink = None
+    if args.csv:
+        path = Path(args.csv)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        sink = path.open("w", encoding="utf-8", newline="")
+        sink.write(",".join(CSV_COLUMNS) + "\n")
+        sink.flush()
+    print("[cdc] fps: `stats.on %d` -> %s" % (interval_ms, "until Ctrl-C" if not limit
+                                              else "%d sample(s)" % limit))
+    print(FPS_LEGEND)
+
+    def on_line(line):
+        nonlocal prev
+        cur = parse_stats(line)
+        if cur is None:
+            return
+        if prev:
+            sample, reason = fps_sample(prev, cur)
+            if sample is None:
+                # Counter wrap / reboot / duplicate line: print why, keep streaming.
+                skipped.append(reason)
+                print("[skip] %s" % reason)
+            else:
+                samples.append(sample)
+                wall = time.strftime("%H:%M:%S")
+                print(format_fps_row(len(samples), sample, wall))
+                if sink:
+                    sink.write(fps_csv_row(sample) + "\n")
+                    sink.flush()
+                if limit and len(samples) >= limit:
+                    raise SamplesReached()
+        prev = cur
+
+    try:
+        ser.poll(quiet=0.05, timeout=0.2)
+        ser.send("stats.on %d" % interval_ms)
+        try:
+            while True:
+                ser.poll(quiet=0.40, timeout=0.50, on_line=on_line)
+        except SamplesReached:
+            pass
+    except KeyboardInterrupt:
+        print()
+    finally:
+        # `stats.off` must leave the board silent whatever ended the loop; a second
+        # Ctrl-C during the drain must not skip the close.
+        try:
+            ser.send("stats.off")
+            time.sleep(0.05)
+            ser.poll(quiet=0.10, timeout=0.30)
+        except (OSError, KeyboardInterrupt):
+            pass
+        ser.close()
+        if sink:
+            sink.close()
+    print(format_fps_summary(samples, len(skipped)))
+    return 0 if samples else 1
+
+
 def cmd_replay(args):
     ser = open_port(args)
     try:
@@ -679,6 +885,114 @@ def self_test(args):
         kind, text = sym.resolve(0x100004A20)
         check("ipsw a2s answers for a user VA", kind == "user" and bool(text), text)
 
+    # 7. fps: `STATS v=1` -> real panel FPS. Both fixtures are VERBATIM device lines
+    #    lifted from gen/trace/fps-check/meta.json (2026-12-12 19:27, v117 smoke):
+    #    the first and the last line of that 2.836 s window, i.e. exactly the real
+    #    73.70 FPS pacing being chased to 120 Hz -- no synthetic numbers invented here.
+    stats_a = (
+        "STATS v=1 up_ms=1719903 cpu0=1517 cpu1=1766 cpu2=1978 gpu_on=1 gpu_mhz=670 "
+        "gpu_busy=452762374 gpu_fence=5782 disp_cp=0 disp_tx=0 disp_ret=5815 disp_vs=0 "
+        "disp_hz=120 disp_cp_us=0 disp_cp_tot_us=0 bl=1024 bl_max=2047 mem_free=246788 "
+        "mem_act=262813 mem_inact=261117 mem_wire=290288 mem_spec=371196 mem_pg=4096")
+    stats_b = (
+        "STATS v=1 up_ms=1722739 cpu0=1517 cpu1=1766 cpu2=1978 gpu_on=1 gpu_mhz=670 "
+        "gpu_busy=475790174 gpu_fence=6010 disp_cp=0 disp_tx=0 disp_ret=6024 disp_vs=0 "
+        "disp_hz=120 disp_cp_us=0 disp_cp_tot_us=0 bl=1024 bl_max=2047 mem_free=248503 "
+        "mem_act=263208 mem_inact=261336 mem_wire=287995 mem_spec=371188 mem_pg=4096")
+    a, b = parse_stats(stats_a), parse_stats(stats_b)
+    check("fps: real `STATS v=1` line parsed",
+          bool(a) and bool(b) and a["up_ms"] == 1719903 and a["disp_ret"] == 5815
+          and a["gpu_busy"] == 452762374 and a["gpu_fence"] == 5782
+          and a["disp_hz"] == 120 and a["mem_pg"] == 4096,
+          str(a))
+    check("fps: `[usb] STATS:` summary line ignored",
+          parse_stats("[usb] STATS: up=1719.9s cpu=1517/1766/1978MHz gpu=on") is None)
+    check("fps: STATS v=2 refused (ABI moved)",
+          parse_stats("STATS v=2 up_ms=1 gpu_mhz=1 gpu_busy=0 gpu_fence=0 disp_ret=0 "
+                      "disp_hz=60 mem_free=1") is None)
+    check("fps: line without disp_ret refused",
+          parse_stats("STATS v=1 up_ms=1 gpu_mhz=1 gpu_busy=0 gpu_fence=0 "
+                      "disp_hz=60 mem_free=1") is None)
+
+    first, reason = fps_sample(a, b)
+    check("fps: real 73.70 FPS (209 frames / 2.836 s)",
+          first is not None and "%.2f" % first["fps"] == "73.70",
+          "%s %s" % (first and "%.4f" % first["fps"], reason))
+    check("fps: sub/s = d(gpu_fence)/d(up_s) (228 / 2.836 s)",
+          first is not None and "%.2f" % first["sub_per_s"] == "80.39",
+          first and "%.4f" % first["sub_per_s"])
+    check("fps: gpu_busy is XOCLK_0 ticks @19.2MHz (d=23027800 -> 42.29%)",
+          first is not None and "%.2f" % first["busy_pct"] == "42.29",
+          first and "%.4f" % first["busy_pct"])
+    check("fps: 42.29% == 8.12MHz busy equivalent",
+          first is not None and "%.2f" % first["busy_mhz"] == "8.12",
+          first and "%.4f" % first["busy_mhz"])
+    check("fps: mem_free pages -> MiB (248503 * 4096 B)",
+          first is not None and "%.0f" % first["mem_free_mib"] == "971",
+          first and "%.2f" % first["mem_free_mib"])
+    check("fps: one-line row carries fps/sub/gpu_busy units",
+          first is not None and "fps=  73.70" in format_fps_row(1, first, "19:27:00")
+          and "sub/s=" in format_fps_row(1, first) and "19.2MHz XO" in format_fps_row(1, first)
+          and "mem_free=" in format_fps_row(1, first),
+          first and format_fps_row(1, first, "19:27:00"))
+
+    # Same line twice, clock going backwards, and 32-bit `gpu_fence` wrapping: all three
+    # must skip with a reason instead of printing a bogus rate.
+    sample, reason = fps_sample(a, dict(a))
+    check("fps: duplicate line skipped (dup_ms == 0)",
+          sample is None and "did not advance" in reason, str(reason))
+    back = dict(b)
+    back["up_ms"] = a["up_ms"] - 5
+    sample, reason = fps_sample(a, back)
+    check("fps: uptime going backwards skipped",
+          sample is None and "did not advance" in reason, str(reason))
+    wrapped = dict(b)
+    wrapped["gpu_fence"] = 7
+    sample, reason = fps_sample(a, wrapped)
+    check("fps: 32-bit gpu_fence wrap skipped",
+          sample is None and "gpu_fence went backwards" in reason, str(reason))
+    rebooted = dict(b)
+    rebooted["disp_ret"], rebooted["gpu_busy"] = 12, 0
+    sample, reason = fps_sample(a, rebooted)
+    check("fps: reboot (disp_ret/gpu_busy reset) skipped",
+          sample is None and "disp_ret went backwards" in reason, str(reason))
+
+    # Summary + CSV plumbing on three samples with known rates: 73.70, 90.00, 40.00 fps.
+    mid = dict(b)
+    mid["up_ms"], mid["disp_ret"] = 1722939, 6042
+    mid["gpu_fence"] = 6028
+    mid["gpu_busy"] = 475790174 + 3_840_000   # 200 ms at full 19.2 MHz = 100%
+    tail = dict(mid)
+    tail["up_ms"], tail["disp_ret"] = 1723139, 6050
+    tail["gpu_fence"] = 6044                   # +16 subs in 200 ms = 80/s
+    tail["gpu_busy"] = mid["gpu_busy"]         # idle window
+    s2, _ = fps_sample(b, mid)
+    s3, _ = fps_sample(mid, tail)
+    trio = [first, s2, s3]
+    check("fps: 100%/0% busy windows from XO ticks",
+          s2 is not None and s3 is not None and "%.2f" % s2["busy_pct"] == "100.00"
+          and "%.2f" % s3["busy_pct"] == "0.00",
+          "%s / %s" % (s2 and s2["busy_pct"], s3 and s3["busy_pct"]))
+    summary = format_fps_summary(trio, skipped=2)
+    check("fps: summary samples/avg/min/max/avg_sub",
+          "samples=3" in summary and "avg_fps=67.90" in summary
+          and "min_fps=40.00" in summary and "max_fps=90.00" in summary
+          and "avg_sub=83.46/s" in summary and "skipped=2" in summary, summary)
+    check("fps: empty summary stays parseable",
+          format_fps_summary([], skipped=1).startswith(
+              "[cdc] summary: samples=0  avg_fps=--  min_fps=--  max_fps=--  avg_sub=--/s"))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        path = Path(tmpdir) / "fps.csv"
+        path.write_text(",".join(CSV_COLUMNS) + "\n"
+                        + "".join(fps_csv_row(s) + "\n" for s in trio), encoding="utf-8")
+        rows = path.read_text(encoding="utf-8").strip().splitlines()
+        cells = rows[1].split(",") if len(rows) > 1 else []
+        check("fps: csv header + one row per sample",
+              len(rows) == 4 and rows[0] == ",".join(CSV_COLUMNS), str(len(rows)))
+        check("fps: csv row carries fps / busy% / mib",
+              len(cells) == len(CSV_COLUMNS) and cells[3] == "73.70"
+              and cells[7] == "42.29" and cells[9] == "971", str(cells))
+
     if failures:
         print("[self-test] %d FAILED: %s" % (len(failures), ", ".join(failures)))
         return 1
@@ -711,6 +1025,7 @@ def main(argv=None):
                "  dagu-cdc.py loglevel gpu i client,bo --dry-run\n"
                "  dagu-cdc.py thr 72 --sym\n"
                "  dagu-cdc.py sym 0xfffffff007004000\n"
+               "  dagu-cdc.py fps --interval 0.5 --count 3\n"
                "  dagu-cdc.py --self-test\n")
     ap.add_argument("--self-test", action="store_true", help="run built-in self test")
     ap.add_argument("--kernel", help="kernel.macho / kernelcache for kernel symbols")
@@ -727,6 +1042,15 @@ def main(argv=None):
     p.add_argument("--interval", type=float, default=1.0, help="seconds (default 1.0)")
     p.add_argument("--out", help="append samples to this file")
     p.set_defaults(func=cmd_watch)
+
+    p = sub.add_parser("fps", parents=[common],
+                       help="live panel FPS / submit rate from consecutive STATS lines")
+    p.add_argument("--interval", type=float, default=1.0,
+                   help="stats.on interval in seconds (default 1.0)")
+    p.add_argument("--count", type=int, default=0,
+                   help="stop after N samples (0 = until Ctrl-C)")
+    p.add_argument("--csv", help="also write one row per sample to this CSV")
+    p.set_defaults(func=cmd_fps)
 
     p = sub.add_parser("replay", parents=[common], help="dump the console log ring")
     p.add_argument("--out", help="write to this file instead of stdout")

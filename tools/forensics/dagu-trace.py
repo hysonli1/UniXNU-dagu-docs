@@ -124,6 +124,7 @@ DEFAULT_TRACE_EVENTS = {
     "GPU.bo": {
         0x10: "WalkPages", 0x11: "CacheMaint", 0x12: "LockWait",
         0x13: "MapBatch", 0x14: "Unmap", 0x15: "Free", 0x16: "CacheMaintSkip",
+        0x17: "CacheMaintPub", 0x18: "CacheMaintAcq",
     },
     "GPU.smmu": {
         0x20: "MapBatch", 0x21: "Unmap", 0x22: "TLBI", 0x23: "ActivateVm", 0x24: "CreateVm",
@@ -1187,7 +1188,12 @@ class Classifier:
             out.add("bo_map")
         if ev.name == "MapBatch" and ev.sub == self.bo:
             out.add("bo_map")
-        if ev.name == "CacheMaint" and ev.sub == self.bo:
+        # v118 split the one CacheMaint span into three: 0x11 stays the full-flush
+        # fallback, 0x17/0x18 are the Submit-side and retire-side targeted flushes. All
+        # three are the same cost line, so they share the `cache` bucket; 0x16
+        # CacheMaintSkip is an instant `i` marker (BOs skipped), NOT a duration -- keep
+        # it out or the bucket double-counts a saving as work.
+        if ev.name in ("CacheMaint", "CacheMaintPub", "CacheMaintAcq") and ev.sub == self.bo:
             out.add("cache")
         if ev.name == "TLBI" and ev.sub == self.smmu:
             out.add("tlbi")

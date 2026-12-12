@@ -243,3 +243,12 @@ common/   DebugUtil/DebugConsole.cpp DebugUtil/DebugTrace.cpp DebugUtil/DebugTra
 `f9b86f0` trace v2 · `c2aceb6` SMMU P1 · `02cfe50` CP 切表 · `c05711b` service+测试 · `e604c1c` 5 块目录重整（+`A650BoCache` 拆分、2 处 trace 编号）· `f39f27f` host 测试拆域（70 tests）+ 文档同步。`sh package/Adreno650/tests/run-host-tests.sh` EXIT=0 PASS。
 
 **4 阶段全部收官**：Phase 0 体检 → Phase 1 `v115b` → Phase 2 `v116` → Phase 3 `v117`（本笔，目录重整定型为 `include/ services/ kernel/ diag/ docs/` 五块）。
+
+## 14. v118 帧率冲刺版真机验收（2026-12-12 22:45，已通过）
+
+**镜像** `gen/img/boot-v118-gpu-fps-sprint-20261212-2101.img`（`169,926,656 B`，SHA-256 `251d8c65…`）；`kernel.macho` SHA-256 `5bf8a042…`；`__GLOBAL__sub_I_`=110、`MaintainByDescriptor`=0；3 个 display-watch 强符号反汇编核验通过。
+
+- **长稳（98 分钟）**：`up=5868.5s`、`iss=ret=16424`、`disp_dir=disp_ret=15905`、`vm_sw=cp_sw=364(drain=0)`；**0** err / hang。
+- **量化对比**（`gen/trace/v118-fps/trace.db` vs `v117` `fps-check`）：`CacheMaintPub` `356.42 → 1.19 ms`（**-99.7%**），全局 skip 率 `89.3% → 95.3%`；`FenceWait` 晚醒 p50 `861 → 68 µs`（**12.7×**）；`Swap` p50 `12.92 → 10.82 ms`、`Retire` p50 `9.69 → 8.80 ms`。
+- **Display Fence-Watch 中断实证**：`0.10–0.70 ms` 唤醒 `DirectScanout`（不再等定时器 tick）。
+- **下一瓶颈**：`CacheMaintAcq` 在 `backboardd` `WaitFence` 仍每帧刷 4000 页（15.625 MiB = 1600×2560×4 全屏面），均 `1.56 ms`，186× = **290.1 ms**。
