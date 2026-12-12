@@ -228,3 +228,18 @@ common/   DebugUtil/DebugConsole.cpp DebugUtil/DebugTrace.cpp DebugUtil/DebugTra
 - **当前帧率与新 #1**：`Swap` 均 **61.6 FPS**（`p50=14.00 ms`、`min=8.51 ms`）；新 #1（唯一大瓶颈）为 `FenceWait` **897.91 ms**（171 次、均 5.25 ms 等 GPU 渲染），加 CPU/Metal 侧 ~6–7 ms 即单帧主体。
 - **待修 2 处 trace 编号瑕疵**：`A650BoArena.cpp:1768` 的 `0x12u`、`A650Cp.cpp:829` 的 `0x31u` 未走 `TraceEvents.def` 具名枚举（只影响 dump 可读性，不影响功能）。
 - **提交**：设备仓 `f9b86f0`（trace）/ `c2aceb6`（SMMU P1）/ `02cfe50`（CP 切表）/ `c05711b`（service + 测试），**均本地、未 push**；`sh package/Adreno650/tests/run-host-tests.sh` EXIT=0 PASS。
+
+## 13. Phase 3（v117）收官验收（2026-12-12 19:10，全部 4 阶段完结）
+
+**镜像** `gen/img/boot-v117-gpu-phase3-reorg-20261212-1857.img`（`169,926,656 B`，SHA-256 `a956bcaa3481cdfdf05bc9310bdc7701945d4ae1bc2525383b69638bef0d8048`）；`kernel.macho` SHA-256 `94518c0afea6250c86e59898b45311e00be5fd4b7800208153e4fbf193fb4483`；`__GLOBAL__sub_I_`=110、`MaintainByDescriptor`=0（v110 内存模型无回流），addon 27 项未重建。
+
+**真机冒烟（`up=642.2s`，全部 PASS、0 故障）**：
+- `CP_SMMU_TABLE_UPDATE probe PASSED`（`A650Cp.cpp:943`）；`SelfTestPerProcIsolation PASSED`（Cp 模式 0 降级）。
+- `GPU-IRQ iss=ret=2708 errs=0 hangs=0`；`GPU-PERF vm_sw=143 drain_us=0 max_us=0`。
+- `GPU-V116 cp_sw=143 flush=10600 skip=88909 retire=2706 flags=0xf`（skip 率 **89.3%**）；`disp_dir=disp_ret=3002`。
+- 0 err / hang / fault / poison；代码仓 `git status --short` 仅余未入库 `?? gen/`。
+
+**本地提交（`f9b86f0..HEAD` 共 6 笔，均本地、未 push）**：
+`f9b86f0` trace v2 · `c2aceb6` SMMU P1 · `02cfe50` CP 切表 · `c05711b` service+测试 · `e604c1c` 5 块目录重整（+`A650BoCache` 拆分、2 处 trace 编号）· `f39f27f` host 测试拆域（70 tests）+ 文档同步。`sh package/Adreno650/tests/run-host-tests.sh` EXIT=0 PASS。
+
+**4 阶段全部收官**：Phase 0 体检 → Phase 1 `v115b` → Phase 2 `v116` → Phase 3 `v117`（本笔，目录重整定型为 `include/ services/ kernel/ diag/ docs/` 五块）。
