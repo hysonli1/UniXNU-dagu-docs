@@ -252,3 +252,12 @@ common/   DebugUtil/DebugConsole.cpp DebugUtil/DebugTrace.cpp DebugUtil/DebugTra
 - **量化对比**（`gen/trace/v118-fps/trace.db` vs `v117` `fps-check`）：`CacheMaintPub` `356.42 → 1.19 ms`（**-99.7%**），全局 skip 率 `89.3% → 95.3%`；`FenceWait` 晚醒 p50 `861 → 68 µs`（**12.7×**）；`Swap` p50 `12.92 → 10.82 ms`、`Retire` p50 `9.69 → 8.80 ms`。
 - **Display Fence-Watch 中断实证**：`0.10–0.70 ms` 唤醒 `DirectScanout`（不再等定时器 tick）。
 - **下一瓶颈**：`CacheMaintAcq` 在 `backboardd` `WaitFence` 仍每帧刷 4000 页（15.625 MiB = 1600×2560×4 全屏面），均 `1.56 ms`，186× = **290.1 ms**。
+
+## 15. v119 `owner_uncached` 验收与内核侧收底（2026-12-12 23:48）
+
+**镜像** `gen/img/boot-v119-gpu-uncached-gate-20261212-2340.img`（`169,926,656 B`，SHA-256 `cc79974b…`，`kernel.macho` `19264e78…`，`__GLOBAL__sub_I_`=110、`MaintainByDescriptor`=0）。
+
+- **真机实证**：`[151.69s] v119 uncached-gate: gate=1 owner_uncached=1 pages=4000 attr=0x17 needs_maint=0`；`up=367.4s`、`iss=ret=2370`、`disp_dir=disp_ret=2117`、`vm_sw=cp_sw=154(drain=0)`，**0 故障**。
+- **量化收底**（`gen/trace/v119-fps/trace.db`，整帧 `events` 口径）：`CacheMaint` 总计（Pub+Acq）由 `v115b` **2,629 ms → 6.58 ms（400×↓）**（其中 `backboardd` `Acq` 仅 **0.21 ms**）；`SubmitIbs` 均 **10 µs**、显示 IRQ 唤醒 **60–110 µs**；`Swap→Retire` 配对 p50 **9.17 ms**、相邻 `Retire` 间隔 p50 **8.74 ms**、相邻 `Swap` `≤9 ms` 占 **30.7%**（73/238）。
+- **结论**：整套内核 GPU 驱动仅占 **~2.6% 单核 CPU** ⇒ **内核侧已见底**，剩余 **4.7–6.3 ms** 帧间隔在用户态。
+- **提交**：设备仓 `ef00d23`（`v119` 判据）+ `c788262`（PLAN.md 同步），已推 `origin/main`；`sh package/Adreno650/tests/run-host-tests.sh` EXIT=0 PASS。
