@@ -1,8 +1,10 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-更新：2026-12-12
+更新：2026-12-13
 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（dagu，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
-**焦点（2026-12-12 23:48）：GPU 帧率冲刺 `v118`–`v119` 内核侧收底 ✅ —— `v118` 显示 Fence-Watch 中断唤醒 + 惰性退休刷新 + keep-clean-tag + `CacheMaint` 拆 Pub/Acq（`CacheMaintPub` 356.42 → 1.19 ms、skip 95.3%）；`v119` 移植上游 Adreno740 `owner_uncached` pmap 判据，免掉全屏面 4000 页 `dc civac`：`CacheMaint` 总计 **2,629 ms → 6.58 ms（400×↓）**、`backboardd` Acq 0.21 ms、`SubmitIbs` 均 10 µs、显示 IRQ 唤醒 60–110 µs，整套内核 GPU 驱动仅 **~2.6% 单核 CPU** ⇒ **内核侧已见底，剩余 4.7–6.3 ms 帧间隔在用户态**（M7 转用户态冲刺）。镜像 `gen/img/boot-v119-gpu-uncached-gate-20261212-2340.img`（`169,926,656 B`，SHA-256 `cc79974b…`）。设备仓 `ef00d23` + `c788262` 已推 `origin/main`，host 单测 EXIT=0 PASS。真机全文见 [`log/2026-12-12-gpu-handover.md`](log/2026-12-12-gpu-handover.md) §14（`v118`）/ §15（`v119`）。**
+**焦点（2026-12-13 10:00）：M1 + M1.5 视频硬件解码真机收官 ✅** —— **128×128 与 1920×1080 双双 bit-exact**：`v136` H.264 I_PCM `SELFTEST PASS`，`y_crc=0x8793c1c7` / `uv_crc=0x68a14dc6`（与 `ffmpeg` 逐字节一致）、`252 ms`、0 fault / 0 timeout；`v137` 真实压缩 1920×1080 H.264 Constrained Baseline Level 4.0（`7,070 B`，SMPTE bars）经 `kIOMemoryPageable` + `Iris2Smmu::MapScatter`（1 GiB L3 / 批量 cache clean / IOVA 复用）：`SELFTEST PASS`，`y_crc=0xe2eeaa67`（`2,073,600/2,073,600`）、`uv_crc=0xb0d6c6a4`（`1,036,800/1,036,800`）、`reason="ok (bit-exact)"`、`520 ms`、`last_err=0x0`、`irq 20/20`，`Stop -> ReleaseResources -> CloseSession` 干净收尾，128×128 与 1080p 背靠背零泄漏。**下一焦点 = M2（`AppleD5500` IOKit 服务）**；M2 与 M4 的 21H461 静态规格均已定稿、无黑盒（[`modules/video/m2-apple-d5500-spec.md`](modules/video/m2-apple-d5500-spec.md)、[`modules/video/m4-iosurface-nv12-spec.md`](modules/video/m4-iosurface-nv12-spec.md)）。详见 [`../package/Media/Video/PLAN.md`](../package/Media/Video/PLAN.md)。
+**上一阶段（2026-12-13 01:30，已留档）：视频硬件解码子系统（`package/Media/Video/`）M0 建档 + M1 真机链路 —— 21H461（`iPad7,1`）唯一硬件解码 kext 是 `com.apple.driver.AppleD5500`（220.6.1，UserClient `AppleD5500UserClient`，**无 AppleAVD/AppleVXD/ParavirtDriver**，故 sheng 的 paravirt 路线在此不可用），`VideoToolbox → H264H8.videodecoder → IOServiceMatching("AppleD5500")` 的 8 条 externalMethod 契约已由用户态 dylib 与 kext `__DATA_CONST+0xfe0` 派发表**两侧逐字节对齐**（`0x110/0x48`、`0x4/0x84`、`0x858/0x410`、`0x8/0x4`、`0x4/0x4`、`0x18/0x4`、`0x4/0x4`、`0x10/0x4`，HEVC 与 H.264 共用同一插件、由 IORegistry 布尔 `HEVCSupported=true` 门控，sel7 异步）；SM8250-AC IRIS2 硬件规范逐条取证（`vidc@aa0000` 1 MiB / `videocc@abf0000` 64 KiB 且 GDSC 顺序由 DT `-supply` 属性序决定 `mvs0c@0xabf0bf8`→`mvs0@0xabf0d18` / `qcom,venus@aab0000` PAS 9 + `0x86e00000` 5 MiB `no-map` / GIC SPI 174 = **INTID 206** level-high / IRIS2 `ucregion` 三条队列环 / venus_ns SID **`0x2100`** 且三个 secure SID 全部跳过）；`dts/dagu.dts` 纯新增 135 行视频节点骨架（**全部 `disabled`**，`dtc` 1.8.1 零告警、产物 diff 零删改，`sm8250.dtsi` 里无同名节点可冲突）；`firmware/.gitignore` 实测 `venus.mdt/.b0x/.mbn/.elf/.bin` 全忽略。**唯一硬阻塞 = `venus.mdt`+`.b0x` 固件尚未从设备提取**（PAS 镜像逐机型签名，借别机会静默 `-EINVAL`）；下一里程碑 **M1** = 固件落地 → PAS 9 三连 → `PC_READY` → ucregion 回读。详见 [`../package/Video/PLAN.md`](../package/Video/PLAN.md)、[`../package/Video/ARCHITECTURE.md`](../package/Video/ARCHITECTURE.md)、[`modules/video/design.md`](modules/video/design.md)。**
+**上一阶段焦点（2026-12-12 23:48）：GPU 帧率冲刺 `v118`–`v119` 内核侧收底 ✅ —— `v118` 显示 Fence-Watch 中断唤醒 + 惰性退休刷新 + keep-clean-tag + `CacheMaint` 拆 Pub/Acq（`CacheMaintPub` 356.42 → 1.19 ms、skip 95.3%）；`v119` 移植上游 Adreno740 `owner_uncached` pmap 判据，免掉全屏面 4000 页 `dc civac`：`CacheMaint` 总计 **2,629 ms → 6.58 ms（400×↓）**、`backboardd` Acq 0.21 ms、`SubmitIbs` 均 10 µs、显示 IRQ 唤醒 60–110 µs，整套内核 GPU 驱动仅 **~2.6% 单核 CPU** ⇒ **内核侧已见底，剩余 4.7–6.3 ms 帧间隔在用户态**（M7 转用户态冲刺）。镜像 `gen/img/boot-v119-gpu-uncached-gate-20261212-2340.img`（`169,926,656 B`，SHA-256 `cc79974b…`）。设备仓 `ef00d23` + `c788262` 已推 `origin/main`，host 单测 EXIT=0 PASS。真机全文见 [`log/2026-12-12-gpu-handover.md`](log/2026-12-12-gpu-handover.md) §14（`v118`）/ §15（`v119`）。**
 **上一阶段（2026-12-12 19:10，已完成留档）：GPU 架构优化 4 阶段全部 ✅ 收官 —— Phase 0 体检 → Phase 1 `v115b` → Phase 2 `v116` → Phase 3 `v117`（目录重整验证版）已真机冒烟通过（`up=642.2s`，全部 PASS、0 故障）。** `v117` 把 `package/Adreno650` 定型为 5 块：`include/`（跨层契约）、`services/`（IOKit 服务层）、`kernel/`（硬件核心层）、`diag/`、`docs/`；`A650BoCache` 从 BO 竞技场拆出（`service/A650BoArena.* → services/bo/`），2 处 trace 编号（`0x12u`/`0x31u`）改走 `TraceEvents.def` 具名枚举。镜像 `gen/img/boot-v117-gpu-phase3-reorg-20261212-1857.img`（`169,926,656 B`，SHA-256 `a956bcaa3481cdfdf05bc9310bdc7701945d4ae1bc2525383b69638bef0d8048`；`kernel.macho` SHA-256 `94518c0afea6250c86e59898b45311e00be5fd4b7800208153e4fbf193fb4483`；`__GLOBAL__sub_I_`=110、`MaintainByDescriptor`=0，addon 27 项未重建）。真机：`CP_SMMU_TABLE_UPDATE probe PASSED`（`A650Cp.cpp:943`）、`SelfTestPerProcIsolation PASSED`、`GPU-IRQ iss=ret=2708 errs=0 hangs=0`、`GPU-PERF vm_sw=143 drain_us=0 max_us=0`、`GPU-V116 cp_sw=143 flush=10600 skip=88909 retire=2706 flags=0xf`（skip 率 89.3%）、`disp_dir=disp_ret=3002`。代码仓已按职责整理 6 笔本地提交（`f9b86f0` trace v2 / `c2aceb6` SMMU P1 / `02cfe50` CP 切表 / `c05711b` service+测试 / `e604c1c` 5 块目录重整 + `A650BoCache` 拆分 + 2 处 trace 编号 / `f39f27f` host 测试拆域 70 tests + 文档同步，**均本地、未 push**），`sh package/Adreno650/tests/run-host-tests.sh` EXIT=0 PASS，代码仓 `git status` 仅余未入库 `?? gen/`。真机全文见 [`log/2026-12-12-gpu-handover.md`](log/2026-12-12-gpu-handover.md) §12（`v116`）/ §13（`v117` 收官）。
 **上一阶段（2026-12-12 早，已完成留档）：Step 1 闭环（`v111`）——GPU 用户 BO 内存模型换血 + 插件窗 13 槽 + PM8150 硬件只读 RTC + 精准 3-key fairplayd 摘除，全部实机验收全绿，已在设备仓整理成 4 条本地提交（未 push，叠在上一条已推基线 `ad66d7c` 之上；文档基线 `_work` `06e69f4`）。** 最新真机基线 `v111`：连续 **488.7 s 零 panic**——`GPU iss=ret=4151 errs=0 hangs=0`、`disp_dir=3713`、零 `pmap_assert_free` / 零 `kMaxExtents` / 零 `all 13 slots busy` / 零 `0xe00002d6`、PM8150 RTC `cnt=127534854 cal=1797022716`、`设置 → 通用 → 日期与时间` 不再卡死、全部关键进程存活。本地提交：`95c8c43`（power/RTC）、`e09b321`（boot/fairplayd）、`2b78a7a`（a650）、`5a55461`（docs）。
 - ✅ **XNU 启动锁序（`v103`/`v104`，`9e240ef`）**：`OSKext`/`OSMetaClass` 的 `sKextLock ↔ sStalledClassesLock` AB-BA 在本板是通用死锁（v103 屏拍先落早期 `IOGPUFamily`，摘掉后无缝转移到纯苹果原生 kext）；新增 `patches/xnu/dagu-premodload-lock-order.patch`（移植上游 `native-modload-lock-order` + D1/D2 加固）统一锁序，并把 GPU bring-up 从 IOKit 匹配窗口的内核线程改成 `native_legacy_display_late_probe()` 末尾同步 `dagu_gpu_late_start()`（`DaguGpuBringUpService::start()` 只初始化日志掩码即返回）。
@@ -140,6 +142,11 @@
 | **充电子系统（`package/Power/charging/`）：SMB5 安全提流 + 软件 JEITA** | `modules/charging/status.md`、`../package/Power/charging/DaguChargingCore.h`（白名单/策略/温区）、`../package/common/qcom/DaguSpmiV5.h`（arbiter v5）、`../package/Power/charging/tests/`、`chg.*` 控制台 |
 | **M5 无线 Phase C-1（`package/Bluetooth/`、`package/Wifi/`）** | `modules/bluetooth/status.md` §9 + `phase-c2-plan.md`、`modules/wifi/status.md` + `phase-c-design.md`、`../package/Bluetooth/DaguBtSkCore.h`（naming/kpipe/OID2 契约）、`../package/Wifi/DaguWifiPhaseC.h`（BHI/BHIe 判据）、`bt.*`/`wifi.*` 控制台 |
 | **CPU 调频（EPSS，M4-B `v54`）** | `../package/Power/DaguEpssCore.h`（LUT/上限决策与常量）、`../package/Power/DaguEpss.h`（控制台 ABI）、`../package/Power/tests/epss_core_test.cpp`、本文顶部「焦点」 |
+| **视频硬件解码（`package/Media/Video/`）计划与进度** | `../package/Media/Video/PLAN.md` |
+| **视频硬件解码架构与 ABI 契约（8 selector / IRIS2 寄存器 / 判据）** | `../package/Media/Video/ARCHITECTURE.md`、`../package/Media/Video/include/AppleD5500Abi.h` |
+| **视频硬件与取证底账（寄存器绝对地址 / GDSC / ucregion / SID / 行号出处）** | `modules/video/design.md` |
+| **视频 M2 规格（`AppleD5500` 8 selector / 状态机 / ring 几何 / entitlement，21H461 定稿）** | `modules/video/m2-apple-d5500-spec.md` |
+| **视频 M4 蓝图（IRIS2 NV12 → `IOSurface` → Metal/DPU；零导出符号 / 对象偏移 / seed 闸门 / `dc civac`）** | `modules/video/m4-iosurface-nv12-spec.md` |
 | 决策历史 | `decisions.md` |
 | 当天工作记录 | `log/2026-11-30.md`（旧；现行进展直接看顶部「焦点」） |
 
@@ -174,6 +181,9 @@
 | `modules/bluetooth/phase-b-design.md`、`phase-c-design.md`、`phase-c2-plan.md` | living | 蓝牙 Phase B/C 设计与 C-2（BlueTool/QcaBTType0 union-mount + TrustCache）实施计划 |
 | `modules/wifi/status.md` | living | Wi-Fi Phase A/B/C-1 真机验收（`v62`/`v69`/`v77`）、固件清单、门控与 C-2 入口 |
 | `modules/wifi/phase-b-design.md`、`phase-c-design.md` | living | Wi-Fi Phase B（私有 stage-1/BAR0/MHI）与 Phase C（BHI/BHIe/QMI/CE）设计 |
+| `modules/video/design.md` | living | 视频（Venus/IRIS2）硬件事实与取证路径：4 窗口绝对地址、两个 GDSC 顺序、IRIS2 寄存器图、ucregion 尺寸公式、PAS 9、venus_ns SID `0x2100`、21H461 `AppleD5500` 复现方法、`IOSurface` seed 铁证 |
+| `modules/video/m2-apple-d5500-spec.md` | 定稿 | M2 前置逆向结论：8 selector 字节布局、状态机 `0→1→2→3`、无 `IOConnectMapMemory64`、ring + `0x410*(n&0xF)` 记录区、entitlement；改 M2 实现或 ABI 时复核 |
+| `modules/video/m4-iosurface-nv12-spec.md` | 定稿 | M4 蓝图：零导出 `IOSurface` 符号实证、可绑定 dagu VA、对象/plane 偏移、seed 闸门、512 对齐 ⇒ 逐行拷贝 + `dc civac`、`MAX_IN_FLIGHT_YCBCR=3`；M4 开工前必读 |
 | `tools/README.md` | living | 工具增删或用法变化 |
 | `tools/monitor/dagu-monitor.py` | living | 遥测字段/仪表盘视图/采样参数变化 |
 | `log/<日期>.md` | 只追加 | 当天工作 |
@@ -184,7 +194,7 @@
 _work/
 ├── index.md  decisions.md  assets.md        顶层：路由 / 决策 / 资产
 ├── knowledge/                                现行通用知识（8 份）
-├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/ usb/ charging/ bluetooth/ wifi/
+├── modules/                                 单模块：env/ bringup/ display/ gpu/ sensors/ audio/ usb/ charging/ bluetooth/ wifi/ video/
 │   └── <m>/tmp/                             ← 模块专属临时产物（gitignore）
 ├── tools/                                    build/ dual_sys/ forensics/ + README.md
 ├── third-party/LLM-Docs/                    上游文档副本
@@ -197,7 +207,7 @@ _work/
 ## 规则（2026-11-30 起）
 
 - **新起点**：旧的 docs 总结与历史归档已清理（D-018）；不再保留独立 archive，需要旧材料时查设备仓 git 历史。
-- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`、`usb`、`charging`、`bluetooth`、`wifi`）。
+- 现行知识只写 `knowledge/`；单模块状态/细节写 `modules/<x>/`（现在是 `env`、`bringup`、`display`、`gpu`、`sensors`、`audio`、`usb`、`charging`、`bluetooth`、`wifi`、`video`）。
 - GPU 的**进度**只写 `../package/Adreno650/PLAN.md`、**架构**只写 `ARCHITECTURE.md`；`modules/gpu/` 只放硬件事实与取证，不再保留第二份 status/plan/living-plan（2026-12-06 清理了 55 份过期过程文档）。
 - 构建入口统一是 `_work/tools/build/build-all.sh`；设备仓共 **15 个**随代码提交的构建脚本，分两处：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属脚本（`dagu-<module>.py` 命名；`__pycache__` 不入库）。`board.toml` 里 dagu 脚本写 `dagu/<name>.py`（相对 `tree/scripts/`），另一类写 `scripts/dagu/<name>.py`（相对树根）。
 - 产物归档到工作区 `gen/img/`、owner 密钥备份到 `gen/key/`（都不在 git 内）。
