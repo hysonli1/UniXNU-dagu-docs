@@ -1,29 +1,134 @@
 # dagu Hardware Lab
 
-iPadOS 硬件测试台 · 零依赖（Python 3 标准库 + 原生 JS）。
+iPadOS / Android 硬件测试台 · 零依赖（Python 3 标准库 + 原生 JS）。
+
+硬件信息与系统日志**全部本地采集**：浏览器直接请求板内本机代理 `http://127.0.0.1:8766`
+（dagu iPadOS 的 `dagu-diagd`，或 Android 上可选的同协议采集脚本）。远端网页服务器只负责
+页面 / 视频流 / 测速 / 客户端日志落盘，**不打开任何串口**。
 
 ```
 web-diag/
-├── server.py      HTTP 服务 + USB CDC 遥测 + 测速 + 日志收集
+├── server.py      HTTP 静态服务 + 视频流(Range 206) + 测速 + /__log（零串口）
 ├── index.html     主壳（侧栏 / 顶栏 / 总览 / 日志抽屉）
 ├── css/app.css    深色 UI（横屏 210px 侧栏 / 竖屏顶部胶囊栏）
 └── js/
-    ├── app.js          DaguLab 全局 API + 路由 + 遥测 + 能力矩阵
-    ├── mod-video.js    视频硬解 / 硬编（独立子代理）
-    └── mod-hardware.js GPU / 音频 / 触摸 / 传感器 / Wi-Fi（独立子代理）
+    ├── app.js           DaguLab API + 路由 + 本机节点适配器 + 能力矩阵
+    ├── mod-video.js     视频硬解 / 硬编
+    ├── mod-hardware.js  GPU / 音频 / 触摸 / 传感器 / Wi-Fi
+    └── mod-logs.js      系统日志（KLOG / OSLog / Crash / 全部节点）
 ```
 
 ## 启动
 
 ```bash
 cd _work/tools/web-diag
-python3 server.py                      # 0.0.0.0:8765
-python3 server.py --port 8765 --cdc /dev/cu.usbmodemDAGUDBG011
-# Android USB 对比测试（免装证书即有 Secure Context）：
-adb reverse tcp:8765 tcp:8765   # 然后 Android Chrome 打开 http://127.0.0.1:8765/
+python3 server.py                      # 0.0.0.0:8765 纯 HTTP（无串口依赖）
+python3 server.py --https              # 8765 单端口同口双协议（TLS + 明文跳转）
+# Android 对比测试（免证书即有 Secure Context）：
+adb reverse tcp:8765 tcp:8765          # http://127.0.0.1:8765/
+adb reverse tcp:8766 tcp:8766          # 板内/桌面本机代理给 Android 浏览器用
 ```
 
-参数：`--host` `--port` `--videos` `--cdc` `--log-file`（均有默认值）。
+### 单端口 HTTPS（推荐给 Android 局域网）
+
+`--https` 在 **同一个 `--port`（默认 8765）** 上按首字节分流：TLS ClientHello → 正常 HTTPS；
+明文 HTTP → 302 跳 `https://<Host><path>`，唯一例外是 `/ca.crt`（直接下发本地 Root CA）。
+
+```bash
+python3 server.py --https --port 8765
+# 1) 首次：下载并安装本地 CA（iPadOS: 描述文件→设置→通用→关于→证书信任设置；Android: 设置→安全→安装证书）
+curl -O http://<本机IP>:8765/ca.crt     # 或浏览器打开 http://<本机IP>:8765/ca.crt
+# 2) 打开 https://<本机IP>:8765/ → 安全上下文，解锁 VideoEncoder / getUserMedia
+```
+
+证书目录 `--cert-dir`（默认 `/tmp/dagu-webdiag-cert`）：`ca.key`+`ca.crt` 持久复用（不重签），
+`server.key`+`server.crt` 由该 CA 签发（`SAN=IP:<本机局域网IP>,IP:127.0.0.1,DNS:localhost`、
+`extendedKeyUsage=serverAuth`、`basicConstraints=CA:FALSE`），仅在 LAN IP 变化时重签。
+
+参数：`--host` `--port` `--https` `--cert-dir` `--videos` `--log-file`；`--cdc` 仅兼容保留，**已忽略**。
+
+## 本机代理协议（`{agent}` 默认 `http://127.0.0.1:8766`）
+
+覆盖优先级：`?agent=http://...`（并写入 `localStorage['dagu.agent']`）→ `localStorage`
+→ 默认 `http://127.0.0.1:8766`。便于 Mac/ADB 调试：`http://<pc>:8765/?agent=http://127.0.0.1:18766`。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/nodes` | 1.5s 超时、`credentials: omit`；返回 `{ok,ts,platform,nodes:[{path,group,unit,value,num}],map}` |
+| `GET /api/logs/kernel?source=klog&cursor=<tail 或 next 或 token>&max=16384` | 内核日志 |
+| `GET /api/logs/userspace?since_s=30&limit=200&process=&subsystem=` | 用户态日志 |
+| `GET /api/logs/crashes?limit=30` | `.ips` 文件列表 |
+| `GET /api/logs/crashes/<name>` | 单个崩溃报告全文 |
+| `GET /api/mask` · `POST /api/mask` | 模块掩码（`{module, mask}`，`1/2/4 = 基础/详尽/调试`） |
+| `GET /api/list` | 全量节点 + `perms`（`ro`/`rw`） |
+| `POST /api/node` | RW 节点写入（`{path, value}`，JSON body，需 CORS 预检） |
+| `POST /api/stop` | 手动停止 `dagu-diagd` |
+
+本机代理是跨源请求（页面来自 `<pc>:8765`），因此 `dagu-diagd` 的所有响应必须带
+`Access-Control-Allow-Origin: *`（GET 为简单请求，无需预检；`POST /api/stop` 无 body 亦为简单请求）。
+
+**核心原则**
+
+- 硬件信息**绝不回落到**远端 `/api/telemetry`；读不到就显示 `--`。
+- 连续 3 次不可达 → **15s 退避**；主页遥测栏收起为一行
+  `本机硬件节点：未开启 [展开] [重连]`，不刷红字、不报错。
+- 各测试页的 VPU/GPU 实时格优雅显示 `--`，DPU 目标帧率回落 60Hz 默认参考。
+- 内核以后注册任意新节点（`wifi.*` / `sensor.*` / `audio.*` / `npu.*` / `temp.*`）无需改前端：
+  主页「全部节点」弹窗与日志页「全部节点」页签直接列出全量 `nodes`。
+
+## 硬件信息源层（`DaguLab.getHardwareProfile()`）
+
+两条**互相独立**的路径，节点优先、浏览器补空，掉线自动回落，没有就留空——
+**不显示任何写死的硬件型号**。
+
+| 路径 | 来源 | 字段 |
+|---|---|---|
+| A 本机节点 | `{agent}/api/nodes` | `sys.board/soc/os`、`cpu.model/count`、`gpu.model`、`vpu.model`、`disp.model`、`audio/touch/sensor/wifi.model` |
+| B 浏览器探测 | UA-CH `getHighEntropyValues` + WebGL `UNMASKED_RENDERER` + `hardwareConcurrency` + `deviceMemory` + 屏幕/DPR + rAF | 机型、GPU 型号、核数、内存、平台版本 |
+
+节点字段兼容内核 v2.1 新树与简名：`cpu.N.freq_mhz`（兼容 `cpu.N.mhz`）、`gpu.freq_mhz`/`gpu.errors`、
+`vpu.freq_mhz`/`vpu.errors`、`disp.panel.hz`、`disp.bl.level|max`（兼容 `bl.*`）、`mem.free_kb/wired_kb`。
+
+模块副标题（侧栏 / 主页卡片 / 页头）随之动态更新：`decode/encode ← vpu.model`、
+`gpu ← gpu.model [· disp.model]`、`audio/touch/sensors/wifi ← *.model`（缺失即留空）。
+Android 无本机代理时，主页逐核频点无法读取（浏览器沙箱无法直读 `/sys`），单行条会说明原因；
+UI 用浏览器探测值兜底，宁可留空也不显示错误型号。
+
+## 前端遥测对象（`DaguLab.getTelemetry()`）
+
+`/api/nodes` 在 `app.js` 内规范化为稳定对象 `tele`：
+
+```js
+tele.connected  // bool
+tele.platform   // "dagu-ipados"
+tele.agent      // 实际使用的本机代理 URL
+tele.ts         // 板端时间戳
+tele.nodes      // 原数组
+tele.map        // 键值字典 {"cpu.0.mhz":1517,...}
+tele.cpu        // 逐核动态数组 [{core:0,mhz:1517},...]（无集群合并、无 mV）
+tele.gpu        // {mhz,active,fences,errs}
+tele.vpu        // {mhz,opp,opp_name,active,dec_frames,enc_frames,enc_err}
+tele.disp       // {hz,bl_pct}
+tele.mem        // {free_mb,wired_mb}
+```
+
+示例节点：`cpu.N.mhz` `gpu.mhz/active/fences/errs` `vpu.mhz/opp/opp_name/active/dec_frames/enc_frames/err`
+`disp.hz` `bl.level/bl.max` `mem.free_kb/wired_kb` `sys.uptime_ms`。
+
+`mod-video.js` 消费 `tele.vpu.*`（频点 / OPP / 帧增量），`mod-hardware.js` 消费
+`tele.gpu.*`（频点 / Fence 增量）与 `tele.disp.hz`（DPU 目标线）。
+
+## 系统日志模块（`#logs`）
+
+| 页签 | 能力 |
+|---|---|
+| 内核日志 KLOG | 拉取最新 / 增量追加 / 自动跟流(2s) / 关键字过滤 / 清空 / 下载 `.log` |
+| 用户态日志 OSLog | 时间窗 30/60/300s、条数 200/500、process/subsystem 过滤、下载 `.txt` |
+| 崩溃日志 `.ips` | 列表 + 点击预览 + 下载 |
+| 全部节点 | 全量节点表 + 搜索（零额外接口） |
+
+性能约束：文本区**最多保留 800 行**；`onHide()`（切页 / 页面隐藏）停止跟流定时器并
+`abort` 所有未完成请求；服务不可达时页签顶部显示一行提示与「重试 / 停止服务」。
 
 ## 路由
 
@@ -35,84 +140,49 @@ adb reverse tcp:8765 tcp:8765   # 然后 Android Chrome 打开 http://127.0.0.1:
 | `/encode-test.html`、`/diag-h264.html` | `302 → /#encode` |
 | `POST /__log` | 追加 `[HH:MM:SS.mmm] <ip> <body>` 到 `--log-file`，204 |
 | `/api/ping` | `{"ok":true,"ts":ms}` |
-| `/api/speed/down?mb=16` | 流式下发 1..64 MiB，256 KiB 块，Content-Length 精确 |
+| `/api/speed/down?mb=16` | 流式下发 1..64 MiB，256 KiB 块 |
 | `POST /api/speed/up` | 丢弃 Content-Length 字节，返回 `{"bytes":N,"ms":elapsed}` |
-| `/api/telemetry` | 直接返回内存快照（**~1–2ms**）；采集在后台线程；设备不在时 `{"connected":false}` |
+| `/api/telemetry` | 恒为 `{"connected":false,"reason":"use local 127.0.0.1:8766"}`（远端已不持有串口） |
+| `/ca.crt` | 本地 Root CA（`application/x-x509-ca-cert`），HTTP/HTTPS 双通 |
 
-**分层采集（`TelemetryPoller`，独立 daemon 线程）**
-
-| 层 | 周期 | 命令 | 内容 |
-|---|---|---|---|
-| 快 | 1.5s | `stats` + `video.status`（`video.opp` 空闲时半频） | 三簇实时 MHz、GPU、DPU、RAM、VPU 会话/帧 |
-| 慢 | 首次 + 每 10s | `cpu.freq` + `chg.status` | 各簇 min/max 与 mode、板温/充电档 |
-
-HTTP 线程**从不碰串口**：只读快照（首次冷启动最多等 1.2s）。15s 无前端访问 → 后台自动停发串口命令（零串口负载），
-新请求立即唤醒。输出 schema 不变，另加 `stale_ms` 表示快照年龄；`?force=1` 已无必要（保留兼容）。
-
-`vpu` 含实时频点（来自 `[vid] opp=N` 实测档位，读不到时回落 `null`）：
-
-```json
-{"mhz": 240, "rcg_mhz": 720, "opp": 0, "opp_name": "LOW_SVS", "opp_mode": "auto",
- "active": "0/6", "dec_frames": 5039, "enc_frames": 717}
-```
-
-档位表：`opp0 LOW_SVS 240MHz` / `opp1 SVS 338` / `opp2 SVS_L1 366` / `opp3 NOM 444`。
-
-## 前端模块接口
-
-`js/app.js` 执行完即挂在 `window.DaguLab`，后续脚本可直接注册：
+前端模块接口不变：
 
 ```html
 <script src="/js/app.js"></script>
 <script src="/js/mod-video.js"></script>
 <script src="/js/mod-hardware.js"></script>
+<script src="/js/mod-logs.js"></script>
 ```
 
 ```js
-DaguLab.registerModule({
-  id: 'decode',            // 同时是 hash 路由 #decode
-  name: '视频硬解',
-  icon: '🎬',
-  driver: 'AppleD5500 · IRIS2',
-  order: 3,                // 侧栏/卡片排序
-  card: true,              // false = 不进主页卡片（caps 用）
-  mount(root, api) {},     // init 时调用一次，root 为 .mod-body
-  onShow(root, api) {},
-  onHide(root, api) {}
-});
-
-DaguLab.log('decode', '帧 2136', 'pass');    // info | pass | ok | warn | err | error
-DaguLab.setStatus('decode', 'pass', '4K60 · 2136 帧'); // idle|running|pass|fail
+DaguLab.registerModule({ id, name, icon, driver, order, card, mount, onShow, onHide });
+DaguLab.log('decode', '帧 2136', 'pass');          // info|pass|ok|warn|err|error
+DaguLab.setStatus('decode', 'pass', '4K60');
 DaguLab.navigate('encode');
-DaguLab.getTelemetry();   // 最新 /api/telemetry 对象
-var off = DaguLab.onTelemetry(function (t) { /* 每次刷新回调；t=null 表示断开 */ });
-off();                    // 取消订阅
-DaguLab.getCapabilities();  // 统一能力底座（未就绪返回 null）
-DaguLab.onCapabilities(function (caps) { /* 探测完成回调；已完成则微任务补推 */ });
-DaguLab.toast('已复制');   // 附加工具
-DaguLab.openSheet(title, html, [{label, fn, pri, close}]);
+DaguLab.getTelemetry();                            // 最新 tele（离线时 connected:false）
+var off = DaguLab.onTelemetry(function (t) {});    // 推模式，零轮询；off() 取消
+DaguLab.getHardwareProfile();                      // 合并后的硬件档案
+DaguLab.onHardwareProfile(function (h) {});        // 档案变化回调
+DaguLab.nodesPanel(hostEl);                        // 节点/掩码/写入面板（可复用）
+DaguLab.getAgentUrl();                             // 当前本机代理 URL
+DaguLab.agentFetch('/api/nodes', {timeout:1500, ctrl});   // 统一超时/无 credentials
+DaguLab.reconnectTelemetry();                      // 立即重连（清退避）
+DaguLab.openNodes();                               // 全部节点表
+DaguLab.download('a.log', text);
+DaguLab.getCapabilities(); DaguLab.onCapabilities(fn);
+DaguLab.toast('已复制'); DaguLab.openSheet(title, html, [{label, fn, pri, close}]);
 ```
 
-已注册路由：`#home` `#caps` `#decode` `#encode` `#gpu` `#audio` `#touch` `#sensors` `#wifi`。
+已注册路由：`#home` `#decode` `#encode` `#gpu` `#audio` `#touch` `#sensors` `#logs` `#wifi` `#caps`。
 未知 hash 回落 `#home`；`caps` 内置在 `app.js`（WebGL2 / WebCodecs / MediaRecorder / 能力表）。
 
-能力底座 `capabilities`（全局只探测一次，single-flight）字段：
-`env` `webgl`(=gl) `codecs[]` `webcodecs{名称:{codec,dec,enc}}` `mediaRecorder[]`(=mr)
-`audio` `gum` `motion` `webgpu` `offscreen` `wc` `rafHz` `probedAt`。
-
-**前端零空转**：遥测开启时用 `/api/telemetry` 成败驱动顶栏在线点（不再轮询 `/api/ping`，仅关闭遥测时 10s 一次）；
-页面切后台自动停轮询并给当前模块 `onHide()`，回前台恢复并 `onShow()`；遥测单元格按 key 脏检查（值不变不写 DOM）；
-`mem.free_mb < 400` 时内存格与面板标题转橙提示（Jetsam 预警）。
-
-## 状态与日志
-
-- 状态胶囊：`未测` / `运行中` / `PASS` / `FAIL`，卡片与模块页头同步。
-- 日志抽屉：默认 1 行，`展开(N)` / `复制` / `清空`；`复制`、`📋 导出日志` 支持复制与下载全文（含 UA 与遥测快照）。
-- 每条日志自动 `POST /__log` 落盘（批量 300ms 或 24 条，页面隐藏时 `sendBeacon` 补发）。
+**前端零空转**：遥测走 `onTelemetry` 推模式并做脏检查（值不变不写 DOM）；页面切后台停止轮询与跟流
+并调用当前模块 `onHide()`；`mem.free_mb < 400` 时内存格与面板标题转橙（Jetsam 预警）。
 
 ## 注意
 
-- **WebCodecs 需要安全上下文**：`http://127.0.0.1` 可用；iPad 经局域网 `http://<ip>:8765` 访问时
-  `VideoEncoder/VideoDecoder` 不可用（能力矩阵会显示 `—`），需要 HTTPS 或改用 `<video>` 路径。
-- `/api/telemetry` 串行独占串口：并发请求会排队，前端按 2s 轮询并命中缓存，勿同时开多个页面高频 force。
+- **WebCodecs 需要安全上下文**：`http://127.0.0.1` 可用；iPad 经局域网 `http://<ip>:8765`
+  访问时 `VideoEncoder/VideoDecoder` 不可用（能力矩阵显示 `—`），需要 HTTPS 或改用 `<video>` 路径。
+- 若 `127.0.0.1:8766` 无进程，页面会安静降级（单行提示 + `--`），这是默认预期行为；
+  Android 浏览器本身没有本机采集进程时即处于该状态。
 - 端口 8765 若被旧 `video_test_server.py` 占用，先停旧进程再启动。

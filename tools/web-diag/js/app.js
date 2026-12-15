@@ -42,6 +42,13 @@
     teleFails: 0,
     teleBackoff: false,
     teleOpen: false,
+    teleEverOk: false,
+    agent: '',
+    hw: null,
+    hwBase: null,
+    hwNode: null,
+    hwSig: '',
+    hwAgent: false,
     booted: false,
     current: null,
     viewsEl: null,
@@ -216,9 +223,175 @@
   }
 
   /* ------------------------------------------------------------ telemetry */
+  /* 全本地采集：直接请求板内 dagu-diagd（默认 127.0.0.1:8766）。
+     绝不回落到远端网页服务器的 /api/telemetry；读不到就留空（--）。 */
+
+  var AGENT_DEFAULT = 'http://127.0.0.1:8766';
+  var AGENT_TMO = 1500;
+
+  function queryParam(k) {
+    var m = new RegExp('[?&]' + k + '=([^&]*)').exec(location.search || '');
+    if (!m) return '';
+    try { return decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { return m[1]; }
+  }
+
+  function trimSlash(u) { return String(u || '').replace(/\/+$/, ''); }
+
+  /* ?agent=http://... 覆写 → 同时写入 localStorage['dagu.agent']（Mac/ADB 调试） */
+  function resolveAgent() {
+    var q = queryParam('agent');
+    if (q) {
+      S.agent = trimSlash(q);
+      try { localStorage.setItem('dagu.agent', S.agent); } catch (e) { /* 隐私模式 */ }
+      return S.agent;
+    }
+    var ls = '';
+    try { ls = localStorage.getItem('dagu.agent') || ''; } catch (e) { /* 忽略 */ }
+    S.agent = trimSlash(ls) || AGENT_DEFAULT;
+    return S.agent;
+  }
+
+  function getAgentUrl() { return S.agent || resolveAgent(); }
+
+  function numOf(v) {
+    if (v === undefined || v === null || v === '') return null;
+    var x = Number(v);
+    return isFinite(x) ? x : null;
+  }
+
+  /* 统一本机代理请求：默认 1.5s 超时、不带 credentials；
+     调用方可在 onHide() 里 abort 自己的 ctrl（日志模块用）。 */
+  async function agentFetch(path, opts) {
+    opts = opts || {};
+    var ctrl = opts.ctrl || (typeof AbortController !== 'undefined' ? new AbortController() : null);
+    var timer = 0;
+    if (ctrl && opts.timeout !== 0) {
+      timer = setTimeout(function () { try { ctrl.abort(); } catch (e) { /* 忽略 */ } },
+        opts.timeout || AGENT_TMO);
+    }
+    try {
+      var r = await fetch(getAgentUrl() + path, {
+        method: opts.method || 'GET',
+        cache: 'no-store',
+        credentials: 'omit',
+        mode: 'cors',
+        headers: opts.headers,
+        body: opts.body,
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      var ct = (r.headers && r.headers.get && r.headers.get('content-type')) || '';
+      var data = ct.indexOf('json') >= 0 ? await r.json() : await r.text();
+      if (!r.ok) {
+        var err = new Error('HTTP ' + r.status);
+        err.status = r.status;
+        err.data = data;
+        throw err;
+      }
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /* 统一适配器：/api/nodes → 稳定 tele 对象（cpu 逐核、无电压、缺项 null） */
+  function normalizeNodes(raw) {
+    var nodes = raw && Array.isArray(raw.nodes) ? raw.nodes : [];
+    var map = Object.create(null);
+    for (var i = 0; i < nodes.length; i++) {
+      var nd = nodes[i];
+      if (!nd || !nd.path) continue;
+      map[nd.path] = (nd.num !== undefined && nd.num !== null) ? nd.num : nd.value;
+    }
+
+    var cores = scanCores(map, /^cpu\.(\d+)\.freq_mhz$/);
+    if (!cores.length) cores = scanCores(map, /^cpu\.(\d+)\.mhz$/);
+
+    var gpuMhz = numOf(pick(map, ['gpu.freq_mhz', 'gpu.mhz']));
+    var gpuAct = numOf(map['gpu.active']);
+    var gpu = (gpuMhz == null && gpuAct == null && map['gpu.fences'] === undefined &&
+      pick(map, ['gpu.errors', 'gpu.errs']) === null) ? null : {
+      mhz: gpuMhz,
+      active: gpuAct,
+      fences: numOf(map['gpu.fences']),
+      errs: numOf(pick(map, ['gpu.errors', 'gpu.errs']))
+    };
+
+    var vpuMhz = numOf(pick(map, ['vpu.freq_mhz', 'vpu.mhz']));
+    var vpu = (vpuMhz == null && map['vpu.opp'] === undefined &&
+      map['vpu.dec_frames'] === undefined) ? null : {
+      mhz: vpuMhz,
+      opp: numOf(map['vpu.opp']),
+      opp_name: map['vpu.opp_name'] == null ? null : String(map['vpu.opp_name']),
+      active: numOf(map['vpu.active']),
+      dec_frames: numOf(map['vpu.dec_frames']),
+      enc_frames: numOf(map['vpu.enc_frames']),
+      enc_err: numOf(pick(map, ['vpu.errors', 'vpu.err']))
+    };
+
+    var hz = numOf(pick(map, ['disp.panel.hz', 'disp.hz']));
+    var blMax = numOf(pick(map, ['disp.bl.max', 'bl.max']));
+    var blLvl = numOf(pick(map, ['disp.bl.level', 'bl.level']));
+    var blPct = (blMax != null && blMax > 0 && blLvl != null) ? Math.round((blLvl / blMax) * 100) : null;
+    var disp = (hz == null && blPct == null) ? null : { hz: hz, bl_pct: blPct };
+
+    var freeKb = numOf(map['mem.free_kb']);
+    var wiredKb = numOf(map['mem.wired_kb']);
+    var mem = (freeKb == null && wiredKb == null) ? null : {
+      free_mb: freeKb == null ? null : Math.round(freeKb / 1024),
+      wired_mb: wiredKb == null ? null : Math.round(wiredKb / 1024)
+    };
+
+    var upMs = numOf(map['sys.uptime_ms']);
+
+    return {
+      connected: true,
+      ok: !!(raw && raw.ok !== false),
+      platform: raw && raw.platform ? String(raw.platform) : '',
+      agent: getAgentUrl(),
+      ts: raw && raw.ts ? raw.ts : 0,
+      uptime_s: upMs == null ? null : Math.round(upMs / 1000),
+      nodes: nodes,
+      map: map,
+      cpu: cores,
+      gpu: gpu,
+      vpu: vpu,
+      disp: disp,
+      mem: mem
+    };
+  }
+
+  function pick(map, keys) {
+    for (var i = 0; i < keys.length; i++) {
+      var v = map[keys[i]];
+      if (v !== undefined && v !== null && v !== '') return v;
+    }
+    return null;
+  }
+
+  /* 逐核：优先 cpu.N.freq_mhz，兼容 cpu.N.mhz */
+  function scanCores(map, re) {
+    var out = [];
+    for (var p in map) {
+      var m = re.exec(p);
+      if (!m) continue;
+      var mhz = numOf(map[p]);
+      if (mhz == null) continue;
+      out.push({ core: Number(m[1]), mhz: mhz });
+    }
+    out.sort(function (a, b) { return a.core - b.core; });
+    return out;
+  }
+
+  function offlineTele() {
+    return {
+      connected: false, ok: false, platform: '', agent: getAgentUrl(), ts: 0, uptime_s: null,
+      nodes: [], map: Object.create(null), cpu: [], gpu: null, vpu: null, disp: null, mem: null
+    };
+  }
+
   function getTelemetry() { return S.tele; }
 
-  /* telemetry subscribers: mod-video/mod-hardware can read live VPU freq without polling */
+  /* telemetry subscribers: mod-video/mod-hardware 读实时 VPU/GPU，无需轮询 */
   var teleSubs = [];
 
   function onTelemetry(fn) {
@@ -252,30 +425,86 @@
     }
   }
 
+  /* Safari HTTPS 拦截 http://127.0.0.1:8766（Mixed Content）时，非 Android 端自动依次探测：
+     1) http://localhost:8766  2) 同源 /agent（Mac USB iproxy 透传，避免混用 Android 端） */
+  var safariFallbackTried = false;
+  async function trySafariHttpsFallback() {
+    if (safariFallbackTried) return false;
+    if (location.protocol !== 'https:' || isAndroid()) return false;
+    if (getAgentUrl() !== AGENT_DEFAULT) return false;
+    safariFallbackTried = true;
+    var candidates = [
+      { url: 'http://localhost:8766', label: 'http://localhost:8766' },
+      { url: location.origin + '/agent', label: '同源代理 /agent' }
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      var c = candidates[i];
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var t = setTimeout(function () { if (ctrl) ctrl.abort(); }, 1200);
+      try {
+        var r = await fetch(c.url + '/api/health', {
+          cache: 'no-store', credentials: 'omit',
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        clearTimeout(t);
+        if (r.ok) {
+          var j = await r.json();
+          if (j && j.ok) {
+            S.agent = c.url;
+            log('app', 'Safari HTTPS 拦截 127.0.0.1，已自动切换 → ' + c.label, 'ok');
+            return true;
+          }
+        }
+      } catch (e) {
+        clearTimeout(t);
+      }
+    }
+    return false;
+  }
+
   async function pollTelemetry() {
-    if (!S.teleOn) return;
+    if (!S.teleOn) return null;
     var ok = false;
     try {
-      var t = await jsonGet('/api/telemetry');
+      var raw;
+      try {
+        raw = await agentFetch('/api/nodes');
+      } catch (e0) {
+        if (e0 && e0.name === 'TypeError' && await trySafariHttpsFallback()) {
+          raw = await agentFetch('/api/nodes');
+        } else {
+          throw e0;
+        }
+      }
+      var t = normalizeNodes(raw);
       S.tele = t;
-      ok = !!(t && t.connected);
+      syncNodeProfile(t.map);
+      ok = true;
+      if (!S.teleFails && !S.teleBackoff && !S.teleEverOk) {
+        S.teleEverOk = true;
+        log('app', '本机节点已连 · ' + getAgentUrl() + ' · ' + t.nodes.length + ' 节点', 'ok');
+      }
       paintTelemetry(t);
       emitTelemetry(t);
-      setServerOnline(true);
       var dot = $('#teleDot');
-      if (dot) dot.className = 'dot ' + (ok ? 'ok live' : 'bad');
+      if (dot) dot.className = 'dot ok live';
     } catch (err) {
-      S.tele = null;
-      paintTelemetry(null);
-      emitTelemetry(null);
-      setServerOnline(false);
+      if (S.teleFails === 0) {
+        log('app', '本机节点失败 · ' + (err && err.name ? err.name + ': ' : '') + (err && err.message || err), 'warn');
+      }
+      var off = offlineTele();
+      S.tele = off;
+      syncNodeProfile(null);
+      paintTelemetry(off);
+      emitTelemetry(off);
       var d2 = $('#teleDot');
       if (d2) d2.className = 'dot bad';
     }
     noteTele(ok);
+    return S.tele;
   }
 
-  /* ------- 遥测退避：连续 3 次未连 → 15s 慢轮询 + 「重连」入口，避免 Android/拔线刷屏 ---- */
+  /* ------- 遥测退避：连续 3 次未连 → 15s 慢轮询 + 「重连」入口，避免 Android 刷屏 ---- */
   var TELE_PERIOD = 2000, TELE_BACKOFF = 15000, TELE_FAIL_MAX = 3;
 
   function noteTele(ok) {
@@ -288,7 +517,7 @@
         if (S.teleOn && !document.hidden) startTeleTimer();
       }
       renderTelePanel();
-      if (wasOff) log('app', '遥测已连', 'ok');
+      if (wasOff) log('app', '本机节点已连', 'ok');
       return;
     }
     S.teleFails++;
@@ -296,7 +525,7 @@
       S.teleBackoff = true;
       stopTeleTimer();
       if (S.teleOn && !document.hidden) S.teleTimer = setInterval(pollTelemetry, TELE_BACKOFF);
-      log('app', '遥测未连 · 退避 ' + (TELE_BACKOFF / 1000) + 's', 'warn');
+      log('app', '本机节点未开启 · 退避 ' + (TELE_BACKOFF / 1000) + 's', 'warn');
     }
     renderTelePanel();
   }
@@ -304,14 +533,31 @@
   function reconnectTele() {
     S.teleFails = 0;
     S.teleBackoff = false;
-    if (!S.teleOn) { setTelemetry(true); return; }
-    pollTelemetry();
+    S.teleEverOk = false;
+    if (!S.teleOn) { setTelemetry(true); renderTelePanel(); return S.tele; }
+    var p = pollTelemetry();
     if (!document.hidden) startTeleTimer();
     renderTelePanel();
-    log('app', '遥测重连', 'info');
+    log('app', '本机节点重连 · ' + getAgentUrl(), 'info');
+    return p;
   }
 
-  /* 未连遥测 → 面板收起为 1 行极简条（省 Android 首屏空间）；连上自动展开 8 格 */
+  /* Android 未连本机代理：一键复制 Termux 自启命令（host 动态取 location.host） */
+  function isAndroid() {
+    var ua = navigator.userAgent || '';
+    if (/Android/i.test(ua)) return true;
+    var uad = navigator.userAgentData;
+    if (uad && /Android/i.test(uad.platform || '')) return true;
+    if (/Linux/i.test(ua) && (navigator.maxTouchPoints || 0) > 0) return true;
+    return false;
+  }
+
+  function termuxCmd() {
+    var host = location.host || '127.0.0.1:8765';
+    return 'curl -s http://' + host + '/android-diagd.py -o android-diagd.py && python android-diagd.py';
+  }
+
+  /* 未连 → 面板收起为 1 行极简条；连上自动展开 */
   var telePanelKey = '';
 
   function renderTelePanel() {
@@ -319,43 +565,52 @@
     if (!panel) return;
     var off = !S.teleOn || !(S.tele && S.tele.connected);
     var expanded = !off || S.teleOpen;
+    var needCmd = isAndroid() && S.teleOn && off;
     var key = (off ? 1 : 0) + '|' + (expanded ? 1 : 0) + '|' + (S.teleOn ? 1 : 0) + '|' +
-      (S.teleBackoff ? 1 : 0) + '|' + (S.tele ? 1 : 0);
+      (S.teleBackoff ? 1 : 0) + '|' + (S.tele ? 1 : 0) + '|' + (S.tele && S.tele.connected ? 1 : 0) +
+      '|' + (needCmd ? 1 : 0);
     if (telePanelKey === key) return;
     telePanelKey = key;
 
-    var grid = $('#teleGrid'), strip = $('#teleStrip'), head = $('#teleHead');
+    var wrap = $('#teleGrid'), strip = $('#teleStrip'), head = $('#teleHead');
     var re1 = $('#btnTeleRe'), ex = $('#btnTeleExpand');
-    if (grid) grid.hidden = !expanded;
+    var cmdBtn = $('#btnTermux');
+    if (cmdBtn) {
+      cmdBtn.hidden = !needCmd;
+      cmdBtn.title = needCmd ? termuxCmd() : '';
+    }
+    if (wrap) wrap.hidden = !expanded;
     if (head) head.hidden = !expanded;
     if (strip) strip.hidden = !off;
     panel.classList.toggle('tele-off', off);
     panel.classList.toggle('tele-collapsed', !expanded);
     var k = strip ? strip.querySelector('.ts-k') : null;
     if (k) {
-      k.textContent = !S.teleOn ? '硬件遥测：已关'
-        : (off ? (S.tele || S.teleFails ? '硬件遥测：未连' : '硬件遥测：连接中') : '硬件遥测：已连');
+      k.textContent = !S.teleOn ? '本机硬件节点：已关闭'
+        : (off ? (S.teleBackoff || S.teleFails >= TELE_FAIL_MAX
+          ? '本机硬件节点：未开启 · 浏览器沙箱无法直读 /sys 频点，需本机代理或 APK'
+          : '本机硬件节点：连接中') : '本机硬件节点：已连');
+      if (k) k.title = k.textContent;
     }
     if (ex) ex.textContent = S.teleOpen ? '收起' : '展开';
     if (re1) re1.hidden = !S.teleBackoff;
   }
 
   var TELE_CELLS = [
-    { id: 'cpu-L', label: 'CPU0..3 (L)', tag: 'L', bar: '' },
-    { id: 'cpu-G', label: 'CPU4..6 (G)', tag: 'G', bar: '' },
-    { id: 'cpu-P', label: 'CPU7 (P)', tag: 'P', bar: '' },
-    { id: 'gpu', label: 'GPU (A650)', tag: 'ON', bar: 'g' },
-    { id: 'vpu', label: 'VPU (IRIS2)', tag: '--', bar: 'o' },
-    { id: 'npu', label: 'NPU (CDSP)', tag: 'off', bar: '' },
-    { id: 'dpu', label: 'DPU / RAM', tag: '背光', bar: '' },
-    { id: 'pwr', label: '温控 / 充电', tag: 'plug', bar: 'g' }
+    { id: 'gpu', label: 'GPU', tag: 'OFF', bar: 'g' },
+    { id: 'vpu', label: 'VPU', tag: '--', bar: 'o' },
+    { id: 'dpu', label: 'DPU', tag: '--', bar: '' },
+    { id: 'mem', label: '内存', tag: 'MB', bar: '' }
   ];
 
   function buildTelemetry() {
-    var grid = $('#teleGrid');
-    if (!grid) return;
+    var cells = $('#teleCells');
+    var row = $('#teleCpu');
+    if (!cells || !row) return;
     paintCache = Object.create(null);
-    grid.innerHTML = TELE_CELLS.map(function (c) {
+    coreCache = { key: null, max: 0 };
+    row.innerHTML = '';
+    cells.innerHTML = TELE_CELLS.map(function (c) {
       return '<div class="tcell" data-tc="' + c.id + '">' +
         '<div class="t-top"><span class="t-label">' + esc(c.label) +
         '</span><span class="t-tag" data-tag="' + c.id + '">' + esc(c.tag) + '</span></div>' +
@@ -364,6 +619,82 @@
         (c.bar ? '<div class="t-bar ' + c.bar + '"><span data-p="' + c.id + '"></span></div>' : '') +
         '</div>';
     }).join('');
+    paintCoreRow(null);
+  }
+
+  /* 逐核 CPU 条：任意核数自适应，每核仅 C<n> + 频点（无 mV） */
+  var coreCache = { key: null, max: 0 };
+
+  var CORE_SVG = '<svg class="tc-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">' +
+    '<rect x="4.3" y="4.3" width="7.4" height="7.4" rx="1.3" fill="currentColor"/>' +
+    '<g stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none">' +
+    '<path d="M6 2.1v1.6M10 2.1v1.6M6 12.3v1.6M10 12.3v1.6M2.1 6h1.6M2.1 10h1.6M12.3 6h1.6M12.3 10h1.6"/>' +
+    '</g></svg>';
+
+  function coreChips(list) {
+    var row = $('#teleCpu');
+    if (!row) return;
+    if (list.length) {
+      row.innerHTML = list.map(function (c) {
+        return '<div class="tcore" data-core="' + c.core + '" data-lv="0">' +
+          '<span class="tc-top">' + CORE_SVG + '<span class="tc-k">C' + c.core + '</span></span>' +
+          '<span class="tc-v" data-cv="' + c.core + '">--</span>' +
+          '<i class="tc-u">MHz</i>' +
+          '<span class="tc-bar"><b data-cb="' + c.core + '"></b></span></div>';
+      }).join('');
+    } else {
+      row.innerHTML = '<div class="tcore tcore-na">' +
+        '<span class="tc-top">' + CORE_SVG + '<span class="tc-k">CPU</span></span>' +
+        '<span class="tc-v">--</span><i class="tc-u">MHz</i>' +
+        '<span class="tc-bar"><b></b></span></div>';
+    }
+  }
+
+  function paintCoreRow(t) {
+    var row = $('#teleCpu');
+    if (!row) return;
+    var list = (t && t.connected && t.cpu) ? t.cpu : [];
+
+    if (!list.length) {
+      if (coreCache.key) {
+        /* 曾连上：保留逐核布局，只把值清成 --（掉线不跳版） */
+        $$('[data-cv]', row).forEach(function (v) {
+          if (v.textContent !== '--') v.textContent = '--';
+        });
+        $$('[data-cb]', row).forEach(function (b) { b.style.width = '0%'; });
+        $$('.tcore[data-core]', row).forEach(function (c) {
+          if (c.getAttribute('data-lv') !== '0') c.setAttribute('data-lv', '0');
+        });
+        return;
+      }
+      if (coreCache.key !== '') { coreCache.key = ''; coreCache.max = 0; coreChips([]); }
+      return;
+    }
+
+    var key = list.map(function (c) { return c.core; }).join(',');
+    if (coreCache.key !== key) {
+      coreCache.key = key;
+      coreChips(list);
+    }
+    var max = 0;
+    list.forEach(function (c) { if (c.mhz > max) max = c.mhz; });
+    coreCache.max = max;
+
+    list.forEach(function (c) {
+      var v = row.querySelector('[data-cv="' + c.core + '"]');
+      if (v && v.textContent !== String(c.mhz)) v.textContent = String(c.mhz);
+      var b = row.querySelector('[data-cb="' + c.core + '"]');
+      if (b) {
+        var w = max > 0 ? Math.round((c.mhz / max) * 100) : 0;
+        if (b.style.width !== w + '%') b.style.width = w + '%';
+      }
+      var chip = row.querySelector('.tcore[data-core="' + c.core + '"]');
+      if (chip) {
+        var ratio = max > 0 ? c.mhz / max : 0;
+        var lv = ratio < 0.5 ? '0' : (ratio < 0.85 ? '1' : '2');
+        if (chip.getAttribute('data-lv') !== lv) chip.setAttribute('data-lv', lv);
+      }
+    });
   }
 
   /* dirty-check: only touch the DOM when a value actually changed */
@@ -391,75 +722,453 @@
     }
   }
 
-  function cpuCell(key, c) {
-    if (!c) { cell(key, '--', 'MHz', '-- MHz', 0); return; }
-    var p = c.max > c.min ? ((c.mhz - c.min) / (c.max - c.min)) * 100 : 0;
-    cell(key, c.mhz, 'MHz', c.min + '-' + c.max + ' MHz', p);
-  }
-
   function paintTelemetry(t) {
+    var ok = !!(t && t.connected);
     var tp = $('#tDot');
     var tm = $('#tMsg');
+    paintCoreRow(t);
     renderTelePanel();
-    $$('.tcell').forEach(function (c) { c.classList.remove('dim-2'); });
     var dpuCell = $('[data-tc="dpu"]');
     if (dpuCell) dpuCell.classList.remove('low');
     if (tm) tm.classList.remove('low');
 
-    if (!t || !t.connected) {
+    if (!ok) {
       if (tp) tp.className = 'dot bad';
-      if (tm) tm.textContent = t && t.reason === 'no-data' ? '无数据' : '未连接';
-      ['cpu-L', 'cpu-G', 'cpu-P'].forEach(function (k) { cell(k, '--', 'MHz', 'USB CDC 未连', 0); });
+      if (tm) tm.textContent = S.teleOn ? '未开启' : '已关闭';
       cell('gpu', '--', 'MHz', 'on -- · err --', 0, 'OFF', 'off');
-      cell('vpu', '--', 'MHz', '解 -- · 编 --', 0, '--');
-      cell('npu', '--', '', '未接入', 0, 'off');
-      cell('dpu', '--', 'Hz', 'Free -- · Wire -- MB', 0, '--%');
-      cell('pwr', '--', '°C', '-- mA', 0, '--');
-      var npu0 = $('[data-tc="npu"]');
-      if (npu0) npu0.classList.add('dim-2');
+      cell('vpu', '--', 'MHz', 'OPP -- · 解 -- / 编 --', 0, '--');
+      cell('dpu', '--', 'Hz', '背光 --', 0, '--');
+      cell('mem', '--', 'MB', '常驻 --', 0, '--');
       return;
     }
 
     if (tp) tp.className = 'dot ok live';
     if (tm) tm.textContent = '2s · up ' + (t.uptime_s == null ? '--' : Math.round(t.uptime_s)) + 's';
 
-    var byCluster = {};
-    (t.cpu || []).forEach(function (c) { byCluster[c.cluster] = c; });
-    cpuCell('cpu-L', byCluster.L);
-    cpuCell('cpu-G', byCluster.G);
-    cpuCell('cpu-P', byCluster.P);
+    var g = t.gpu;
+    if (g) {
+      var gOn = g.active === 1 || g.active === true;
+      cell('gpu', n(g.mhz), 'MHz', (gOn ? 'ON' : 'OFF') + ' · err ' + n(g.errs),
+        gOn ? 100 : 0, gOn ? 'ON' : 'OFF', gOn ? 'on' : 'off');
+    } else {
+      cell('gpu', '--', 'MHz', 'on -- · err --', 0, 'OFF', 'off');
+    }
 
-    var g = t.gpu || {};
-    cell('gpu', n(g.mhz), 'MHz', (g.on ? 'ON' : 'OFF') + ' · err ' + n(g.errs) + ' · hang ' + n(g.hangs),
-      g.on ? 100 : 0, g.on ? 'ON' : 'OFF', g.on ? 'on' : 'off');
-
-    /* VPU (IRIS2): live OPP frequency 240/338/366/444 MHz + sessions + frames */
-    var v = t.vpu || {};
-    var vf = v.mhz;
-    var vp = vf == null ? 0 : ((vf - VF_MIN) / (VF_MAX - VF_MIN)) * 100;
-    var oppLabel = v.opp == null ? 'OPP --' : 'OPP' + v.opp + (v.opp_name ? ' ' + v.opp_name : '');
-    cell('vpu', vf == null ? '--' : vf, 'MHz',
-      oppLabel + ' · 解' + n(v.dec_frames) + ' / 编' + n(v.enc_frames),
-      vp, v.active || '--/--');
-
-    cell('npu', '--', '', (t.npu && t.npu.status) || '未接入', 0, 'off');
-    var npu = $('[data-tc="npu"]');
-    if (npu) npu.classList.add('dim-2');
+    /* VPU (IRIS2): live OPP frequency 240/338/366/444 MHz + 帧计数 */
+    var v = t.vpu;
+    if (v && v.mhz != null) {
+      var vp = ((v.mhz - VF_MIN) / (VF_MAX - VF_MIN)) * 100;
+      var oppLabel = v.opp == null ? 'OPP --' : 'OPP' + v.opp + (v.opp_name ? ' ' + v.opp_name : '');
+      var vOn = v.active === 1 || v.active === true;
+      cell('vpu', v.mhz, 'MHz', oppLabel + ' · 解' + n(v.dec_frames) + ' / 编' + n(v.enc_frames),
+        vp, vOn ? 'ON' : (v.active == null ? '--' : 'OFF'), vOn ? 'on' : 'off');
+    } else {
+      cell('vpu', '--', 'MHz', 'OPP -- · 解 -- / 编 --', 0, '--');
+    }
 
     var d = t.disp || {};
     var mem = t.mem || {};
-    /* low free memory = Jetsam risk, flag it early but subtly */
     var lowMem = mem.free_mb != null && mem.free_mb < 400;
     if (dpuCell) dpuCell.classList.toggle('low', lowMem);
     if (tm) tm.classList.toggle('low', lowMem);
-    cell('dpu', n(d.hz), 'Hz', 'Free ' + n(mem.free_mb) + ' · Wire ' + n(mem.wire_mb) + ' MB',
-      d.bl_pct, lowMem ? '低内存' : '背光 ' + n(d.bl_pct) + '%');
 
-    var pw = t.power || {};
-    var tc = pw.temp_c;
-    cell('pwr', tc == null ? '--' : (tc > 0 ? '+' : '') + tc, '°C',
-      n(pw.icl_ma) + ' mA · ' + (pw.plug ? 'plug' : 'batt'),
-      tc == null ? 0 : ((tc - 15) / 40) * 100, pw.zone || '--');
+    cell('dpu', n(d.hz), 'Hz', '背光 ' + (d.bl_pct == null ? '--' : d.bl_pct + '%'),
+      d.bl_pct == null ? 0 : d.bl_pct, d.bl_pct == null ? '--' : d.bl_pct + '%');
+    cell('mem', n(mem.free_mb), 'MB', '常驻 ' + n(mem.wired_mb) + ' MB', 0,
+      lowMem ? '低内存' : '可用', lowMem ? 'low' : '');
+  }
+
+  /* ------------------------------------------- hardware profile（硬件信息源层） */
+  /* 两条独立路径：
+     A 本机节点 sys.* / cpu.model / gpu.model / vpu.model / disp.model …
+     B 浏览器原生探测 UA-CH + WebGL + hardwareConcurrency + deviceMemory + rAF
+     原则：按实际硬件动态更新；没有就空着，绝不显示写死的错误型号。 */
+
+  var hwSubs = [];
+  var HW_FIELDS = ['board', 'soc', 'os', 'cpuModel', 'gpuModel', 'vpuModel', 'dispModel',
+    'audioModel', 'touchModel', 'sensorModel', 'wifiModel'];
+
+  function blankProfile() {
+    return {
+      ok: false, source: '', board: '', soc: '', os: '', cpuModel: '', cpuCount: 0,
+      gpuModel: '', vpuModel: '', dispModel: '', audioModel: '', touchModel: '',
+      sensorModel: '', wifiModel: '', memGb: 0, platform: '', rafHz: 0,
+      secure: !!window.isSecureContext,
+      screen: { w: screen.width, h: screen.height, dpr: window.devicePixelRatio || 1 },
+      hasAgent: false, updatedAt: 0
+    };
+  }
+
+  function getHardwareProfile() { return S.hw; }
+
+  function onHardwareProfile(fn) {
+    if (typeof fn !== 'function') return function () {};
+    hwSubs.push(fn);
+    if (S.hw) { try { fn(S.hw); } catch (e) { /* 忽略 */ } }
+    return function () {
+      var i = hwSubs.indexOf(fn);
+      if (i >= 0) hwSubs.splice(i, 1);
+    };
+  }
+
+  function strOf(v) { return v == null ? '' : String(v).trim(); }
+
+  /* A + B 合并：节点优先，浏览器补空；节点掉线后自动回落到浏览器值 */
+  function recomputeHardware() {
+    var b = S.hwBase || blankProfile();
+    var n = S.hwNode || {};
+    var h = blankProfile();
+    h.source = '';
+    HW_FIELDS.forEach(function (k) {
+      if (strOf(n[k])) { h[k] = strOf(n[k]); h.source += 'N'; }
+      else if (strOf(b[k])) { h[k] = strOf(b[k]); h.source += 'B'; }
+      else h[k] = '';
+    });
+    h.cpuCount = Number(n.cpuCount) || Number(b.cpuCount) || 0;
+    h.memGb = Number(n.memGb) || Number(b.memGb) || 0;
+    h.platform = strOf(b.platform);
+    h.rafHz = Number(b.rafHz) || 0;
+    h.hasAgent = !!(S.tele && S.tele.connected);
+    h.ok = !!(h.board || h.cpuModel || h.gpuModel || h.vpuModel || h.cpuCount || h.os);
+    S.hw = h;
+    emitHardware();
+  }
+
+  function emitHardware() {
+    var h = S.hw || blankProfile();
+    h.updatedAt = Date.now();
+    var sig = HW_FIELDS.map(function (k) { return h[k]; }).join('|') + '#' +
+      h.cpuCount + '#' + h.memGb + '#' + h.rafHz + '#' + h.hasAgent;
+    if (sig === S.hwSig) return;
+    S.hwSig = sig;
+    applyDrivers(h);
+    paintHardwareCards();
+    hwSubs.slice().forEach(function (fn) {
+      try { fn(h); } catch (e) { log('app', '硬件档案回调异常 ' + (e && e.message || e), 'error'); }
+    });
+  }
+
+  /* 模块副标题：有实际信息才显示，没有就空着 */
+  function applyDrivers(h) {
+    setDriver('decode', h.vpuModel);
+    setDriver('encode', h.vpuModel);
+    setDriver('gpu', [h.gpuModel, h.dispModel].filter(Boolean).join(' · '));
+    setDriver('audio', h.audioModel);
+    setDriver('touch', h.touchModel);
+    setDriver('sensors', h.sensorModel);
+    setDriver('wifi', h.wifiModel);
+  }
+
+  function setDriver(id, text) {
+    var mod = S.byId[id];
+    if (!mod) return;
+    var t = strOf(text);
+    if (mod.driver === t) return;
+    mod.driver = t;
+    var card = document.querySelector('.card[data-id="' + id + '"] .c-drv');
+    if (card) card.textContent = t;
+    var vh = document.querySelector('#view-' + id + ' .vh-drv');
+    if (vh) vh.textContent = t;
+    var ni = document.querySelector('.nav-item[data-id="' + id + '"] .ni-drv');
+    if (ni) ni.textContent = t;
+  }
+
+  function cleanGpu(s, max) {
+    var t = String(s || '');
+    t = t.replace(/^ANGLE\s*\(/i, '');
+    t = t.replace(/ANGLE Metal Renderer:\s*/i, '');
+    t = t.replace(/Adreno\s*\(TM\)/gi, 'Adreno');
+    t = t.replace(/,\s*(Direct3D|Vulkan|OpenGL|D3D|Unspecified)[^)]*\)?/i, '');
+    t = t.replace(/\([^)]*\)/g, ' ');
+    t = t.replace(/\s+/g, ' ').trim();
+    var m = Math.max(8, max || 22);
+    return t.length > m ? t.slice(0, m - 1) + '…' : t;
+  }
+
+  function uaAndroidModel(ua) {
+    ua = String(ua || '');
+    var m = /Android[^;]*;\s*([^;)]+?)\s+Build\//i.exec(ua);
+    if (m) return m[1].trim();
+    m = /Android[^;]*;\s*([^;)]+?)\)/i.exec(ua);   /* 部分 UA 省略 Build 段 */
+    return m ? m[1].trim() : '';
+  }
+
+  /* 路径 B：浏览器原生独立探测（Android Chrome 可得真实机型） */
+  async function loadBrowserProfile() {
+    var b = S.hwBase || blankProfile();
+    b.cpuCount = navigator.hardwareConcurrency || 0;
+    b.memGb = Number(navigator.deviceMemory) || 0;
+    b.secure = !!window.isSecureContext;
+    var g = glInfo();
+    if (g.ok) b.gpuModel = cleanGpu(g.renderer, 32);
+    try {
+      if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+        var hv = await navigator.userAgentData.getHighEntropyValues(['model', 'platform', 'platformVersion']);
+        if (hv && hv.model) b.board = String(hv.model);
+        var pl = strOf(hv && hv.platform);
+        var pv = strOf(hv && hv.platformVersion);
+        if (pl) b.platform = pl + (pv ? ' ' + pv : '');
+      }
+    } catch (e) { /* 隐私模式或无 UA-CH */ }
+    if (!b.board) b.board = uaAndroidModel(navigator.userAgent);
+    if (!b.platform) {
+      var am = /Android\s+([\d.]+)/i.exec(navigator.userAgent);
+      if (am) b.platform = 'Android ' + am[1];
+    }
+    b.os = b.platform;
+    S.hwBase = b;
+    recomputeHardware();
+  }
+
+  function syncNodeProfile(map) {
+    if (!map) S.hwNode = null;
+    else {
+      S.hwNode = {
+        board: map['sys.board'], soc: map['sys.soc'], os: map['sys.os'],
+        cpuModel: map['cpu.model'], gpuModel: map['gpu.model'], vpuModel: map['vpu.model'],
+        dispModel: map['disp.model'], audioModel: map['audio.model'],
+        touchModel: map['touch.model'], sensorModel: map['sensor.model'],
+        wifiModel: map['wifi.model'],
+        cpuCount: numOf(map['cpu.count']), memGb: numOf(map['mem.total_gb'])
+      };
+    }
+    recomputeHardware();
+  }
+
+  /* 主页 4 张基础硬件卡：真实档案驱动，读不到省略 */
+  function paintHardwareCards() {
+    var h = S.hw || blankProfile();
+    var dev = $('#b-dev'), devM = $('#b-dev-m');
+    if (dev) dev.textContent = h.board || h.soc || '--';
+    if (devM) devM.textContent = h.os || (h.hasAgent ? '本机节点' : '浏览器探测');
+
+    var cp = $('#b-cpu'), cpM = $('#b-cpu-m');
+    if (cp) cp.textContent = h.cpuModel || (h.cpuCount ? h.cpuCount + ' 核' : '--');
+    if (cpM) cpM.textContent = [h.soc, h.memGb ? h.memGb + ' GB' : ''].filter(Boolean).join(' · ') || '--';
+
+    var gv = $('#b-gpu'), gm = $('#b-gpu-m');
+    if (gv) gv.textContent = h.gpuModel || '--';
+    if (gm) {
+      var sc = h.screen || { w: screen.width, h: screen.height, dpr: window.devicePixelRatio || 1 };
+      gm.textContent = sc.w + '×' + sc.h + ' @' + sc.dpr + 'x' + (h.rafHz ? ' · rAF ' + h.rafHz + 'Hz' : '');
+    }
+  }
+
+  /* ------------------------------------------- 节点 / 模块掩码 / RW 写入 */
+  var MASK_BITS = [{ bit: 1, name: '基础' }, { bit: 2, name: '详尽' }, { bit: 4, name: '调试' }];
+
+  function listOf(j) {
+    if (!j) return [];
+    var a = Array.isArray(j) ? j
+      : (Array.isArray(j.nodes) ? j.nodes : (Array.isArray(j.list) ? j.list : []));
+    return a.map(function (x) {
+      if (!x) return null;
+      if (typeof x === 'string') return { path: x };
+      var p = x.path || x.name;
+      if (!p) return null;
+      return {
+        path: p, group: x.group || '', module: x.module || x.group || '',
+        value: x.value, unit: x.unit || '',
+        perms: x.perms || x.perm || ''
+      };
+    }).filter(Boolean);
+  }
+
+  function masksOf(j) {
+    var out = {};
+    if (!j) return out;
+    var m = j.modules || j.mask || j;
+    if (Array.isArray(m)) {
+      m.forEach(function (x) {
+        if (!x) return;
+        var k = x.module || x.name || x.id;
+        if (k) out[k] = Number(x.mask) || 0;
+      });
+      return out;
+    }
+    if (m && typeof m === 'object') {
+      Object.keys(m).forEach(function (k) {
+        if (k === 'ok' || k === 'ts') return;
+        if (typeof m[k] === 'number') out[k] = m[k];
+        else if (m[k] && typeof m[k].mask === 'number') out[k] = m[k].mask;
+      });
+    }
+    return out;
+  }
+
+  /* 可复用节点面板：搜索 + 模块掩码 + 全量节点表 + RW 写入 */
+  function nodesPanel(host) {
+    if (!host) return null;
+    host.innerHTML =
+      '<div class="nd-bar">' +
+      '<input type="search" class="node-q" placeholder="搜索节点：gpu. / vpu. / disp. / mem.">' +
+      '<button type="button" class="btn mini" data-np="refresh">刷新</button>' +
+      '<span class="nd-meta" data-np="meta"></span></div>' +
+      '<div class="nd-mask" data-np="mask"></div>' +
+      '<div class="nd-table" data-np="table"><p class="nd-hint">读取中…</p></div>';
+
+    var q = host.querySelector('.node-q');
+    var maskBox = host.querySelector('[data-np="mask"]');
+    var tblBox = host.querySelector('[data-np="table"]');
+    var metaEl = host.querySelector('[data-np="meta"]');
+    var st = { rows: [], masks: {}, busy: false };
+
+    function localNodes() {
+      var t = S.tele;
+      if (!t || !t.connected || !t.nodes) return [];
+      return t.nodes.map(function (nd) {
+        return {
+          path: nd.path, group: nd.group || '', module: nd.group || '',
+          value: nd.value, unit: nd.unit || '', perms: ''
+        };
+      });
+    }
+
+    function renderMask() {
+      var keys = Object.keys(st.masks);
+      if (!keys.length) {
+        /* 服务未提供 /api/mask 时才用节点分组兜底，避免伪造掩码模块 */
+        st.rows.forEach(function (r) {
+          if (r.module && keys.indexOf(r.module) < 0) keys.push(r.module);
+        });
+      }
+      keys.sort();
+      if (!keys.length) {
+        maskBox.innerHTML = '<p class="nd-hint">本机服务未上报模块掩码（/api/mask）</p>';
+        return;
+      }
+      maskBox.innerHTML = '<p class="nd-hint">模块掩码 基础 0x1 · 详尽 0x2 · 调试 0x4' +
+        '（关闭「详尽」即隐藏 vpu 帧计数 / gpu fence）</p>' +
+        keys.map(function (k) {
+          var v = st.masks[k] == null ? 0 : st.masks[k];
+          return '<div class="nd-mrow" data-mod="' + esc(k) + '"><b>' + esc(k) + '</b>' +
+            MASK_BITS.map(function (b) {
+              return '<label><input type="checkbox" data-bit="' + b.bit + '"' +
+                ((v & b.bit) ? ' checked' : '') + '><span>' + b.name + '</span></label>';
+            }).join('') + '</div>';
+        }).join('');
+    }
+
+    function renderTable() {
+      var qv = q && q.value ? String(q.value).trim().toLowerCase() : '';
+      var rows = st.rows.filter(function (r) {
+        return !qv || (r.path + ' ' + r.group + ' ' + (r.value == null ? '' : r.value) + ' ' + r.unit)
+          .toLowerCase().indexOf(qv) >= 0;
+      });
+      var rw = st.rows.filter(function (r) { return r.perms === 'rw'; }).length;
+      if (metaEl) metaEl.textContent = st.rows.length + ' 节点' + (rw ? ' · ' + rw + ' 可写' : '');
+      if (!rows.length) {
+        tblBox.innerHTML = '<p class="nd-hint">' +
+          (st.rows.length ? '无匹配节点' : '未连接本机节点 ' + esc(getAgentUrl())) + '</p>';
+        return;
+      }
+      tblBox.innerHTML = '<table class="cap-table node-table"><thead><tr><th>节点</th><th>组</th>' +
+        '<th>值</th><th>单位</th><th>权限</th></tr></thead><tbody>' + rows.map(function (r) {
+          var w = r.perms === 'rw'
+            ? '<span class="nd-w"><input class="nd-in" data-wp="' + esc(r.path) + '" value="' +
+              esc(r.value == null ? '' : r.value) + '"><button type="button" class="btn mini" data-wb="' +
+              esc(r.path) + '">写入</button></span>'
+            : '';
+          return '<tr><td class="mono">' + esc(r.path) + '</td><td>' + esc(r.group || '--') +
+            '</td><td class="val">' + esc(r.value == null ? '--' : r.value) + '</td><td>' +
+            esc(r.unit || '') + '</td><td>' + (r.perms ? '<span class="nd-perm">' + esc(r.perms) +
+            '</span>' : '') + w + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }
+
+    function paint() { renderMask(); renderTable(); }
+
+    async function reload() {
+      if (st.busy) return;
+      st.busy = true;
+      try {
+        var list = null, mask = null;
+        try { list = await agentFetch('/api/list', { timeout: 4000 }); } catch (e) { list = null; }
+        try { mask = await agentFetch('/api/mask', { timeout: 3000 }); } catch (e) { mask = null; }
+        var rows = listOf(list);
+        st.rows = rows.length ? rows : localNodes();
+        st.masks = masksOf(mask);
+        paint();
+      } finally { st.busy = false; }
+    }
+
+    function inputFor(path) {
+      var all = host.querySelectorAll('[data-wp]');
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].getAttribute('data-wp') === path) return all[i];
+      }
+      return null;
+    }
+
+    if (q) q.addEventListener('input', renderTable);
+
+    host.addEventListener('change', function (e) {
+      var cb = e.target;
+      if (!cb || cb.getAttribute('data-bit') == null) return;
+      var row = cb.closest('.nd-mrow');
+      if (!row) return;
+      var mod = row.getAttribute('data-mod');
+      var mask = 0;
+      Array.prototype.forEach.call(row.querySelectorAll('[data-bit]'), function (x) {
+        if (x.checked) mask |= Number(x.getAttribute('data-bit'));
+      });
+      st.masks[mod] = mask;
+      agentFetch('/api/mask', {
+        method: 'POST', timeout: 4000,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ module: mod, mask: mask })
+      }).then(function () {
+        toast('mask ' + mod + ' = 0x' + mask.toString(16));
+        log('app', '模块掩码 ' + mod + ' = 0x' + mask.toString(16) + '（' + maskText(mask) + '）', 'info');
+        reload();
+      }, function (err) {
+        toast('掩码写入失败');
+        log('app', '掩码写入失败 ' + (err && err.message || err), 'error');
+        reload();
+      });
+    });
+
+    host.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('[data-wb],[data-np]') : null;
+      if (!b || !host.contains(b)) return;
+      var wb = b.getAttribute('data-wb');
+      if (wb) {
+        var inp = inputFor(wb);
+        var val = inp ? inp.value : '';
+        b.disabled = true;
+        agentFetch('/api/node', {
+          method: 'POST', timeout: 4000,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: wb, value: val })
+        }).then(function (r) {
+          var v = r && r.value != null ? r.value : val;
+          toast('已写入 ' + wb + ' = ' + v);
+          log('app', '写入节点 ' + wb + ' = ' + v, 'ok');
+        }, function (err) {
+          toast('写入失败');
+          log('app', '写入失败 ' + wb + ' · ' + (err && err.message || err), 'error');
+        }).then(function () { b.disabled = false; reload(); });
+        return;
+      }
+      if (b.getAttribute('data-np') === 'refresh') reload();
+    });
+
+    return { refresh: reload };
+  }
+
+  function maskText(m) {
+    var out = [];
+    MASK_BITS.forEach(function (b) { if (m & b.bit) out.push(b.name); });
+    return out.join('+') || 'none';
+  }
+
+  function openNodes() {
+    var wrap = openSheet('全部节点', '<div class="nd-host"></div>', [
+      { label: '刷新', pri: true, close: false, fn: function () { np.refresh(); } }
+    ]);
+    var np = nodesPanel(wrap.querySelector('.nd-host'));
+    np.refresh();
+    return wrap;
   }
 
   function stopTeleTimer() {
@@ -478,6 +1187,7 @@
     if (S.teleOn) {
       S.teleFails = 0;
       S.teleBackoff = false;
+      S.teleEverOk = false;
       pollTelemetry();
       if (!document.hidden) startTeleTimer();
     } else {
@@ -486,10 +1196,12 @@
       S.teleBackoff = false;
       var dot = $('#teleDot');
       if (dot) dot.className = 'dot';
+      S.tele = offlineTele();
+      paintTelemetry(S.tele);
+      emitTelemetry(S.tele);
     }
     renderTelePanel();
-    syncHeartbeat();
-    log('app', '遥测 ' + (S.teleOn ? '开' : '关'), 'info');
+    log('app', '本机节点采集 ' + (S.teleOn ? '开' : '关'), 'info');
   }
 
   /* --------------------------------------------------------------- router */
@@ -532,7 +1244,7 @@
         view.innerHTML =
           '<div class="view-head"><span class="vh-ico">' + esc(mod.icon) + '</span>' +
           '<span class="vh-name">' + esc(mod.name) + '</span>' +
-          '<span class="vh-drv">' + esc(mod.driver || '—') + '</span>' +
+          '<span class="vh-drv">' + esc(mod.driver) + '</span>' +
           '<span class="pill" data-pill="' + esc(mod.id) + '">未测</span></div>' +
           '<div class="mod-body"></div>';
         S.viewsEl.appendChild(view);
@@ -555,7 +1267,9 @@
     b.type = 'button';
     b.className = 'nav-item' + (S.current === id ? ' active' : '');
     b.setAttribute('data-id', id);
-    b.innerHTML = '<span class="ni-ico">' + esc(icon) + '</span><span class="ni-name">' + esc(name) + '</span><span class="ni-dot"></span>';
+    b.innerHTML = '<span class="ni-ico">' + esc(icon) + '</span>' +
+      '<span class="ni-txt"><span class="ni-name">' + esc(name) + '</span>' +
+      '<span class="ni-drv"></span></span><span class="ni-dot"></span>';
     b.addEventListener('click', function () { navigate(id); });
     return b;
   }
@@ -565,7 +1279,12 @@
     if (!nav) return;
     nav.innerHTML = '';
     nav.appendChild(navItem('home', '🏠', '总览'));
-    S.modules.forEach(function (m) { nav.appendChild(navItem(m.id, m.icon, m.name)); });
+    S.modules.forEach(function (m) {
+      var item = navItem(m.id, m.icon, m.name);
+      var drv = item.querySelector('.ni-drv');
+      if (drv) drv.textContent = m.driver || '';
+      nav.appendChild(item);
+    });
   }
 
   function renderCards() {
@@ -583,7 +1302,7 @@
         '<div class="card-top"><span class="c-ico">' + esc(m.icon) + '</span>' +
         '<span class="c-name">' + esc(m.name) + '</span>' +
         '<span class="pill ' + st.state + '">' + (PILL[st.state] || PILL.idle) + '</span></div>' +
-        '<span class="c-drv">' + esc(m.driver || '—') + '</span>' +
+        '<span class="c-drv">' + esc(m.driver) + '</span>' +
         '<div class="c-sum">' + esc(st.summary || PILL[st.state] || '未测') + '</div>';
       card.addEventListener('click', function () { navigate(m.id); });
       box.appendChild(card);
@@ -698,10 +1417,7 @@
     var dprTxt = Number.isInteger(dpr) ? String(dpr) : dpr.toFixed(1);
     var badge = $('#screenBadge');
     if (badge) badge.textContent = w + '×' + h + ' @' + dprTxt + 'x';
-    var v = $('#b-screen');
-    if (v) v.textContent = w + '×' + h + ' @' + dprTxt + 'x';
-    var m = $('#b-screen-m');
-    if (m) m.textContent = 'rAF 测量中';
+    paintHardwareCards();
   }
 
   function measureRaf() {
@@ -758,11 +1474,7 @@
   }
 
   function shortGpu(s) {
-    var t = String(s || '').replace(/^ANGLE\s*\(/, '');
-    t = t.replace(/ANGLE Metal Renderer:\s*/i, '');
-    t = t.replace(/,\s*Unspecified Version[^)]*\)?/i, '');
-    t = t.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
-    return t.length > 22 ? t.slice(0, 21) + '…' : (t || '--');
+    return cleanGpu(s, 22) || '--';
   }
 
   var CODECS = [
@@ -884,29 +1596,25 @@
   }
 
   async function paintBaseline() {
-    var g = glInfo();
-    var gpuv = $('#b-gpu'); var gpum = $('#b-gpu-m');
-    if (gpuv) gpuv.textContent = g.ok ? g.api : '不可用';
-    if (gpum) gpum.textContent = g.ok ? shortGpu(g.renderer) : '无 WebGL';
-
-    var au = probeAudio();
-    var iov = $('#b-io'); var iom = $('#b-io-m');
-    if (iov) iov.textContent = au.sr ? (au.sr / 1000) + ' kHz' : (au.ok ? 'Audio' : '无声');
-    if (iom) iom.textContent = netInfo();
-
+    paintHardwareCards();
     try {
-      var d = await capabilities();          /* shared single-flight probe */
+      var d = await capabilities();
       var dec = d.codecs.filter(function (r) { return r.dec === true; }).length;
       var enc = d.codecs.filter(function (r) { return r.enc === true; }).length;
       var cv = $('#b-codec'); var cm = $('#b-codec-m');
       if (cv) cv.textContent = d.wc ? dec + '/4 解' : 'WebCodecs ✕';
-      if (cm) cm.textContent = d.wc ? ('解 ' + dec + '/4 · 编 ' + enc + '/4') : '需 HTTPS';
-      var sm = $('#b-screen-m');
-      if (sm) sm.textContent = d.rafHz == null ? 'rAF --' : 'rAF ' + d.rafHz + ' Hz';
+      if (cm) {
+        cm.textContent = d.wc ? ('解 ' + dec + '/4 · 编 ' + enc + '/4')
+          : (window.isSecureContext ? '浏览器不支持 WebCodecs' : '需 HTTPS / 127.0.0.1');
+      }
+      if (d.rafHz != null) {
+        S.hwBase = S.hwBase || blankProfile();
+        S.hwBase.rafHz = d.rafHz;
+        recomputeHardware();
+      }
     } catch (e) {
       log('app', '能力探测失败 ' + (e && e.message || e), 'error');
     }
-
     renderCards();   /* refresh any status summaries */
   }
 
@@ -1027,7 +1735,7 @@
     name: '能力矩阵',
     icon: '📊',
     driver: 'Web APIs',
-    order: 1,
+    order: 9,
     card: true,
     mount: function (root) {
       root.innerHTML = '<div class="cap-sec"><h3>探测中</h3><p class="dim">WebCodecs · WebGL · MediaRecorder</p></div>';
@@ -1058,11 +1766,27 @@
       var b = $(sel);
       if (b) b.addEventListener('click', reconnectTele);
     });
+    var termux = $('#btnTermux');
+    if (termux) termux.addEventListener('click', function () {
+      copyText(termuxCmd()).then(function (ok) {
+        if (!ok) { toast('复制失败，请手动复制'); return; }
+        termux.textContent = '已复制';
+        termux.disabled = true;
+        setTimeout(function () {
+          termux.textContent = '复制 Termux 命令';
+          termux.disabled = false;
+        }, 1500);
+      });
+    });
+
     var teleExpand = $('#btnTeleExpand');
     if (teleExpand) teleExpand.addEventListener('click', function () {
       S.teleOpen = !S.teleOpen;
       renderTelePanel();
     });
+
+    var nodesBtn = $('#btnNodes');
+    if (nodesBtn) nodesBtn.addEventListener('click', openNodes);
 
     var logs = $('#btnLogs');
     if (logs) logs.addEventListener('click', openExport);
@@ -1148,10 +1872,10 @@
     }
   }
 
-  /* telemetry already proves the server is alive: only ping while it is off */
+  /* 远端网页服务器只管页面/视频/测速：15s 轻量心跳（不涉及串口） */
   function syncHeartbeat() {
-    if (pingTimer) { clearInterval(pingTimer); pingTimer = 0; }
-    if (!S.teleOn) pingTimer = setInterval(pingServer, 10000);
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = setInterval(pingServer, 15000);
   }
 
   function init() {
@@ -1160,18 +1884,24 @@
     S.viewsEl = $('#views');
 
     bindUI();
+    resolveAgent();
     buildTelemetry();
     buildViews();
     renderNav();
     renderCards();
     paintLogList();
 
+    S.hwBase = blankProfile();
+    S.hwNode = null;
+    S.hw = blankProfile();
     probeScreen();
+    loadBrowserProfile();
     paintBaseline();
-    buildTelemetry();
-    paintTelemetry(null);
+    paintTelemetry(offlineTele());
 
     setTelemetry(true);
+    pingServer();
+    syncHeartbeat();
 
     window.addEventListener('hashchange', onHash);
     window.addEventListener('pagehide', flushPost);
@@ -1193,13 +1923,21 @@
 
   /* ---------------------------------------------------------------- API */
   var DaguLab = {
-    version: '1.0.0',
+    version: '1.1.0',
     registerModule: registerModule,
     log: log,
     setStatus: setStatus,
     navigate: navigate,
     getTelemetry: getTelemetry,
     onTelemetry: onTelemetry,
+    getAgentUrl: getAgentUrl,
+    agentFetch: agentFetch,
+    reconnectTelemetry: reconnectTele,
+    getHardwareProfile: getHardwareProfile,
+    onHardwareProfile: onHardwareProfile,
+    nodesPanel: nodesPanel,
+    openNodes: openNodes,
+    download: download,
     getCapabilities: getCapabilities,
     onCapabilities: onCapabilities,
     init: init,

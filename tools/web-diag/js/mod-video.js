@@ -1,7 +1,7 @@
 /* ============================================================================
  * dagu Hardware Lab · mod-video.js
- *   模块 1  decode  视频硬解   order 2   AppleD5500 · IRIS2
- *   模块 2  encode  视频硬编   order 3   VtParavirt ver=3
+ *   模块 1  decode  视频硬解   order 2   driver 由 HardwareProfile 动态填充
+ *   模块 2  encode  视频硬编   order 3   driver 由 HardwareProfile 动态填充
  * 只依赖 app.js 暴露的 DaguLab 全局接口 + 后端 GET /api/videos。
  * 自包含渲染与 scoped 样式，不触碰任何其它文件。
  * ==========================================================================*/
@@ -501,7 +501,8 @@
     var S = {
       list: [], ordered: [], cur: -1, curUrl: '', timer: 0, t0: 0, first: null,
       lastFrames: -1, lastAt: 0, fps: 0, passed: false, loading: false, rvfc: 0,
-      st: {}, dots: {}, groups: [], vpuLast: 0, vpuPeak: 0, kdec: null, decBase: null
+      st: {}, dots: {}, groups: [], vpuLast: 0, vpuPeak: 0, kdec: null, decBase: null,
+      blobTried: false, blobUrl: '', fetchCtrl: null
     };
     var D = {}, M = {};
     var KEYS = ['片名', '分辨率', '时长', '总帧', '掉帧', '掉帧率', '实时 fps', '首帧', 'VPU 频点'];
@@ -570,6 +571,8 @@
       });
       v.addEventListener('error', function () {
         var err = v.error, code = err ? err.code : '?';
+        /* 自签 HTTPS：媒体进程不继承浏览器临时放行 → 同页 fetch 拉 Blob 兜底 */
+        if (blobFallback(code)) return;
         logg(ID, '解码失败 code=' + code + (err && err.message ? ' ' + err.message : ''), 'err');
         stopTimer();
         if (S.curUrl) setState(S.curUrl, 'err');
@@ -704,6 +707,9 @@
       if (vp && vp.dec_frames != null && isFinite(Number(vp.dec_frames))) {
         S.kdec = Number(vp.dec_frames);
         if (S.decBase == null && S.curUrl) S.decBase = S.kdec;
+      } else {
+        S.kdec = null;                                    /* DETAIL 掩码关闭：干净隐藏增量 */
+        S.decBase = null;
       }
       if (!v) {
         setM(M, 'VPU 频点', '--');
@@ -733,9 +739,75 @@
       logg(ID, '首帧 ' + Math.round(ms) + 'ms' + vpuNote(), 'info');
     }
 
+    /* ---------------- 自签 HTTPS 媒体兜底 ----------------
+       <video> 走独立媒体进程，常不继承浏览器对自签证书的临时放行（code=4/2）；
+       同页 fetch 继承放行会话，因此改为 fetch → Blob URL 播放。 */
+    function abortFetch() {
+      if (S.fetchCtrl) {
+        try { S.fetchCtrl.abort(); } catch (e) { /* 忽略 */ }
+        S.fetchCtrl = null;
+      }
+    }
+
+    function revokeBlob() {
+      if (S.blobUrl) {
+        try { URL.revokeObjectURL(S.blobUrl); } catch (e) { /* 忽略 */ }
+        S.blobUrl = '';
+      }
+    }
+
+    function releaseMedia() { abortFetch(); revokeBlob(); }
+
+    function blobFallback(code) {
+      if (location.protocol !== 'https:') return false;
+      if (code !== 4 && code !== 2) return false;
+      if (S.blobTried || !S.curUrl) return false;
+      S.blobTried = true;
+      abortFetch();
+      revokeBlob();
+      var url = S.curUrl;
+      logg(ID, '自签 HTTPS 媒体直连受限（code=' + code + '），改用 fetch 缓存流加载…', 'warn');
+      if (D.hint) D.hint.textContent = '缓存加载中…';
+      setState(url, 'run');
+      stat(ID, 'running', '缓存加载中…');
+      var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      S.fetchCtrl = ctrl;
+      fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.blob();
+        })
+        .then(function (blob) {
+          if (S.curUrl !== url || S.fetchCtrl !== ctrl) return;   /* 已切片 / 已停止 */
+          S.fetchCtrl = null;
+          revokeBlob();
+          S.blobUrl = URL.createObjectURL(blob);
+          var v = D.video;
+          try { v.pause(); } catch (e) { /* 忽略 */ }
+          v.src = S.blobUrl;
+          v.load();
+          S.t0 = performance.now();
+          var pr = v.play();
+          if (pr && pr.catch) pr.catch(function () { /* 自动播放受限时用户可手动点 */ });
+          if (D.hint) D.hint.textContent = '缓存流 · ' + fmtBytes(blob.size);
+          stat(ID, 'running', '缓存流 · ' + fmtBytes(blob.size));
+          logg(ID, '缓存流就绪 ' + fmtBytes(blob.size) + '（Blob URL，绕过媒体进程证书校验）', 'info');
+        })
+        .catch(function (e) {
+          if (e && e.name === 'AbortError') return;
+          logg(ID, '缓存流加载失败: ' + (e && e.message || e), 'err');
+          if (D.hint) D.hint.textContent = '缓存流失败';
+          if (S.curUrl) setState(S.curUrl, 'err');
+          stat(ID, 'fail', '缓存流失败');
+        });
+      return true;
+    }
+
     function select(i) {
       var o = S.ordered[i];
       if (!o || !o.src) return;
+      releaseMedia();                 /* 切片：abort 在途 fetch + 释放旧 Blob */
+      S.blobTried = false;
       var src = o.src, tag = o.tag;
       var v = D.video, p = parseSrc(src.name);
       S.cur = i; S.curUrl = src.url; S.curTag = tag;
@@ -817,6 +889,8 @@
 
     function stopAll(quiet) {
       var v = D.video;
+      releaseMedia();
+      S.blobTried = false;
       stopTimer();
       if (v) {
         try { v.pause(); } catch (e) {}
@@ -839,11 +913,13 @@
       id: ID,
       name: '视频硬解',
       icon: '🎬',
-      driver: 'AppleD5500 · IRIS2',
+      driver: '',
       order: 2,
       mount: function (container) { try { build(container); } catch (e) { logg(ID, '挂载失败: ' + e.message, 'err'); } },
       onShow: function () { if (D.vpu) D.vpu.start(); if (!S.list.length && D.root) loadList(); },
       onHide: function () {
+        releaseMedia();
+        S.blobTried = false;
         stopTimer();
         if (D.video) {
           try { D.video.pause(); } catch (e) {}
@@ -917,9 +993,11 @@
      null/缺省 = 尚未探测，保持 3 组基线（H.264 / HEVC / 视频录制），录制永远排在最后一组。 */
   function encGroups(det) {
     var d = det || {};
+    var noWC = !!d.noWebCodecs;
+    var wcBadge = noWC ? (window.isSecureContext ? '需 WebCodecs' : '需 HTTPS') : '';
     var out = [
-      { codec: 'h264', name: 'H.264', kind: 'wc', rows: ENC_ROWS, supported: true },
-      { codec: 'hevc', name: 'HEVC', kind: 'wc', rows: ENC_ROWS, supported: d.hevc !== false }
+      { codec: 'h264', name: 'H.264', kind: 'wc', rows: ENC_ROWS, supported: !noWC, badgeText: wcBadge },
+      { codec: 'hevc', name: 'HEVC', kind: 'wc', rows: ENC_ROWS, supported: !noWC && d.hevc !== false, badgeText: wcBadge }
     ];
     if (d.vp9) out.push({ codec: 'vp9', name: 'VP9', kind: 'wc', rows: ENC_ROWS, supported: true });
     if (d.av1) out.push({ codec: 'av1', name: 'AV1', kind: 'wc', rows: ENC_ROWS, supported: true });
@@ -951,7 +1029,8 @@
       out.push({
         codec: g.codec, kind: g.kind, letter: letter,
         name: letter + '. ' + g.name, count: no, rows: rows,
-        supported: g.supported !== false, badge: g.supported === false ? '不支持' : ''
+        supported: g.supported !== false,
+        badge: g.supported === false ? (g.badgeText || '不支持') : ''
       });
     });
     return out;
@@ -974,7 +1053,7 @@
   function createEncode() {
     var ID = 'encode';
     var st = {
-      view: 'main', busy: false, opt: { br: 'auto', dur: 3, input: 'canvas', fmt: 'avcc' },
+      view: 'main', busy: false, opt: { br: 'auto', dur: 3, input: 'canvas', fmt: 'avc' },
       drawing: false, drawRaf: 0, rec: null, recStream: null, recTimer: 0,
       dec: null, pbTimer: 0, abort: false, matrixBusy: false,
       blob: null, blobUrl: null, blobName: '', lastWC: null, pills: {}, runs: {}, chips: [],
@@ -991,6 +1070,7 @@
       if (D.root) { container.appendChild(D.root); return; }
       var root = el('div', 'mv');
       root.innerHTML =
+        '<div class="mv-warn" data-r="warn" hidden></div>' +
         '<div class="mv-card" data-v="main">' +
           '<div class="mv-params">' +
             '<div class="mv-pgrp"><span class="mv-plab">码率</span><div class="mv-chips" data-c="br"></div></div>' +
@@ -1040,6 +1120,7 @@
       D.pcCtx = D.pc.getContext('2d');
       D.pbTitle = root.querySelector('[data-r="pbTitle"]');
       D.grps = root.querySelector('[data-r="grps"]');
+      D.warn = root.querySelector('[data-r="warn"]');
       D.adv = root.querySelector('[data-r="adv"]');
       D.btnAdv = root.querySelector('[data-a="adv"]');
       D.tb = root.querySelector('[data-r="tb"]');
@@ -1073,7 +1154,7 @@
       br: [{ v: 'auto', t: '自动' }, { v: 2, t: '2M' }, { v: 6, t: '6M' }, { v: 12, t: '12M' }, { v: 24, t: '24M' }, { v: 40, t: '40M' }],
       dur: [{ v: 2, t: '2s' }, { v: 3, t: '3s' }, { v: 5, t: '5s' }, { v: 10, t: '10s' }],
       input: [{ v: 'canvas', t: 'Canvas' }, { v: 'nv12', t: 'NV12' }],
-      fmt: [{ v: 'avcc', t: 'AVCC' }, { v: 'annexb', t: 'AnnexB' }]
+      fmt: [{ v: 'avc', t: 'AVCC' }, { v: 'annexb', t: 'AnnexB' }]
     };
 
     function buildChips(root) {
@@ -1151,6 +1232,10 @@
             var ps = el('span', 'mv-ps', '—');
             var dot = el('i', 'mv-dot');
             b.appendChild(pm); b.appendChild(ps); b.appendChild(dot);
+            if (!g.supported) {
+              b.classList.add('no');
+              b.title += ' · ' + (g.badge || '不可用');
+            }
             b.addEventListener('click', function () {
               if (it.isMr) runRec(it.res, k, b, it.tag);
               else runWC(g.codec, it.res, it.item, k, b, it.tag);
@@ -1201,9 +1286,32 @@
       return ask('prefer-hardware').then(function (ok) { return ok ? true : ask('no-preference'); });
     }
 
+    function showEncWarn() {
+      if (!D.warn) return;
+      D.warn.hidden = false;
+      D.warn.innerHTML = window.isSecureContext
+        ? '<b>当前浏览器不支持 WebCodecs VideoEncoder</b>' +
+          '<span>A/B 档（H.264 / HEVC）不可用；C 档「视频录制」仍可正常使用。</span>'
+        : '<b>当前为非安全 HTTP，浏览器屏蔽了 WebCodecs（A/B 档）</b>' +
+          '<span>请改用 HTTPS（https://' + (location.host || '本机IP:8765') + '/，' +
+          '首次可访问 <code>/ca.crt</code> 安装本地 CA 免警告）或 adb reverse tcp:8765 后访问 ' +
+          'http://127.0.0.1:8765；C 档「视频录制」不受限，可直接使用。</span>';
+      D.warn.style.display = '';
+    }
+
     function probeEnc() {
       if (st.detDone || st.detBusy) return;
-      if (typeof VideoEncoder === 'undefined') { st.detDone = true; return; }
+      if (typeof VideoEncoder === 'undefined') {
+        st.det = { h264: false, hevc: false, vp9: false, av1: false, noWebCodecs: true };
+        st.detDone = true;
+        buildGroups();
+        showEncWarn();
+        stat(ID, 'idle', '需 HTTPS');
+        logg(ID, 'VideoEncoder 不可用 · ' +
+          (window.isSecureContext ? '浏览器不支持' : '非安全 HTTP 屏蔽 WebCodecs') +
+          ' · A/B 档禁用，C 档录制可用', 'warn');
+        return;
+      }
       st.detBusy = true;
       var det = { h264: true, hevc: true, vp9: false, av1: false };
       var jobs = [['hevc', 'hvc1.1.6.L120.90'], ['vp9', 'vp09.00.10.08'], ['av1', 'av01.0.04M.08']];
@@ -1281,8 +1389,12 @@
       if (vp && vp.enc_frames != null && isFinite(Number(vp.enc_frames))) {
         st.kenc = Number(vp.enc_frames);
         if (st.encBase == null) st.encBase = st.kenc;      /* 开测基线 */
+      } else {
+        st.kenc = null;                                   /* DETAIL 掩码关闭：干净隐藏增量 */
+        st.encBase = null;
       }
       if (vp && vp.enc_err != null && isFinite(Number(vp.enc_err))) st.encErr = Number(vp.enc_err);
+      else st.encErr = 0;
       if (!v) {
         setM(M, 'VPU 频点', '--');
         setSub(M, 'VPU 频点', '');
@@ -1423,7 +1535,7 @@
         codec: cdc, width: dim[0], height: dim[1],
         bitrate: bits, framerate: fps, hardwareAcceleration: hw || 'prefer-hardware'
       };
-      if (codec === 'h264') cfg.avc = { format: fmt };
+      if (codec === 'h264') cfg.avc = { format: fmt === 'annexb' ? 'annexb' : 'avc' };
       return cfg;
     }
 
@@ -1439,7 +1551,7 @@
     }
 
     async function resolveCodec(codec, res, fps, dim, bits) {
-      var fmt0 = codec === 'h264' ? st.opt.fmt : 'avcc';
+      var fmt0 = codec === 'h264' ? (st.opt.fmt === 'annexb' ? 'annexb' : 'avc') : '';
       var key = codec + '|' + dim[0] + 'x' + dim[1] + '|' + fps + '|' + fmt0;
       var hit = codecCache[key];
       if (hit) {
@@ -1450,7 +1562,8 @@
         };
       }
       var cands = codecCands(codec, res, fps);
-      var fmts = (codec === 'h264' && fmt0 === 'annexb') ? ['annexb', 'avcc'] : ['avcc'];
+      var fmts = codec !== 'h264' ? ['']
+        : (fmt0 === 'annexb' ? ['annexb', 'avc'] : ['avc', 'annexb']);
       var hwModes = ['prefer-hardware', 'no-preference'];
       for (var h = 0; h < hwModes.length; h++) {
         for (var fi = 0; fi < fmts.length; fi++) {
@@ -1842,7 +1955,7 @@
       id: ID,
       name: '视频硬编',
       icon: '🎥',
-      driver: 'VtParavirt ver=3',
+      driver: '',
       order: 3,
       mount: function (container) { try { build(container); } catch (e) { logg(ID, '挂载失败: ' + e.message, 'err'); } },
       onShow: function () { if (D.vpu) D.vpu.start(); if (D.root) setView(st.view); probeEnc(); },

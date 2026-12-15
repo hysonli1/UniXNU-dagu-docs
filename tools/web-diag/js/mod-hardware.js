@@ -197,7 +197,7 @@
     id: 'gpu',
     name: 'GPU & 显示',
     icon: '🖥️',
-    driver: 'Adreno650 · DPU',
+    driver: '',
     order: 4,
 
     mount: function (box) {
@@ -213,7 +213,6 @@
       var fencesPrev = null, fenceT = 0, fenceRate = 0, fenceBase = null;
 
       var root = el('div', 'hw');
-      add(root, el('div', 'hw-drv', 'GPU & 显示 · Adreno650 · DPU'));
 
       var grid = el('div', 'hw-metric');
       function kv(label, withSub) {
@@ -637,7 +636,7 @@
         log('gpu', '校准图 · ' + kind, 'info');
       }
 
-      /* ---- 内核遥测（USB CDC 实况）---- */
+      /* ---- 内核遥测（本机节点 127.0.0.1:8766）---- */
 
       function teleReset() {
         dpuLive = false;
@@ -661,9 +660,12 @@
         var g = t.gpu, d = t.disp || {};
         var now = performance.now();
 
+        /* 本机节点：gpu.active=1 → ON；缺项优雅显示 -- */
         var mhz = num(g.mhz);
+        var gOn = g.active === 1 || g.active === true;
         setTxt(kvFreq.v, mhz > 0 ? mhz + ' MHz' : '--');
-        setTxt(kvFreq.s, (g.on ? 'ON' : 'OFF') + ' · err:' + (g.errs == null ? '--' : num(g.errs)));
+        setTxt(kvFreq.s, (g.active == null ? '--' : (gOn ? 'ON' : 'OFF')) +
+          ' · err:' + (g.errs == null ? '--' : num(g.errs)));
 
         var f = (typeof g.fences === 'number' && isFinite(g.fences)) ? g.fences : null;
         if (f != null) {
@@ -748,7 +750,7 @@
     id: 'audio',
     name: '音频双工',
     icon: '🔊',
-    driver: 'CS35L41 · WCD938x',
+    driver: '',
     order: 5,
 
     mount: function (box) {
@@ -762,7 +764,6 @@
       var capsOff = null, capsLogged = false, lastLevelAt = 0;
 
       var root = el('div', 'hw');
-      add(root, el('div', 'hw-drv', '音频双工 · CS35L41 · WCD938x'));
 
       var grid = el('div', 'hw-metric');
       function kv(label) {
@@ -1155,7 +1156,7 @@
     id: 'touch',
     name: '触控键盘',
     icon: '👆',
-    driver: 'HX83121A · 软键盘',
+    driver: '',
     order: 6,
 
     mount: function (box) {
@@ -1168,7 +1169,6 @@
       var hzVal = 0, lastMove = 0, lastHud = 0, lastPaint = 0;
 
       var root = el('div', 'hw');
-      add(root, el('div', 'hw-drv', '触控 & 键盘 · HX83121A · 软键盘'));
 
       var grid = el('div', 'hw-metric');
       function kv(label) {
@@ -1445,7 +1445,7 @@
     id: 'sensors',
     name: '传感器',
     icon: '🧭',
-    driver: 'M1 Motion HID',
+    driver: '',
     order: 7,
 
     mount: function (box) {
@@ -1459,7 +1459,6 @@
       var hudDirty = false, lastHud = 0, lastChart = 0, capsOff = null, capsLogged = false;
 
       var root = el('div', 'hw');
-      add(root, el('div', 'hw-drv', '传感器 · M1 Motion HID'));
 
       var grid = el('div', 'hw-metric');
       function kv(label) {
@@ -1726,7 +1725,7 @@
     id: 'wifi',
     name: 'Wi-Fi 测速',
     icon: '📶',
-    driver: 'QCA6390 ath11k',
+    driver: '',
     order: 8,
 
     mount: function (box) {
@@ -1737,7 +1736,6 @@
       var ctl = null, busy = false, upBuf = null;
 
       var root = el('div', 'hw');
-      add(root, el('div', 'hw-drv', 'Wi-Fi 内网测速 · QCA6390 ath11k'));
 
       var grid = el('div', 'hw-metric');
       function kv(label) {

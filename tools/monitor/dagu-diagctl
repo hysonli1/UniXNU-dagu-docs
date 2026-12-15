@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""dagu-diagctl — manually start/stop the in-board dagu-diagd diagnostic daemon (dagu / iPadOS 17).
+
+The daemon is **never** running by itself: its launchd job only watches
+`/var/mobile/Media/diag/enable` (`KeepAlive / PathState`). This script is the only thing that creates
+or removes that flag, over AFC (which is rooted at /var/mobile/Media, so the flag is `diag/enable`
+there). launchd starts dagu-diagd when the flag appears and lets it go for good when it disappears.
+
+  dagu-diagctl start     create /diag and push a 0-byte /diag/enable -> launchd spawns the daemon
+  dagu-diagctl stop      remove /diag/enable (already gone is fine) -> the daemon exits for good
+  dagu-diagctl status    is the flag there? does 127.0.0.1:8766/api/health answer? (needs `proxy`)
+  dagu-diagctl proxy     foreground `iproxy 8766 8766` so curl/浏览器 can reach the daemon
+
+`dagu-diagctl stop` and `POST /api/stop` are equivalent; the HTTP path also unlinks the flag itself.
+
+Device access goes through pymobiledevice3:
+`/Users/lihaisong/Desktop/work/unixnu/tools/pmd3-venv/bin/pymobiledevice3` (override with USB_PMD3,
+or just have `pymobiledevice3` on PATH). Nothing here needs root or a jailbreak.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+PMD3_CANDIDATES = (
+    os.environ.get('USB_PMD3'),
+    '/Users/lihaisong/Desktop/work/unixnu/tools/pmd3-venv/bin/pymobiledevice3',
+    str(Path.home() / 'tools/pmd3-venv/bin/pymobiledevice3'),
+)
+IPROXY_CANDIDATES = (
+    os.environ.get('IPROXY'),
+    '/usr/local/bin/iproxy',
+    '/opt/homebrew/bin/iproxy',
+    '/usr/bin/iproxy',
+)
+DEFAULT_PORT = 8766
+AFC_DIAG_DIR = 'diag'            # /var/mobile/Media/diag
+AFC_FLAG = 'diag/enable'         # /var/mobile/Media/diag/enable
+DEVICE_FLAG = '/var/mobile/Media/' + AFC_FLAG
+
+# Runs inside the pymobiledevice3 venv's interpreter: the AFC operations the CLI does not expose
+# (mkdir / exists / a 0-byte push) are one AfcService session away.
+AFC_SCRIPT = r'''
+import asyncio
+import json
+import sys
+
+from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.afc import AfcService
+
+DIR = "diag"
+FLAG = "diag/enable"
+
+
+async def run(op, udid):
+    lockdown = await create_using_usbmux(serial=udid or None)
+    async with AfcService(lockdown=lockdown) as afc:
+        if op == "start":
+            if not await afc.exists(DIR):
+                await afc.makedirs(DIR)
+            await afc.set_file_contents(FLAG, b"")
+            return {"ok": True, "flag": "/var/mobile/Media/" + FLAG, "bytes": 0}
+        if op == "stop":
+            present = await afc.exists(FLAG)
+            if present:
+                try:
+                    await afc.rm(FLAG)
+                except Exception:
+                    if await afc.exists(FLAG):
+                        raise
+            return {"ok": True, "flag": "/var/mobile/Media/" + FLAG, "removed": present}
+        if op == "status":
+            present = await afc.exists(FLAG)
+            info = None
+            if present:
+                try:
+                    info = await afc.stat(FLAG)
+                except Exception:
+                    info = None
+            return {"ok": True, "flag": "/var/mobile/Media/" + FLAG, "present": present,
+                    "size": int(info["st_size"]) if info and "st_size" in info else None}
+        raise SystemExit("dagu-diagctl: unknown AFC op %r" % op)
+
+
+def main():
+    op = sys.argv[1]
+    udid = sys.argv[2] if len(sys.argv) > 2 else ""
+    print(json.dumps(asyncio.run(run(op, udid))))
+
+
+main()
+'''
+
+
+def fail(message):
+    raise SystemExit('dagu-diagctl: ' + message)
+
+
+def find_pmd3():
+    for candidate in PMD3_CANDIDATES:
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return Path(candidate)
+    found = shutil.which('pymobiledevice3')
+    return Path(found) if found else None
+
+
+def find_iproxy():
+    for candidate in IPROXY_CANDIDATES:
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which('iproxy')
+
+
+def venv_python(pmd3):
+    """The interpreter that owns the pymobiledevice3 CLI (AfcService must be importable there)."""
+    for name in ('python3', 'python'):
+        candidate = Path(pmd3).parent / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return sys.executable
+
+
+def afc(op, udid):
+    """Run one AFC operation through pymobiledevice3 and return its JSON result."""
+    pmd3 = find_pmd3()
+    if pmd3 is None:
+        fail('pymobiledevice3 not found; set USB_PMD3=/path/to/pmd3-venv/bin/pymobiledevice3 '
+             '(tried %s)' % ', '.join(str(part) for part in PMD3_CANDIDATES if part))
+    command = [venv_python(pmd3), '-c', AFC_SCRIPT, op, udid or '']
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode:
+        detail = (result.stderr or result.stdout or '').strip()
+        if 'No device' in detail or 'no device' in detail or 'usbmux' in detail.lower():
+            fail('no usable device over usbmux (plug the iPad in, unlock it and trust this Mac)\n'
+                 + detail)
+        fail('AFC %s failed:\n%s' % (op, detail))
+    try:
+        return json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        fail('AFC %s returned something unexpected:\n%s' % (op, result.stdout.strip()))
+
+
+def probe_health(port, timeout=2.0):
+    """GET /api/health through an existing `iproxy` tunnel; None when it is not reachable."""
+    url = 'http://127.0.0.1:%d/api/health' % port
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return json.loads(response.read().decode('utf-8', 'replace'))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def cmd_start(args):
+    payload = afc('start', args.udid)
+    print('flag:    %s created (0 bytes)' % payload['flag'])
+    print('launchd: PathState turns true -> spawns /usr/libexec/dagu-diagd')
+    print('next:    %s' % (args.argv0 + ' status') if args.udid is None
+          else 'next:    %s --udid %s status' % (args.argv0, args.udid))
+    print('curl:    %s proxy   # then: curl -s 127.0.0.1:%d/api/health'
+          % (args.argv0, args.port))
+    return 0
+
+
+def cmd_stop(args):
+    payload = afc('stop', args.udid)
+    if payload.get('removed'):
+        print('flag:    %s removed' % payload['flag'])
+    else:
+        print('flag:    %s was already gone (nothing to stop)' % payload['flag'])
+    print('launchd: PathState turns false -> the daemon exits and is not restarted')
+    return 0
+
+
+def cmd_status(args):
+    payload = afc('status', args.udid)
+    if payload.get('present'):
+        size = payload.get('size')
+        print('flag:    %s present (%s bytes)' % (payload['flag'],
+                                                  '?' if size is None else size))
+    else:
+        print('flag:    %s absent -> the daemon must be stopped' % payload['flag'])
+    health = probe_health(args.port)
+    if health is None:
+        print('http:    not reachable on 127.0.0.1:%d (run `%s proxy` first)'
+              % (args.port, args.argv0))
+    elif health.get('ok'):
+        print('http:    pid %s, uptime %ss, version %s, platform %s'
+              % (health.get('pid'), health.get('uptime_s'), health.get('version'),
+                 health.get('platform')))
+    else:
+        print('http:    answered but not healthy: %s' % json.dumps(health))
+    # An absent flag with an answering port is the interesting mismatch: say it out loud.
+    if health is not None and not payload.get('present'):
+        print('warn:    the flag is gone but the daemon still answers; it exits on the next '
+              'poll (or POST /api/stop)')
+    if health is None and payload.get('present'):
+        print('hint:    the flag is set; if the daemon does not come up, check `%s proxy` and '
+              'the device-side launchd log' % args.argv0)
+    return 0
+
+
+def cmd_proxy(args):
+    iproxy = find_iproxy()
+    if iproxy is None:
+        fail('iproxy not found; install libimobiledevice (`brew install libimobiledevice`) or set '
+             'IPROXY=/path/to/iproxy')
+    print('proxy:   127.0.0.1:%d -> device 127.0.0.1:%d (Ctrl-C to stop)'
+          % (args.port, DEFAULT_PORT), file=sys.stderr)
+    try:
+        os.execv(iproxy, [iproxy, str(args.port), str(DEFAULT_PORT)])
+    except OSError as error:
+        fail('cannot exec %s: %s' % (iproxy, error))
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description='Manually start/stop the in-board dagu-diagd (dagu / iPadOS 17) over AFC.',
+        epilog='The daemon only runs while %s exists on the device.' % DEVICE_FLAG)
+    parser.add_argument('--udid', help='device UDID (default: the only connected device)')
+    parser.add_argument('--port', type=int, default=DEFAULT_PORT,
+                        help='local port for `proxy`/`status` (default %d)' % DEFAULT_PORT)
+    subparsers = parser.add_subparsers(dest='command', metavar='{start,stop,status,proxy}')
+    subparsers.add_parser('start', help='create the enable flag and let launchd start the daemon')
+    subparsers.add_parser('stop', help='remove the enable flag so the daemon exits for good')
+    subparsers.add_parser('status', help='show the flag and probe /api/health through iproxy')
+    subparsers.add_parser('proxy', help='foreground iproxy %d %d for curl debugging'
+                          % (DEFAULT_PORT, DEFAULT_PORT))
+    args = parser.parse_args()
+    if args.command is None:
+        parser.print_help()
+        return 2
+    if not 1 <= args.port <= 65535:
+        fail('--port must be 1..65535')
+    args.argv0 = Path(sys.argv[0]).name
+    handler = {'start': cmd_start, 'stop': cmd_stop, 'status': cmd_status,
+               'proxy': cmd_proxy}[args.command]
+    return handler(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
