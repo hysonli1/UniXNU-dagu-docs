@@ -22,10 +22,13 @@
 | 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，详见 `knowledge/build-chain-2026-11-30.md` 的教训汇总） |
 | XNU 板级补丁 | `patches/xnu/*.patch` + 登记进 `patches/xnu/series` |
 | 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/dagu/dagu-gop-display.py` 的 `BOARD_PATCHES` 应用，不走 series） |
-| 板级内核/驱动构建脚本 | `scripts/`：根 3 个与官方同名的入口（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个设备专属（`dagu-<module>.py` 命名）；`dual_sys/` 已迁 `_work/tools/dual_sys/` |
+| 板级内核/驱动构建与门禁脚本 | `scripts/`（含 `check-device.sh` 离线全仓门禁与根 3 个入口）+ `scripts/dagu/`（`dagu-common.py`/`dagu-qcom.py`/`check-modules.py` 等设备专属脚本）；`dual_sys/` 已迁 `_work/tools/dual_sys/` |
 | **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/dagu/dagu-ufs-native.py`） |
 | GPU（A650）驱动/诊断 | `package/Adreno650/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Adreno650/ARCHITECTURE.md`）；进度见 `package/Adreno650/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
-| 显示 glue | `package/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py` |
+| **Layer 0 通用底座**（`libDaguCommon.a`） | `package/common/`（`types.h`、`mmio/`、`DebugUtil/`+`DaguCmdRegistry`、`monitor/`、`bootlog/`、`fs/`、`init/DaguInitTable`、`gate/macho_gate.py`） |
+| **Layer 1 SM8250 SoC 底座**（`libDaguQcom.a`） | `package/qcom/`（`rpmh/`、`spmi/`、`clk/`、`pinctrl/`、`geni/`、`scm/`、`ipc/`、`smmu/`，单一硬件主权） |
+| **Layer 2 板级真源与编排** | `package/board/dagu/`（5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit.{h,cpp}` + `DaguBoardCmds.{h,cpp}`） |
+| 显示 glue（纯显示呈现） | `package/Display/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py`（12 路非显示启动钩子已迁 `DaguBoardInit`） |
 | 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`（`DaguLogDxe` 与 `Include/DaguLogBuffer.h`，2026-12-06 从 `package/DaguPkg/` 迁入）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
 | 双系统分区工具 | `_work/tools/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
