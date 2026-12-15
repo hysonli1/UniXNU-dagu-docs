@@ -912,7 +912,11 @@
 
       function pickMime() {
         if (typeof window.MediaRecorder === 'undefined') return '';
-        var list = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+        /* Android Chrome 无 audio/mp4 录制能力 → 优先 WebM/Opus；iOS Safari 优先 MP4 */
+        var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+        var list = /Android/i.test(ua)
+          ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/ogg']
+          : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
         for (var i = 0; i < list.length; i++) {
           try { if (MediaRecorder.isTypeSupported(list[i])) return list[i]; } catch (e) { /* 忽略 */ }
         }
@@ -1619,12 +1623,13 @@
           setStatus('sensors', 'fail', '不支持');
           return;
         }
-        setStatus('sensors', 'running', '授权中…');
-        log('sensors', '请求传感器权限…', 'info');
+        var needPerm = typeof DeviceMotionEvent.requestPermission === 'function';
+        setStatus('sensors', 'running', needPerm ? '授权中…' : '监听中…');
+        log('sensors', needPerm ? '请求传感器权限…' : '直接监听（无需授权）', 'info');
 
         var p = Promise.resolve('granted');
         try {
-          if (typeof DeviceMotionEvent.requestPermission === 'function') {
+          if (needPerm) {
             p = DeviceMotionEvent.requestPermission();
           }
         } catch (e) {

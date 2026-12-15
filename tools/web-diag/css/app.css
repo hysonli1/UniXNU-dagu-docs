@@ -202,6 +202,20 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .tcell.low .t-val b { color: var(--orange); }
 .tcell.low .t-tag { color: var(--orange); border-color: rgba(255, 159, 10, .45); }
 .tcell.low .t-bar > span { background: var(--orange); }
+
+/* telemetry collapsed strip: 未连时 1 行极简，不占 Android 首屏 */
+.tele-strip {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 34px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--r);
+  background: #12161f;
+  font: 11px var(--mono); color: var(--dim-2);
+  min-width: 0; overflow: hidden; white-space: nowrap;
+}
+.tele-strip .ts-k { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tele-strip[hidden], .tele-grid[hidden], .sec-head[hidden] { display: none; }
+.btn.mini { min-height: 28px; padding: 0 9px; font-size: 11px; border-radius: 7px; }
+.btn.mini[hidden] { display: none; }
 #tMsg.low { color: var(--orange); }
 
 /* --------------------------------------------------------- module cards */
@@ -389,6 +403,22 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
   .b-v { font-size: 13.5px; }
   .t-val b { font-size: 17px; }
   .logline { display: none; }
+}
+
+/* Android 手机竖屏 360–430px：顶栏可换行、无横向溢出 */
+@media (max-width: 430px) {
+  .header { flex-wrap: wrap; row-gap: 6px; }
+  .h-right { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+  .h-right .btn { flex: 0 1 auto; min-height: 38px; padding: 0 9px; font-size: 11.5px; }
+  .badge { display: none; }
+  .views { padding: 8px 8px 12px; }
+  .baseline { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .tele-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .panel { margin-bottom: 10px; }
+  .logbar { gap: 5px; padding: 6px 8px; }
+  .logbar .btn { min-height: 34px; padding: 0 8px; font-size: 11px; }
+  .tele-strip { gap: 6px; padding: 0 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

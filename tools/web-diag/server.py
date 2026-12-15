@@ -7,7 +7,8 @@ Routes
   /                        index.html (static shell)
   /css/* /js/*             static, Cache-Control: no-cache
   /api/videos              json list of --videos media
-  /videos/<f> /<f>.mp4     media stream with HTTP Range (206)
+  /videos/<f> /<f>.mp4     media stream with HTTP Range (206); also .mov .webm .mkv
+                           (.webm -> video/webm, .mkv -> video/x-matroska)
   /encode-test.html        -> 302 /#encode
   /diag-h264.html          -> 302 /#encode
   POST /__log              append client log line to --log-file
@@ -29,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-MEDIA_EXT = ('.mp4', '.mov', '.webm')
+MEDIA_EXT = ('.mp4', '.mov', '.webm', '.mkv')
 CHUNK = 256 * 1024
 FAST_PERIOD = 1.5      # fast layer cadence (stats + video.status + video.opp)
 SLOW_PERIOD = 10.0     # slow layer cadence (cpu.freq + chg.status)
@@ -48,6 +49,7 @@ MIME = {
     '.mp4': 'video/mp4',
     '.mov': 'video/quicktime',
     '.webm': 'video/webm',
+    '.mkv': 'video/x-matroska',
 }
 
 

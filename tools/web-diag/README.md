@@ -19,6 +19,8 @@ web-diag/
 cd _work/tools/web-diag
 python3 server.py                      # 0.0.0.0:8765
 python3 server.py --port 8765 --cdc /dev/cu.usbmodemDAGUDBG011
+# Android USB 对比测试（免装证书即有 Secure Context）：
+adb reverse tcp:8765 tcp:8765   # 然后 Android Chrome 打开 http://127.0.0.1:8765/
 ```
 
 参数：`--host` `--port` `--videos` `--cdc` `--log-file`（均有默认值）。
@@ -28,7 +30,7 @@ python3 server.py --port 8765 --cdc /dev/cu.usbmodemDAGUDBG011
 | 路由 | 说明 |
 |---|---|
 | `/` `/css/*` `/js/*` | 静态文件，`Cache-Control: no-cache` |
-| `/api/videos` | `[{name,size,url}]`，扫 `--videos` 下 mp4/mov/webm |
+| `/api/videos` | `[{name,size,url}]`，扫 `--videos` 下 mp4/mov/webm/mkv |
 | `/videos/<f>`、`/<f>.mp4` | 视频流，完整 Range → `206` + `Accept-Ranges` + `Content-Range` |
 | `/encode-test.html`、`/diag-h264.html` | `302 → /#encode` |
 | `POST /__log` | 追加 `[HH:MM:SS.mmm] <ip> <body>` 到 `--log-file`，204 |

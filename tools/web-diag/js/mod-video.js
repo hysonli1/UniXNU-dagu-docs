@@ -51,6 +51,7 @@
 .mv-gn{flex:0 0 auto}
 .mv-gc{color:var(--mut);font-weight:600;font-size:11px}
 .mv-gp{margin-left:auto;color:var(--ok);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
+.mv-badge{margin-left:6px;font-size:9px;font-weight:700;color:var(--mut);border:1px solid #39435a;border-radius:4px;padding:0 4px;line-height:14px;white-space:nowrap}
 .mv-gbody{overflow:hidden;transition:max-height .26s ease,opacity .2s ease}
 .mv-row{display:flex;align-items:center;gap:6px;padding:5px 8px;border-top:1px solid #1c222e}
 .mv-rlab{flex:0 0 44px;font-size:10.5px;font-weight:700;color:var(--mut);letter-spacing:.2px}
@@ -65,6 +66,8 @@
 .mv-ft.dci{background:#9ad0ff}
 .mv-ft.orig{background:#8ff0c8}
 .mv-ps{font-size:10px;color:var(--mut);font-variant-numeric:tabular-nums}
+.mv-pill.no{opacity:.6}
+.mv-nb{font-size:9px;font-weight:700;color:#5d6675;border:1px solid #333c4b;border-radius:3px;padding:0 3px;font-style:normal;line-height:12px}
 .mv-dot{width:6px;height:6px;border-radius:50%;background:#39435a;flex:0 0 auto}
 .mv-dot.run{background:var(--acc)}
 .mv-dot.ok{background:var(--ok)}
@@ -86,7 +89,9 @@
 .mv-tbl td{padding:4px 5px;border-bottom:1px solid #1c222e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:132px}
 .mv-tbl tr:last-child td{border-bottom:0}
 .mv-tbl td.ok{color:var(--ok)}.mv-tbl td.bad{color:var(--bad)}
-@media (max-width:560px){.mv-cv-wrap{grid-template-columns:1fr}.mv-rlab{flex-basis:38px}}
+@media (max-width:560px){.mv-cv-wrap{grid-template-columns:1fr}.mv-rlab{flex-basis:38px}
+  .mv-params{gap:5px 6px}.mv-chips{flex-wrap:wrap}.mv-ctrl>.mv-btn{flex:1 1 40%}
+  .mv-metrics{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}}
 `;
 
   /* ---------------------------------------------------------------- helpers */
@@ -230,15 +235,123 @@
     return { start: start, stop: stop, pull: pull };
   }
 
+  /* MediaRecorder 封装优选：MP4 优先，Android Chrome 无 MP4 录制时自动落到 WebM */
+  var MR_PREF = [
+    'video/mp4;codecs=avc1.640028',
+    'video/mp4;codecs=avc1.42E01E',
+    'video/mp4',
+    'video/webm;codecs=h264',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm'
+  ];
+
+  function mrPreferList(res) {
+    if (res === '720p') {
+      return ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1.640028', 'video/mp4',
+        'video/webm;codecs=h264', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    }
+    return MR_PREF.slice();
+  }
+
   /* 统一能力底座：DaguLab.getCapabilities().mr（缺失则回读 DaguLab.state.caps.mr），返回 MIME 列表 */
   function pickMrMime(res, can, capList) {
-    var mime = res === '720p' ? 'video/mp4;codecs=avc1.42E01E' : 'video/mp4;codecs=avc1.640028';
-    if (can(mime) || (capList && capList.indexOf(mime) >= 0)) return mime;   /* 本档位 profile（caps 可作确认） */
-    if (can('video/mp4')) return 'video/mp4';
+    var list = mrPreferList(res);
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i], ok = false;
+      try { ok = !!(can && can(t)); } catch (e) { ok = false; }
+      if (!ok && capList && capList.indexOf(t) >= 0) ok = true;
+      if (ok) return t;
+    }
     if (capList) {
-      for (var i = 0; i < capList.length; i++) if (/^video\/mp4/.test(capList[i])) return capList[i];
+      for (var j = 0; j < capList.length; j++) if (/^video\//.test(capList[j])) return capList[j];
     }
     return '';
+  }
+
+  function mrExt(mime) {
+    return /webm/i.test(String(mime || '')) ? 'webm' : 'mp4';
+  }
+
+  /* 片源容器/编码 → canPlayType MIME 字符串 */
+  function srcMime(name, p) {
+    var m = /\.([a-z0-9]+)$/i.exec(String(name || ''));
+    var ext = m ? m[1].toLowerCase() : '';
+    var cont = ext === 'webm' ? 'video/webm' : (ext === 'mkv' ? 'video/x-matroska' : 'video/mp4');
+    var codec = '';
+    var g = p && p.group;
+    if (g === 'h264') codec = 'avc1.42E01E';
+    else if (g === 'hevc') codec = 'hvc1.1.6.L120.90';
+    else if (g === 'hevc10') codec = 'hvc1.2.4.L120.B0';
+    else if (g === 'vp9') codec = 'vp09.00.10.08';
+    else if (g === 'av1') codec = 'av01.0.04M.08';
+    if (!codec) return cont;
+    return cont + '; codecs="' + codec + '"';
+  }
+
+  /* 轻量可播检测：只是提示，不锁点击；明确返回 "" 才打「不支持」 */
+  function playHint(name, p, canPlay) {
+    if (typeof canPlay !== 'function') return { ok: true, mime: '' };
+    var mime = srcMime(name, p);
+    try {
+      if (canPlay(mime) !== '') return { ok: true, mime: mime };
+    } catch (e) {
+      return { ok: true, mime: mime };
+    }
+    return { ok: false, mime: mime };
+  }
+
+  /* 浏览器 <video> 轻量探测；不可用时返回 null，调用方保持全部可点 */
+  function canPlayFn() {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    try {
+      var v = document.createElement('video');
+      if (!v || typeof v.canPlayType !== 'function') return null;
+      return function (mime) { try { return v.canPlayType(mime); } catch (e) { return ''; } };
+    } catch (e) { return null; }
+  }
+
+  /* 编码器 meta.decoderConfig → VideoDecoder 配置（纯函数，供自检）。
+     description 为空（VP9 / AV1 / Annex-B H.264）不算缺失：直接配置，不解码器层面拒绝。 */
+  function buildDecCfg(raw, fallbackCodec, dim, hw) {
+    var d = raw || {};
+    var desc = d.description || null;
+    var cfg = {
+      codec: d.codec || fallbackCodec || '',
+      codedWidth: d.codedWidth || (dim ? dim[0] : 0) || 1920,
+      codedHeight: d.codedHeight || (dim ? dim[1] : 0) || 1080,
+      hardwareAcceleration: hw || 'prefer-hardware'
+    };
+    if (desc && desc.byteLength) cfg.description = desc;
+    return { cfg: cfg, hasDesc: !!(desc && desc.byteLength) };
+  }
+
+  function decSupported(cfg) {
+    if (typeof VideoDecoder === 'undefined' || typeof VideoDecoder.isConfigSupported !== 'function') {
+      return Promise.resolve(false);
+    }
+    try {
+      return VideoDecoder.isConfigSupported(cfg).then(function (r) { return !!(r && r.supported); })
+        .catch(function () { return false; });
+    } catch (e) { return Promise.resolve(false); }
+  }
+
+  /* 重播前拷贝 chunk 字节再重建 EncodedVideoChunk：确保可重复喂给新的 VideoDecoder（Android Chrome） */
+  function cloneChunks(list) {
+    var out = [];
+    if (!list || !list.length) return out;
+    if (typeof EncodedVideoChunk === 'undefined') return list.slice();
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      try {
+        var data = new Uint8Array(c.byteLength);
+        c.copyTo(data);
+        out.push(new EncodedVideoChunk({
+          type: c.type, timestamp: c.timestamp, duration: c.duration, data: data
+        }));
+      } catch (e) { out.push(c); }
+    }
+    return out;
   }
 
   function mrTypesFromCaps() {
@@ -357,19 +470,22 @@
     return out;
   }
 
-  /* 片源 → 展示计划（纯函数）：组头 A/B/C…，组内 1..n 连编，tag 形如 A2 */
-  function decPlan(list) {
+  /* 片源 → 展示计划（纯函数）：组头 A/B/C…，组内 1..n 连编，tag 形如 A2
+     canPlay 可选（形如 video.canPlayType），仅用于给胶囊打「不支持」淡灰提示，不锁定点击 */
+  function decPlan(list, canPlay) {
     return buildGroups(list).map(function (g, gi) {
       var letter = String.fromCharCode(65 + gi), no = 0;
       var rows = g.rows.map(function (row) {
         var items = row.items.map(function (it) {
           no += 1;
           var label = no + '. ' + (it.fps ? it.fps + 'fps' : '—');
+          var hint = playHint(it.src.name, it, canPlay);
           return {
             res: row.res, src: it.src, fps: it.fps, feat: it.feat,
             n: no, tag: letter + no, label: label,
             full: label + (it.feat ? '·' + it.feat : ''),
-            title: letter + no + ' · ' + it.src.name
+            title: letter + no + ' · ' + it.src.name + (hint.ok ? '' : ' · 当前浏览器报告不支持该封装/编码'),
+            hint: hint, unsupported: !hint.ok
           };
         });
         return { res: row.res, items: items };
@@ -489,7 +605,7 @@
       D.grps.innerHTML = '';
       S.dots = {};
       S.ordered = [];
-      S.groups = decPlan(S.list);
+      S.groups = decPlan(S.list, canPlayFn());
       S.groups.forEach(function (g) {
         var card = el('div', 'mv-grp');
         var head = el('button', 'mv-ghead');
@@ -520,6 +636,10 @@
             }
             var ps = el('span', 'mv-ps', it.src.size ? fmtM(it.src.size) : '—');
             var dot = el('i', 'mv-dot');
+            if (it.unsupported) {
+              b.classList.add('no');
+              pm.appendChild(el('em', 'mv-nb', '不支持'));
+            }
             b.appendChild(pm); b.appendChild(ps); b.appendChild(dot);
             b.addEventListener('click', function () { select(idx); });
             S.dots[it.src.url] = dot;
@@ -776,33 +896,46 @@
 
   var RES_DIM = { '720p': [1280, 720], '1080p': [1920, 1080], '4K': [3840, 2160] };
 
+  var ENC_ROWS = [
+    { res: '720p', items: [24, 30, 60, 120] },
+    { res: '1080p', items: [24, 30, 60, 120] },
+    { res: '4K', items: [24, 30, 60] }
+  ];
+
   var ENC_GROUPS = [
+    { codec: 'h264', name: 'H.264', kind: 'wc', rows: ENC_ROWS },
+    { codec: 'hevc', name: 'HEVC', kind: 'wc', rows: ENC_ROWS },
     {
-      codec: 'h264', name: 'H.264', kind: 'wc', rows: [
-        { res: '720p', items: [24, 30, 60, 120] },
-        { res: '1080p', items: [24, 30, 60, 120] },
-        { res: '4K', items: [24, 30, 60] }
-      ]
-    },
-    {
-      codec: 'hevc', name: 'HEVC', kind: 'wc', rows: [
-        { res: '720p', items: [24, 30, 60, 120] },
-        { res: '1080p', items: [24, 30, 60, 120] },
-        { res: '4K', items: [24, 30, 60] }
-      ]
-    },
-    {
-      codec: 'h264', name: 'MP4 录制', kind: 'mr', rows: [
+      codec: 'mr', name: '视频录制', kind: 'mr', rows: [
         { res: '720p', items: ['mr'] },
         { res: '1080p', items: ['mr'] }
       ]
     }
   ];
 
+  /* 编码组拼装（纯函数）。det = {h264,hevc,vp9,av1} 由 VideoEncoder.isConfigSupported 探测；
+     null/缺省 = 尚未探测，保持 3 组基线（H.264 / HEVC / 视频录制），录制永远排在最后一组。 */
+  function encGroups(det) {
+    var d = det || {};
+    var out = [
+      { codec: 'h264', name: 'H.264', kind: 'wc', rows: ENC_ROWS, supported: true },
+      { codec: 'hevc', name: 'HEVC', kind: 'wc', rows: ENC_ROWS, supported: d.hevc !== false }
+    ];
+    if (d.vp9) out.push({ codec: 'vp9', name: 'VP9', kind: 'wc', rows: ENC_ROWS, supported: true });
+    if (d.av1) out.push({ codec: 'av1', name: 'AV1', kind: 'wc', rows: ENC_ROWS, supported: true });
+    out.push({
+      codec: 'mr', name: '视频录制', kind: 'mr', supported: true, rows: [
+        { res: '720p', items: ['mr'] },
+        { res: '1080p', items: ['mr'] }
+      ]
+    });
+    return out;
+  }
+
   /* 档位 → 展示计划（纯函数）：组头 A/B/C…，组内 1..n 连编，tag 形如 A2 */
-  function encPlan() {
+  function encPlan(det) {
     var out = [];
-    ENC_GROUPS.forEach(function (g, gi) {
+    encGroups(det).forEach(function (g, gi) {
       var letter = String.fromCharCode(65 + gi), no = 0;
       var rows = g.rows.map(function (r) {
         var items = r.items.map(function (item) {
@@ -810,14 +943,15 @@
           var isMr = item === 'mr';
           return {
             res: r.res, item: item, isMr: isMr, n: no, tag: letter + no,
-            label: no + '. ' + (isMr ? r.res + ' H.264' : item + 'fps')
+            label: isMr ? (no + '. ' + r.res + ' 录制') : (no + '. ' + item + 'fps')
           };
         });
         return { res: r.res, items: items };
       });
       out.push({
         codec: g.codec, kind: g.kind, letter: letter,
-        name: letter + '. ' + g.name, count: no, rows: rows
+        name: letter + '. ' + g.name, count: no, rows: rows,
+        supported: g.supported !== false, badge: g.supported === false ? '不支持' : ''
       });
     });
     return out;
@@ -844,7 +978,8 @@
       drawing: false, drawRaf: 0, rec: null, recStream: null, recTimer: 0,
       dec: null, pbTimer: 0, abort: false, matrixBusy: false,
       blob: null, blobUrl: null, blobName: '', lastWC: null, pills: {}, runs: {}, chips: [],
-      vpuLast: 0, vpuPeak: 0, kenc: null, encBase: null, encErr: 0
+      vpuLast: 0, vpuPeak: 0, kenc: null, encBase: null, encErr: 0,
+      det: null, detDone: false, detBusy: false
     };
     var D = {}, M = {}, mx = null, mxCtx = null;
     var KEYS = ['编码帧', 'Key 帧', '字节 · 码率', '耗时 · fps', '回放解码', 'VPU 频点'];
@@ -876,7 +1011,7 @@
           '<div class="mv-ctrl" style="margin:0 0 0">' +
             '<button class="mv-btn" data-a="replay">重播</button>' +
             '<button class="mv-btn" data-a="stop">停止</button>' +
-            '<button class="mv-btn" data-a="download" disabled>下载 MP4</button>' +
+            '<button class="mv-btn" data-a="download" disabled>下载</button>' +
           '</div>' +
           '<div class="mv-cv-wrap">' +
             '<div class="mv-pane"><div class="mv-h">源画布</div>' +
@@ -927,6 +1062,7 @@
 
       buildChips(root);
       buildGroups();
+      probeEnc();
       setView('main');
       container.appendChild(root);
     }
@@ -968,6 +1104,12 @@
     }
 
     function codecCands(codec, res, fps) {
+      if (codec === 'vp9') {
+        return res === '4K' ? ['vp09.00.31.08', 'vp09.00.10.08'] : ['vp09.00.10.08', 'vp09.00.31.08'];
+      }
+      if (codec === 'av1') {
+        return res === '4K' ? ['av01.0.08M.08', 'av01.0.04M.08'] : ['av01.0.04M.08', 'av01.0.08M.08'];
+      }
       if (codec === 'h264') {
         if (res === '720p') return ['avc1.4d001f', 'avc1.42E01E', 'avc1.64001f'];
         if (res === '1080p') return fps > 60 ? ['avc1.4d0033', 'avc1.640033', 'avc1.4d0028'] : ['avc1.4d0028', 'avc1.640028'];
@@ -982,16 +1124,20 @@
     function buildGroups() {
       D.grps.innerHTML = '';
       st.pills = {};
-      encPlan().forEach(function (g) {
+      encPlan(st.det).forEach(function (g) {
         var card = el('div', 'mv-grp');
         var head = el('button', 'mv-ghead');
-        head.setAttribute('aria-expanded', 'true');
+        var open = !g.badge;
+        head.setAttribute('aria-expanded', open ? 'true' : 'false');
         var arrow = el('span', 'mv-ga', '▾');
+        arrow.textContent = open ? '▾' : '▸';
         head.appendChild(arrow);
         head.appendChild(el('span', 'mv-gn', g.name));
         head.appendChild(el('span', 'mv-gc', '· ' + g.count + '档'));
+        if (g.badge) head.appendChild(el('span', 'mv-badge', g.badge));
         head.appendChild(el('span', 'mv-gp', ''));
         var body = el('div', 'mv-gbody');
+        if (!open) { body.style.maxHeight = '0px'; body.style.opacity = '0'; }
         g.rows.forEach(function (row) {
           var r = el('div', 'mv-row');
           r.appendChild(el('span', 'mv-rlab', row.res));
@@ -1015,7 +1161,7 @@
           r.appendChild(pills);
           body.appendChild(r);
         });
-        body.style.maxHeight = 'none';
+        if (open) body.style.maxHeight = 'none';
         card.appendChild(head);
         card.appendChild(body);
         head.addEventListener('click', function () {
@@ -1038,6 +1184,39 @@
         });
         D.grps.appendChild(card);
       });
+    }
+
+    /* --------- 启动探测：VideoEncoder.isConfigSupported 决定 VP9 / AV1 组是否出现 --------- */
+    function probeOne(cand, w, h) {
+      if (typeof VideoEncoder === 'undefined' || typeof VideoEncoder.isConfigSupported !== 'function') {
+        return Promise.resolve(false);
+      }
+      function ask(hw) {
+        try {
+          return VideoEncoder.isConfigSupported({
+            codec: cand, width: w, height: h, bitrate: 4e6, framerate: 30, hardwareAcceleration: hw
+          }).then(function (r) { return !!(r && r.supported); }).catch(function () { return false; });
+        } catch (e) { return Promise.resolve(false); }
+      }
+      return ask('prefer-hardware').then(function (ok) { return ok ? true : ask('no-preference'); });
+    }
+
+    function probeEnc() {
+      if (st.detDone || st.detBusy) return;
+      if (typeof VideoEncoder === 'undefined') { st.detDone = true; return; }
+      st.detBusy = true;
+      var det = { h264: true, hevc: true, vp9: false, av1: false };
+      var jobs = [['hevc', 'hvc1.1.6.L120.90'], ['vp9', 'vp09.00.10.08'], ['av1', 'av01.0.04M.08']];
+      Promise.all(jobs.map(function (j) {
+        return probeOne(j[1], 1280, 720).then(function (ok) { det[j[0]] = ok; });
+      })).then(function () {
+        st.det = det;
+        st.detDone = true;
+        st.detBusy = false;
+        buildGroups();
+        logg(ID, '编码探测 · H.264✓ HEVC' + (det.hevc ? '✓' : '✗') +
+          ' VP9' + (det.vp9 ? '✓' : '✗') + ' AV1' + (det.av1 ? '✓' : '✗'), 'info');
+      }).catch(function () { st.detDone = true; st.detBusy = false; });
     }
 
     function setView(name) {
@@ -1156,7 +1335,9 @@
         ? function (t) { return MediaRecorder.isTypeSupported(t); }
         : function () { return false; };
       var chosen = pickMrMime(res, can, mrTypesFromCaps());
-      logg(ID, '● [' + tag + '] MR ' + res + ' · ' + (bits / 1e6) + 'Mbps · ' + st.opt.dur + 's · ' + (chosen || 'default'), 'info');
+      var mime0 = chosen || '浏览器默认';
+      var ext0 = chosen ? mrExt(chosen) : 'webm';
+      logg(ID, '● [' + tag + '] MR ' + res + ' · ' + (bits / 1e6) + 'Mbps · ' + st.opt.dur + 's · ' + mime0 + ' → .' + ext0, 'info');
 
       var chunks = [], total = 0, frames = 0, t0 = performance.now();
       var open = true;
@@ -1191,7 +1372,9 @@
         if (st.rec !== rec) return;
         open = false; stopDraw(); cleanupStream();
         var ms = performance.now() - t0;
-        var blob = new Blob(chunks, { type: chosen || 'video/mp4' });
+        var mtype = chosen || (rec && rec.mimeType) || 'video/webm';
+        var ext = mrExt(mtype);
+        var blob = new Blob(chunks, { type: mtype });
         var fps = ms > 0 ? frames / (ms / 1000) : 0;
         setM(M, '编码帧', String(frames), 'ok');
         setM(M, 'Key 帧', '—');
@@ -1201,16 +1384,17 @@
         if (blob.size > 0) {
           if (st.blobUrl) { URL.revokeObjectURL(st.blobUrl); st.blobUrl = null; }
           st.blob = blob; st.blobUrl = URL.createObjectURL(blob);
-          st.blobName = 'dagu-mr-' + res + '-' + st.opt.dur + 's.mp4';
+          st.blobName = 'dagu-mr-' + res + '-' + st.opt.dur + 's.' + ext;
           D.btnDl.disabled = false;
+          D.btnDl.textContent = '下载 ' + ext.toUpperCase();
           st.lastWC = null;
           D.vp.src = st.blobUrl; D.vp.loop = false; D.vp.load();
           var p = D.vp.play();
           if (p && p.catch) p.catch(function (e) { logg(ID, '回放播放受限: ' + e.message, 'warn'); });
           startPbTimer();
           markPill(k, 'ok', fmtM(blob.size));
-          stat(ID, 'pass', '[' + tag + '] MR ' + res + ' · ' + st.opt.dur + 's · ' + fmtMB(blob.size));
-          logg(ID, 'PASS [' + tag + '] MR ' + res + ' · ' + frames + ' 帧 · ' + fmtBytes(blob.size) + vpuNote(), 'pass');
+          stat(ID, 'pass', '[' + tag + '] MR ' + res + ' · .' + ext + ' · ' + fmtMB(blob.size));
+          logg(ID, 'PASS [' + tag + '] MR ' + res + ' · ' + mtype + ' · ' + frames + ' 帧 · ' + fmtBytes(blob.size) + vpuNote(), 'pass');
         } else {
           markPill(k, 'err', 'x');
           logg(ID, '产物为空', 'err'); stat(ID, 'fail', '产物为空');
@@ -1234,13 +1418,24 @@
     /* (codec,w,h,fps,fmt) → 已确认可用的 codec profile，避免重复异步探测；码率按当次重建 */
     var codecCache = {};
 
-    function mkcfg(cdc, dim, fps, bits, fmt, codec) {
+    function mkcfg(cdc, dim, fps, bits, fmt, codec, hw) {
       var cfg = {
         codec: cdc, width: dim[0], height: dim[1],
-        bitrate: bits, framerate: fps, hardwareAcceleration: 'prefer-hardware'
+        bitrate: bits, framerate: fps, hardwareAcceleration: hw || 'prefer-hardware'
       };
       if (codec === 'h264') cfg.avc = { format: fmt };
       return cfg;
+    }
+
+    /* 探测用极简配置：hw 未指定则不写死硬件偏好（Android 部分机型只认 no-preference） */
+    function probeSupport(cfg) {
+      if (typeof VideoEncoder === 'undefined' || typeof VideoEncoder.isConfigSupported !== 'function') {
+        return Promise.resolve(false);
+      }
+      try {
+        return VideoEncoder.isConfigSupported(cfg).then(function (r) { return !!(r && r.supported); })
+          .catch(function () { return false; });
+      } catch (e) { return Promise.resolve(false); }
     }
 
     async function resolveCodec(codec, res, fps, dim, bits) {
@@ -1248,26 +1443,28 @@
       var key = codec + '|' + dim[0] + 'x' + dim[1] + '|' + fps + '|' + fmt0;
       var hit = codecCache[key];
       if (hit) {
-        logg(ID, 'codec 缓存 ' + hit.codec + ' fmt=' + hit.fmt + ' ' + dim[0] + 'x' + dim[1] + '@' + fps, 'info');
-        return { cfg: mkcfg(hit.codec, dim, fps, bits, hit.fmt, codec), codec: hit.codec, fmt: hit.fmt, cached: true };
+        logg(ID, 'codec 缓存 ' + hit.codec + ' fmt=' + hit.fmt + ' hw=' + hit.hw + ' ' + dim[0] + 'x' + dim[1] + '@' + fps, 'info');
+        return {
+          cfg: mkcfg(hit.codec, dim, fps, bits, hit.fmt, codec, hit.hw),
+          codec: hit.codec, fmt: hit.fmt, hw: hit.hw, cached: true
+        };
       }
       var cands = codecCands(codec, res, fps);
-      var fmt = fmt0;
-      for (var attempt = 0; attempt < 2; attempt++) {
-        if (attempt === 1) fmt = 'avcc';
-        for (var i = 0; i < cands.length; i++) {
-          var cfg = mkcfg(cands[i], dim, fps, bits, fmt, codec);
-          try {
-            var sup = await VideoEncoder.isConfigSupported(cfg);
-            if (sup && sup.supported) {
-              if (attempt === 1) logg(ID, 'AnnexB 不支持，回退 avc', 'warn');
-              logg(ID, 'codec=' + cands[i] + ' fmt=' + fmt + ' ' + dim[0] + 'x' + dim[1] + '@' + fps, 'info');
-              codecCache[key] = { codec: cands[i], fmt: fmt };
-              return { cfg: cfg, codec: cands[i], fmt: fmt };
-            }
-          } catch (e) { /* 试下一个 */ }
+      var fmts = (codec === 'h264' && fmt0 === 'annexb') ? ['annexb', 'avcc'] : ['avcc'];
+      var hwModes = ['prefer-hardware', 'no-preference'];
+      for (var h = 0; h < hwModes.length; h++) {
+        for (var fi = 0; fi < fmts.length; fi++) {
+          for (var i = 0; i < cands.length; i++) {
+            var cfg = mkcfg(cands[i], dim, fps, bits, fmts[fi], codec, hwModes[h]);
+            var sup = await probeSupport(cfg);
+            if (!sup) continue;
+            if (h === 1) logg(ID, 'prefer-hardware 全档被拒 · 退回 hw=no-preference（可能软编）', 'warn');
+            else if (fi === 1) logg(ID, 'AnnexB 不支持，回退 avc', 'warn');
+            logg(ID, 'codec=' + cands[i] + ' fmt=' + fmts[fi] + ' hw=' + hwModes[h] + ' ' + dim[0] + 'x' + dim[1] + '@' + fps, 'info');
+            codecCache[key] = { codec: cands[i], fmt: fmts[fi], hw: hwModes[h] };
+            return { cfg: cfg, codec: cands[i], fmt: fmts[fi], hw: hwModes[h] };
+          }
         }
-        if (fmt !== 'annexb') break;
       }
       return null;
     }
@@ -1302,7 +1499,8 @@
       }
       if (st.abort) { st.busy = false; return; }
 
-      logg(ID, '● [' + tag + '] ' + pick.codec + ' ' + res + '@' + fps + ' · ' + count + ' 帧 · ' + (bits / 1e6) + 'Mbps', 'info');
+      logg(ID, '● [' + tag + '] ' + pick.codec + ' ' + res + '@' + fps + ' · hw=' + (pick.hw || 'prefer-hardware') +
+        ' · ' + count + ' 帧 · ' + (bits / 1e6) + 'Mbps', 'info');
       var chunks = [], keys = 0, bytes = 0, decCfg = null, errs = 0;
       var enc;
       try {
@@ -1311,15 +1509,17 @@
             chunks.push(chunk);
             bytes += chunk.byteLength;
             if (chunk.type === 'key') keys++;
-            if (!decCfg && meta && meta.decoderConfig) {
-              var d = meta.decoderConfig;
+            if (!decCfg) {
+              /* Android Chrome 的 VP9/AV1（及 Annex-B H.264）不带 description：不是缺失，直接配置解码 */
+              var d = (meta && meta.decoderConfig) || null;
+              var desc = d && d.description ? new Uint8Array(d.description) : null;
               decCfg = {
-                codec: d.codec || pick.codec,
-                codedWidth: d.codedWidth || dim[0],
-                codedHeight: d.codedHeight || dim[1],
-                description: d.description ? new Uint8Array(d.description) : undefined,
-                hardwareAcceleration: 'prefer-hardware'
+                codec: (d && d.codec) || pick.codec,
+                codedWidth: (d && d.codedWidth) || dim[0],
+                codedHeight: (d && d.codedHeight) || dim[1],
+                hardwareAcceleration: pick.hw || 'prefer-hardware'
               };
+              if (desc && desc.byteLength) decCfg.description = desc;
             }
             if (chunks.length % 15 === 0) {
               setM(M, '编码帧', chunks.length + '/' + count);
@@ -1371,7 +1571,7 @@
       setM(M, '字节 · 码率', fmtBytes(bytes) + ' · ' + mbps(bytes, ms) + 'Mbps', 'ok');
       setM(M, '耗时 · fps', Math.round(ms) + 'ms · ' + mfps.toFixed(1), 'ok');
 
-      var short = codec === 'h264' ? 'H264' : 'HEVC';
+      var short = codec === 'h264' ? 'H264' : (codec === 'hevc' ? 'HEVC' : (codec === 'vp9' ? 'VP9' : 'AV1'));
       var label = '[' + tag + '] ' + short + ' ' + res + (fps ? fps : '') + ' · ' + chunks.length + '/' + count + ' · ' + mfps.toFixed(1) + 'fps';
       if (!chunks.length || errs) {
         markPill(k, 'err', 'x');
@@ -1380,7 +1580,7 @@
         return;
       }
       markPill(k, 'ok', mfps.toFixed(1) + 'fps');
-      logg(ID, 'PASS ' + label + ' · codec=' + pick.codec + vpuNote(), 'pass');
+      logg(ID, 'PASS ' + label + ' · codec=' + pick.codec + ' hw=' + (pick.hw || 'prefer-hardware') + vpuNote(), 'pass');
       st.lastWC = decCfg ? { cfg: decCfg, chunks: chunks, label: label } : null;
       if (!decCfg) { stat(ID, 'pass', label); logg(ID, '无 decoderConfig，跳过回放', 'warn'); return; }
       await playWC(decCfg, chunks, label);
@@ -1394,22 +1594,17 @@
         stat(ID, 'pass', label);
         return;
       }
-      var cfg = {
-        codec: cfgRaw.codec,
-        codedWidth: cfgRaw.codedWidth,
-        codedHeight: cfgRaw.codedHeight,
-        hardwareAcceleration: 'prefer-hardware'
-      };
-      if (cfgRaw.description) cfg.description = cfgRaw.description;
-      try {
-        var sup = await VideoDecoder.isConfigSupported(cfg);
-        if (!sup || !sup.supported) {
-          logg(ID, '回放解码不支持 ' + cfg.codec, 'warn');
-          stat(ID, 'pass', label);
-          return;
-        }
-      } catch (e) {
-        logg(ID, '回放 isConfigSupported 异常: ' + e.message, 'warn');
+      var built = buildDecCfg(cfgRaw, '', null, cfgRaw.hardwareAcceleration);
+      var cfg = built.cfg;
+      if (!built.hasDesc) logg(ID, '无 description · 直接配置 ' + cfg.codec, 'info');
+      var sup = await decSupported(cfg);
+      if (!sup) {
+        cfg.hardwareAcceleration = 'no-preference';
+        sup = await decSupported(cfg);
+        if (sup) logg(ID, '回放 hw=no-preference', 'warn');
+      }
+      if (!sup) {
+        logg(ID, '回放解码不支持 ' + cfg.codec, 'warn');
         stat(ID, 'pass', label);
         return;
       }
@@ -1451,10 +1646,11 @@
         return;
       }
       st.dec = dec;
-      var total = chunks.length;
+      var feed = cloneChunks(chunks);
+      var total = feed.length;
       for (var i = 0; i < total; i++) {
         if (st.abort || dec.state !== 'configured') break;
-        try { dec.decode(chunks[i]); }
+        try { dec.decode(feed[i]); }
         catch (e) { logg(ID, '投入失败 #' + i + ': ' + e.message, 'err'); break; }
         if (i % 15 === 0) setM(M, '回放解码', decCount + '/' + total);
         while (dec.decodeQueueSize > 6 && !st.abort) await sleep(6);
@@ -1612,10 +1808,10 @@
     }
 
     function download() {
-      if (!st.blob || !st.blobUrl) { logg(ID, '暂无 MP4 产物', 'warn'); return; }
+      if (!st.blob || !st.blobUrl) { logg(ID, '暂无可下载产物', 'warn'); return; }
       var a = document.createElement('a');
       a.href = st.blobUrl;
-      a.download = st.blobName || 'dagu-rec.mp4';
+      a.download = st.blobName || ('dagu-rec.' + mrExt(st.blob.type));
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -1649,7 +1845,7 @@
       driver: 'VtParavirt ver=3',
       order: 3,
       mount: function (container) { try { build(container); } catch (e) { logg(ID, '挂载失败: ' + e.message, 'err'); } },
-      onShow: function () { if (D.vpu) D.vpu.start(); if (D.root) setView(st.view); },
+      onShow: function () { if (D.vpu) D.vpu.start(); if (D.root) setView(st.view); probeEnc(); },
       onHide: function () { stopAll(true); if (D.vpu) D.vpu.stop(); }
     };
   }
@@ -1661,6 +1857,9 @@
       parseSrc: parseSrc, buildGroups: buildGroups, decPlan: decPlan, encPlan: encPlan,
       vpuOf: vpuOf, createVpu: createVpu,
       pickMrMime: pickMrMime, mrTypesFromCaps: mrTypesFromCaps,
+      mrExt: mrExt, mrPreferList: mrPreferList, MR_PREF: MR_PREF,
+      srcMime: srcMime, playHint: playHint, canPlayFn: canPlayFn,
+      encGroups: encGroups, buildDecCfg: buildDecCfg, cloneChunks: cloneChunks,
       CODEC_GROUPS: CODEC_GROUPS, RES_ORDER: RES_ORDER, ENC_GROUPS: ENC_GROUPS
     };
   }

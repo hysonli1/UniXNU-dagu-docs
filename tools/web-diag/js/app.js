@@ -39,6 +39,9 @@
     tele: null,
     teleOn: true,
     teleTimer: 0,
+    teleFails: 0,
+    teleBackoff: false,
+    teleOpen: false,
     booted: false,
     current: null,
     viewsEl: null,
@@ -251,14 +254,16 @@
 
   async function pollTelemetry() {
     if (!S.teleOn) return;
+    var ok = false;
     try {
       var t = await jsonGet('/api/telemetry');
       S.tele = t;
+      ok = !!(t && t.connected);
       paintTelemetry(t);
       emitTelemetry(t);
       setServerOnline(true);
       var dot = $('#teleDot');
-      if (dot) dot.className = 'dot ' + (t && t.connected ? 'ok live' : 'bad');
+      if (dot) dot.className = 'dot ' + (ok ? 'ok live' : 'bad');
     } catch (err) {
       S.tele = null;
       paintTelemetry(null);
@@ -267,6 +272,72 @@
       var d2 = $('#teleDot');
       if (d2) d2.className = 'dot bad';
     }
+    noteTele(ok);
+  }
+
+  /* ------- 遥测退避：连续 3 次未连 → 15s 慢轮询 + 「重连」入口，避免 Android/拔线刷屏 ---- */
+  var TELE_PERIOD = 2000, TELE_BACKOFF = 15000, TELE_FAIL_MAX = 3;
+
+  function noteTele(ok) {
+    if (ok) {
+      var wasOff = S.teleFails >= TELE_FAIL_MAX || S.teleBackoff;
+      S.teleFails = 0;
+      S.teleOpen = false;
+      if (S.teleBackoff) {
+        S.teleBackoff = false;
+        if (S.teleOn && !document.hidden) startTeleTimer();
+      }
+      renderTelePanel();
+      if (wasOff) log('app', '遥测已连', 'ok');
+      return;
+    }
+    S.teleFails++;
+    if (!S.teleBackoff && S.teleFails >= TELE_FAIL_MAX) {
+      S.teleBackoff = true;
+      stopTeleTimer();
+      if (S.teleOn && !document.hidden) S.teleTimer = setInterval(pollTelemetry, TELE_BACKOFF);
+      log('app', '遥测未连 · 退避 ' + (TELE_BACKOFF / 1000) + 's', 'warn');
+    }
+    renderTelePanel();
+  }
+
+  function reconnectTele() {
+    S.teleFails = 0;
+    S.teleBackoff = false;
+    if (!S.teleOn) { setTelemetry(true); return; }
+    pollTelemetry();
+    if (!document.hidden) startTeleTimer();
+    renderTelePanel();
+    log('app', '遥测重连', 'info');
+  }
+
+  /* 未连遥测 → 面板收起为 1 行极简条（省 Android 首屏空间）；连上自动展开 8 格 */
+  var telePanelKey = '';
+
+  function renderTelePanel() {
+    var panel = $('#telePanel');
+    if (!panel) return;
+    var off = !S.teleOn || !(S.tele && S.tele.connected);
+    var expanded = !off || S.teleOpen;
+    var key = (off ? 1 : 0) + '|' + (expanded ? 1 : 0) + '|' + (S.teleOn ? 1 : 0) + '|' +
+      (S.teleBackoff ? 1 : 0) + '|' + (S.tele ? 1 : 0);
+    if (telePanelKey === key) return;
+    telePanelKey = key;
+
+    var grid = $('#teleGrid'), strip = $('#teleStrip'), head = $('#teleHead');
+    var re1 = $('#btnTeleRe'), ex = $('#btnTeleExpand');
+    if (grid) grid.hidden = !expanded;
+    if (head) head.hidden = !expanded;
+    if (strip) strip.hidden = !off;
+    panel.classList.toggle('tele-off', off);
+    panel.classList.toggle('tele-collapsed', !expanded);
+    var k = strip ? strip.querySelector('.ts-k') : null;
+    if (k) {
+      k.textContent = !S.teleOn ? '硬件遥测：已关'
+        : (off ? (S.tele || S.teleFails ? '硬件遥测：未连' : '硬件遥测：连接中') : '硬件遥测：已连');
+    }
+    if (ex) ex.textContent = S.teleOpen ? '收起' : '展开';
+    if (re1) re1.hidden = !S.teleBackoff;
   }
 
   var TELE_CELLS = [
@@ -329,6 +400,7 @@
   function paintTelemetry(t) {
     var tp = $('#tDot');
     var tm = $('#tMsg');
+    renderTelePanel();
     $$('.tcell').forEach(function (c) { c.classList.remove('dim-2'); });
     var dpuCell = $('[data-tc="dpu"]');
     if (dpuCell) dpuCell.classList.remove('low');
@@ -396,7 +468,7 @@
 
   function startTeleTimer() {
     stopTeleTimer();
-    S.teleTimer = setInterval(pollTelemetry, 2000);
+    S.teleTimer = setInterval(pollTelemetry, S.teleBackoff ? TELE_BACKOFF : TELE_PERIOD);
   }
 
   function setTelemetry(on) {
@@ -404,13 +476,18 @@
     var btn = $('#btnTele');
     if (btn) btn.classList.toggle('on', S.teleOn);
     if (S.teleOn) {
+      S.teleFails = 0;
+      S.teleBackoff = false;
       pollTelemetry();
       if (!document.hidden) startTeleTimer();
     } else {
       stopTeleTimer();
+      S.teleFails = 0;
+      S.teleBackoff = false;
       var dot = $('#teleDot');
       if (dot) dot.className = 'dot';
     }
+    renderTelePanel();
     syncHeartbeat();
     log('app', '遥测 ' + (S.teleOn ? '开' : '关'), 'info');
   }
@@ -976,6 +1053,16 @@
 
     var tele = $('#btnTele');
     if (tele) tele.addEventListener('click', function () { setTelemetry(!S.teleOn); });
+
+    ['#btnTeleRe', '#btnTeleRe2'].forEach(function (sel) {
+      var b = $(sel);
+      if (b) b.addEventListener('click', reconnectTele);
+    });
+    var teleExpand = $('#btnTeleExpand');
+    if (teleExpand) teleExpand.addEventListener('click', function () {
+      S.teleOpen = !S.teleOpen;
+      renderTelePanel();
+    });
 
     var logs = $('#btnLogs');
     if (logs) logs.addEventListener('click', openExport);

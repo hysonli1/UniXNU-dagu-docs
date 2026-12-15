@@ -50,12 +50,17 @@
           <div class="bcard"><div class="b-k">音频 / 网络</div><div class="b-v" id="b-io">--</div><div class="b-m" id="b-io-m">--</div></div>
         </div>
 
-        <section class="panel">
-          <div class="sec-head">
+        <section class="panel tele-panel" id="telePanel">
+          <div class="sec-head" id="teleHead">
             <span class="sec-title">实时频点 &amp; 工况</span>
-            <span class="sec-meta"><i class="dot" id="tDot"></i><span id="tMsg">连接中</span></span>
+            <span class="sec-meta"><i class="dot" id="tDot"></i><span id="tMsg">连接中</span><button type="button" class="btn mini" id="btnTeleRe" hidden>重连</button></span>
           </div>
           <div class="tele-grid" id="teleGrid"></div>
+          <div class="tele-strip" id="teleStrip" hidden>
+            <span class="ts-k">硬件遥测：连接中</span>
+            <button type="button" class="btn mini" id="btnTeleExpand">展开</button>
+            <button type="button" class="btn mini" id="btnTeleRe2">重连</button>
+          </div>
         </section>
 
         <section class="panel">
