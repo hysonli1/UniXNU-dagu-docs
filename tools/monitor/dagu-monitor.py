@@ -3,7 +3,8 @@
 
 Zero third-party dependencies (pure Python 3 standard library).
 Connects to the dagu USB CDC-ACM debug console (`/dev/cu.usbmodem*`), enables periodic
-`STATS` streaming (`stats.on <ms>`), and visualizes live telemetry in either:
+`STATS v=3` streaming (`stats.on <ms>`; full dotted node paths, KB memory units),
+and visualizes live telemetry in either:
   * Terminal TUI mode (default): flicker-free ANSI dashboard with sparklines
   * Local Web dashboard (`--web [port]`, default 8765): HTML5 Canvas live charts over SSE
 
@@ -49,15 +50,17 @@ CSV_FIELDS = [
     "gpu_fences_s",
     "gpu_busy_ticks",
     "gpu_fence",
+    "gpu_errors",
+    "vpu_on",
+    "vpu_mhz",
+    "vpu_errors",
     "disp_fps",
     "vsync_fps",
     "disp_hz",
     "disp_cp_us",
     "disp_cp_avg_us",
-    "disp_tx",
     "disp_vs",
     "disp_cp",
-    "disp_ret",
     "mem_free_mb",
     "mem_act_mb",
     "mem_inact_mb",
@@ -65,14 +68,28 @@ CSV_FIELDS = [
     "mem_spec_mb",
     "mem_used_mb",
     "mem_total_mb",
+    "mem_page_b",
     "bl_val",
     "bl_max",
     "bl_pct",
+    "bat_soc",
+    "bat_mv",
+    "bat_ma",
+    "bat_temp_c",
+    "bat_mw",
 ]
 
 
+STATS_VERSION = 3
+
+
 def parse_stats_line(line: str) -> Optional[Dict[str, int]]:
-    """Parse a single `STATS k=v ...` line emitted by DaguMonitor; returns None for other lines."""
+    """Parse one `STATS v=3 <node>=<int> ...` line from HWMonitor.
+
+    The v3 payload uses full dotted node paths (`sys.uptime_ms`,
+    `cpu.4.freq_mhz`, `mem.free_kb`, `power.battery.current_ma`, ...) and signed
+    decimal integers. Returns None for any other line / other protocol version.
+    """
     idx = line.find("STATS ")
     if idx < 0:
         return None
@@ -91,13 +108,18 @@ def parse_stats_line(line: str) -> Optional[Dict[str, int]]:
             parsed[k] = int(v, 10)
         except ValueError:
             continue
-    if "up_ms" not in parsed or "cpu0" not in parsed:
+    if parsed.get("v") != STATS_VERSION or "sys.uptime_ms" not in parsed:
         return None
     return parsed
 
 
 class MetricsTracker:
-    """Computes differential rates (FPS, GPU busy %, copy avg us) and maintains rolling history."""
+    """Computes differential rates (FPS, GPU busy %, copy avg us) and keeps rolling history.
+
+    Input is the raw `STATS v=3` node map (full dotted paths). Memory nodes are
+    already KiB, so MB conversion is a plain /1024; GPU busy ticks are counted
+    against the 19.2 MHz XO.
+    """
 
     def __init__(self, history_len: int = 180) -> None:
         self.prev: Optional[Dict[str, int]] = None
@@ -106,74 +128,81 @@ class MetricsTracker:
 
     def update(self, raw: Dict[str, int]) -> Dict[str, float]:
         self.samples += 1
-        up_ms = raw.get("up_ms", 0)
-        pg = raw.get("mem_pg", 4096) or 4096
-        mib = 1024.0 * 1024.0
+        up_ms = raw.get("sys.uptime_ms", 0)
 
-        mem_free_mb = raw.get("mem_free", 0) * pg / mib
-        mem_act_mb = raw.get("mem_act", 0) * pg / mib
-        mem_inact_mb = raw.get("mem_inact", 0) * pg / mib
-        mem_wire_mb = raw.get("mem_wire", 0) * pg / mib
-        mem_spec_mb = raw.get("mem_spec", 0) * pg / mib
+        # mem.*_kb are KiB (v3) -> MiB.
+        mem_free_mb = raw.get("mem.free_kb", 0) / 1024.0
+        mem_act_mb = raw.get("mem.active_kb", 0) / 1024.0
+        mem_inact_mb = raw.get("mem.inactive_kb", 0) / 1024.0
+        mem_wire_mb = raw.get("mem.wired_kb", 0) / 1024.0
+        mem_spec_mb = raw.get("mem.speculative_kb", 0) / 1024.0
         mem_used_mb = mem_act_mb + mem_inact_mb + mem_wire_mb
         mem_total_mb = mem_used_mb + mem_free_mb + mem_spec_mb
 
-        bl_val = raw.get("bl", 0)
-        bl_max = raw.get("bl_max", 2047)
-        bl_pct = (bl_val * 100.0 / bl_max) if bl_max > 0 else 0.0
+        bl_val = raw.get("disp.bl.level", 0)
+        bl_max = raw.get("disp.bl.max", 0)
+        bl_pct = round(bl_val * 100.0 / bl_max, 1) if bl_max > 0 else 0.0
+
+        disp_hz = raw.get("disp.panel.hz", 0)
+        disp_cp_us = raw.get("disp.panel.copy_us_last", 0)
+        gpu_busy_ticks = raw.get("gpu.busy_ticks", 0)
 
         disp_fps = 0.0
         vsync_fps = 0.0
         gpu_busy_pct = 0.0
         gpu_fences_s = 0.0
-        disp_cp_avg_us = float(raw.get("disp_cp_us", 0))
+        disp_cp_avg_us = float(disp_cp_us)
 
         if self.prev is not None:
-            dt_ms = up_ms - self.prev.get("up_ms", 0)
+            dt_ms = up_ms - self.prev.get("sys.uptime_ms", 0)
             if dt_ms > 0:
                 dt_s = dt_ms / 1000.0
-                d_tx = raw.get("disp_tx", 0) - self.prev.get("disp_tx", 0)
-                d_vs = raw.get("disp_vs", 0) - self.prev.get("disp_vs", 0)
-                d_cp = raw.get("disp_cp", 0) - self.prev.get("disp_cp", 0)
-                d_cp_tot = raw.get("disp_cp_tot_us", 0) - self.prev.get("disp_cp_tot_us", 0)
-                d_gpu_busy = raw.get("gpu_busy", 0) - self.prev.get("gpu_busy", 0)
-                d_gpu_fence = raw.get("gpu_fence", 0) - self.prev.get("gpu_fence", 0)
+                d_cp = raw.get("disp.panel.copy_calls", 0) - self.prev.get("disp.panel.copy_calls", 0)
+                d_vs = raw.get("disp.panel.vsync", 0) - self.prev.get("disp.panel.vsync", 0)
+                d_cp_tot = raw.get("disp.panel.copy_us_total", 0) - self.prev.get("disp.panel.copy_us_total", 0)
+                d_gpu_busy = gpu_busy_ticks - self.prev.get("gpu.busy_ticks", 0)
+                d_gpu_fence = raw.get("gpu.fences", 0) - self.prev.get("gpu.fences", 0)
 
-                if d_tx >= 0:
-                    disp_fps = d_tx / dt_s
+                if d_cp >= 0:
+                    disp_fps = d_cp / dt_s
                 if d_vs >= 0:
                     vsync_fps = d_vs / dt_s
                 if d_cp > 0 and d_cp_tot >= 0:
                     disp_cp_avg_us = d_cp_tot / d_cp
-                if d_gpu_busy >= 0 and raw.get("gpu_on", 0):
+                if d_gpu_busy >= 0:
                     gpu_busy_pct = min(100.0, max(0.0, (d_gpu_busy / (dt_s * GPU_XO_HZ)) * 100.0))
                 if d_gpu_fence >= 0:
                     gpu_fences_s = d_gpu_fence / dt_s
 
         self.prev = dict(raw)
 
+        bat_mv = raw.get("power.battery.voltage_mv", 0)
+        bat_ma = raw.get("power.battery.current_ma", 0)
+
         frame: Dict[str, float] = {
             "wall_ts": round(time.time(), 3),
             "sample": self.samples,
             "up_ms": up_ms,
-            "cpu0_mhz": raw.get("cpu0", 0),
-            "cpu1_mhz": raw.get("cpu1", 0),
-            "cpu2_mhz": raw.get("cpu2", 0),
-            "gpu_on": raw.get("gpu_on", 0),
-            "gpu_mhz": raw.get("gpu_mhz", 0),
+            "cpu0_mhz": raw.get("cpu.0.freq_mhz", 0),
+            "cpu1_mhz": raw.get("cpu.4.freq_mhz", 0),
+            "cpu2_mhz": raw.get("cpu.7.freq_mhz", 0),
+            "gpu_on": raw.get("gpu.active", 0),
+            "gpu_mhz": raw.get("gpu.freq_mhz", 0),
             "gpu_busy_pct": round(gpu_busy_pct, 1),
             "gpu_fences_s": round(gpu_fences_s, 1),
-            "gpu_busy_ticks": raw.get("gpu_busy", 0),
-            "gpu_fence": raw.get("gpu_fence", 0),
+            "gpu_busy_ticks": gpu_busy_ticks,
+            "gpu_fence": raw.get("gpu.fences", 0),
+            "gpu_errors": raw.get("gpu.errors", 0),
+            "vpu_on": raw.get("vpu.active", 0),
+            "vpu_mhz": raw.get("vpu.freq_mhz", 0),
+            "vpu_errors": raw.get("vpu.errors", 0),
             "disp_fps": round(disp_fps, 1),
             "vsync_fps": round(vsync_fps, 1),
-            "disp_hz": raw.get("disp_hz", 0),
-            "disp_cp_us": raw.get("disp_cp_us", 0),
+            "disp_hz": disp_hz,
+            "disp_cp_us": disp_cp_us,
             "disp_cp_avg_us": round(disp_cp_avg_us, 1),
-            "disp_tx": raw.get("disp_tx", 0),
-            "disp_vs": raw.get("disp_vs", 0),
-            "disp_cp": raw.get("disp_cp", 0),
-            "disp_ret": raw.get("disp_ret", 0),
+            "disp_vs": raw.get("disp.panel.vsync", 0),
+            "disp_cp": raw.get("disp.panel.copy_calls", 0),
             "mem_free_mb": round(mem_free_mb, 1),
             "mem_act_mb": round(mem_act_mb, 1),
             "mem_inact_mb": round(mem_inact_mb, 1),
@@ -181,9 +210,15 @@ class MetricsTracker:
             "mem_spec_mb": round(mem_spec_mb, 1),
             "mem_used_mb": round(mem_used_mb, 1),
             "mem_total_mb": round(mem_total_mb, 1),
+            "mem_page_b": raw.get("mem.page_size", 0),
             "bl_val": bl_val,
             "bl_max": bl_max,
             "bl_pct": round(bl_pct, 1),
+            "bat_soc": raw.get("power.battery.soc", 0),
+            "bat_mv": bat_mv,
+            "bat_ma": bat_ma,
+            "bat_temp_c": round(raw.get("power.battery.temp_deci_c", 0) / 10.0, 1),
+            "bat_mw": round(bat_mv * bat_ma / 1000.0, 1),
         }
         self.history.append(frame)
         return frame
@@ -211,19 +246,17 @@ class CsvLogger:
             pass
 
 
-class MockSource:
-    """Offline synthetic SM8250-AC telemetry stream for demo and automated testing."""
+class DemoSource:
+    """Offline synthetic SM8250-AC stream emitting real `STATS v=3` node paths."""
 
     def __init__(self, interval_ms: int) -> None:
         self.interval_ms = max(50, interval_ms)
-        self.label = f"MOCK ({self.interval_ms}ms)"
+        self.label = f"DEMO ({self.interval_ms}ms)"
         self._rng = random.Random(42)
         self._up_ms = 42_000
         self._gpu_busy = 120_000_000
         self._gpu_fence = 100
         self._disp_cp = 1_200
-        self._disp_tx = 1_200
-        self._disp_ret = 1_200
         self._disp_vs = 2_520
         self._disp_cp_tot = 480_000
         self._tick = 0
@@ -233,15 +266,16 @@ class MockSource:
         little_opps = [691, 940, 1171, 1420, 1612, 1804]
         big_opps = [710, 1056, 1363, 1766, 2073, 2419]
         prime_opps = [844, 1286, 1747, 2227, 2649, 3187]
+        total_kb = 8 * 1024 * 1024
         while not self._closed:
             t = self._tick
             wave = 0.5 + 0.5 * math.sin(t * 0.35)
             dt_s = self.interval_ms / 1000.0
             self._up_ms += self.interval_ms
 
-            c0 = little_opps[min(len(little_opps) - 1, int(wave * len(little_opps)))]
-            c1 = big_opps[min(len(big_opps) - 1, int((0.3 + 0.7 * wave) * len(big_opps)))]
-            c2 = prime_opps[min(len(prime_opps) - 1, int((0.15 + 0.85 * wave) * len(prime_opps)))]
+            c_lo = little_opps[min(len(little_opps) - 1, int(wave * len(little_opps)))]
+            c_big = big_opps[min(len(big_opps) - 1, int((0.3 + 0.7 * wave) * len(big_opps)))]
+            c_prime = prime_opps[min(len(prime_opps) - 1, int((0.15 + 0.85 * wave) * len(prime_opps)))]
 
             busy_frac = 0.12 + 0.62 * wave + self._rng.uniform(-0.04, 0.04)
             busy_frac = max(0.02, min(0.95, busy_frac))
@@ -249,36 +283,53 @@ class MockSource:
             self._gpu_fence += max(1, int(round((25 + 45 * wave) * dt_s)))
 
             fps = 30.0 + 30.0 * wave
-            d_tx = max(1, int(round(fps * dt_s)))
+            d_cp = max(1, int(round(fps * dt_s)))
             d_vs = max(1, int(round(60.0 * dt_s)))
             cp_us = int(340 + 260 * wave + self._rng.uniform(-25, 25))
-            self._disp_tx += d_tx
-            self._disp_cp += d_tx
-            self._disp_ret += d_tx
+            self._disp_cp += d_cp
             self._disp_vs += d_vs
-            self._disp_cp_tot += d_tx * cp_us
+            self._disp_cp_tot += d_cp * cp_us
 
-            mem_act = int((310_000 + 28_000 * wave))
-            mem_wire = 148_000
-            mem_inact = 92_000
-            mem_spec = 6_400
-            mem_free = max(50_000, 1_048_576 - mem_act - mem_wire - mem_inact - mem_spec)
-            bl = int(1280 + 320 * math.sin(t * 0.15))
+            mem_wired_kb = 1_150_000
+            mem_act_kb = int(2_560_000 + 280_000 * wave)
+            mem_inact_kb = 912_000
+            mem_spec_kb = 61_440
+            mem_free_kb = max(
+                262_144, total_kb - mem_act_kb - mem_wired_kb - mem_inact_kb - mem_spec_kb
+            )
+            bl_level = int(1280 + 320 * math.sin(t * 0.15))
+
+            soc = int(round(78 + 18 * wave))
+            mv = int(4_180 + 60 * wave)
+            ma = int(-320 + 40 * wave)
+            temp_deci_c = int(296 + 6 * wave)
 
             yield (
-                f"STATS v=1 up_ms={self._up_ms} cpu0={c0} cpu1={c1} cpu2={c2} "
-                f"gpu_on=1 gpu_mhz=670 gpu_busy={self._gpu_busy} gpu_fence={self._gpu_fence} "
-                f"disp_cp={self._disp_cp} disp_tx={self._disp_tx} disp_ret={self._disp_ret} "
-                f"disp_vs={self._disp_vs} disp_hz=60 disp_cp_us={cp_us} "
-                f"disp_cp_tot_us={self._disp_cp_tot} bl={bl} bl_max=2047 "
-                f"mem_free={mem_free} mem_act={mem_act} mem_inact={mem_inact} "
-                f"mem_wire={mem_wire} mem_spec={mem_spec} mem_pg=4096"
+                f"STATS v=3 sys.uptime_ms={self._up_ms} "
+                f"cpu.0.freq_mhz={c_lo} cpu.1.freq_mhz={c_lo} cpu.2.freq_mhz={c_lo} cpu.3.freq_mhz={c_lo} "
+                f"cpu.4.freq_mhz={c_big} cpu.5.freq_mhz={c_big} cpu.6.freq_mhz={c_big} "
+                f"cpu.7.freq_mhz={c_prime} "
+                f"gpu.active=1 gpu.freq_mhz=670 gpu.errors=0 gpu.fences={self._gpu_fence} "
+                f"gpu.busy_ticks={self._gpu_busy} "
+                f"vpu.active=1 vpu.freq_mhz=588 vpu.errors=0 "
+                f"disp.panel.hz=60 disp.panel.vsync={self._disp_vs} "
+                f"disp.panel.copy_calls={self._disp_cp} disp.panel.copy_us_last={cp_us} "
+                f"disp.panel.copy_us_total={self._disp_cp_tot} "
+                f"disp.bl.level={bl_level} disp.bl.max=2047 "
+                f"mem.free_kb={mem_free_kb} mem.wired_kb={mem_wired_kb} mem.active_kb={mem_act_kb} "
+                f"mem.inactive_kb={mem_inact_kb} mem.speculative_kb={mem_spec_kb} mem.page_size=16384 "
+                f"power.battery.soc={soc} power.battery.voltage_mv={mv} "
+                f"power.battery.current_ma={ma} power.battery.temp_deci_c={temp_deci_c}"
             )
             self._tick += 1
             time.sleep(dt_s)
 
     def close(self) -> None:
         self._closed = True
+
+
+# Backwards-compatible alias: the offline generator used to be called MockSource.
+MockSource = DemoSource
 
 
 def detect_usb_port() -> Optional[str]:
@@ -453,14 +504,16 @@ def render_tui(
         row("GPU (Adreno 650)"),
         row(f"  State: {gpu_state} │ OPP: {int(frame['gpu_mhz']):3d} MHz │ Busy: {frame['gpu_busy_pct']:5.1f}% [{bar_gauge(frame['gpu_busy_pct'], 12)}] │ F/s:{frame['gpu_fences_s']:5.1f}"),
         row(f"  Load Trend   : {'':31s}{sparkline(gpu_h, 28, 0, 100)}"),
+        row(f"  VPU (Venus)  : {('ON ' if frame['vpu_on'] else 'OFF')}  │ OPP: {int(frame['vpu_mhz']):3d} MHz │ Err: {int(frame['vpu_errors'])}"),
         "╠" + "─" * 78 + "╣",
         row("Display & Backlight"),
-        row(f"  FPS (tx/vs)  : {frame['disp_fps']:5.1f} / {frame['vsync_fps']:5.1f} (nom {int(frame['disp_hz']):3d}Hz)   {sparkline(fps_h, 28, 0, max(60.0, float(frame['disp_hz'] or 60)))}"),
+        row(f"  FPS (cp/vs)  : {frame['disp_fps']:5.1f} / {frame['vsync_fps']:5.1f} (nom {int(frame['disp_hz']):3d}Hz)   {sparkline(fps_h, 28, 0, max(60.0, float(frame['disp_hz'] or 60)))}"),
         row(f"  Copy Latency : last {int(frame['disp_cp_us']):5d}us │ avg {frame['disp_cp_avg_us']:6.1f}us  {sparkline(cp_h, 28, 0, max(1000.0, max(cp_h) if cp_h else 1000.0))}"),
-        row(f"  Counters     : tx={int(frame['disp_tx'])} cp={int(frame['disp_cp'])} ret={int(frame['disp_ret'])} vs={int(frame['disp_vs'])}"),
+        row(f"  Counters     : cp={int(frame['disp_cp'])} vs={int(frame['disp_vs'])}"),
         row(f"  Backlight    : {int(frame['bl_val']):4d} / {int(frame['bl_max']):4d} ({frame['bl_pct']:5.1f}%)  [{bar_gauge(frame['bl_pct'], 32)}]"),
+        row(f"  Power        : {int(frame['bat_soc']):3d}% │ {frame['bat_mv'] / 1000.0:6.3f}V │ {int(frame['bat_ma']):+5d}mA │ {frame['bat_temp_c']:4.1f}°C │ {frame['bat_mw']:+8.1f}mW"),
         "╠" + "─" * 78 + "╣",
-        row(f"Memory (XNU VM Pages, tracked {frame['mem_total_mb']:6.0f} MB)"),
+        row(f"Memory (XNU VM, tracked {frame['mem_total_mb']:6.0f} MB)"),
         row(f"  Used {frame['mem_used_mb']:6.1f} MB ({mem_pct:4.1f}%)  [{bar_gauge(mem_pct, 16)}]  {sparkline(mem_h, 28, 0, mem_tot)}"),
         row(f"  Free:{frame['mem_free_mb']:6.1f}M │ Act:{frame['mem_act_mb']:6.1f}M │ Inact:{frame['mem_inact_mb']:5.1f}M │ Wire:{frame['mem_wire_mb']:5.1f}M │ Spec:{frame['mem_spec_mb']:4.1f}M"),
         "╚" + "═" * 78 + "╝",
@@ -515,6 +568,7 @@ WEB_HTML = r"""<!DOCTYPE html>
   <div class="card"><div class="label">Display FPS</div><div class="val" id="k-fps">--</div><div class="sub" id="k-fps-sub">vsync -- / copy -- us</div></div>
   <div class="card"><div class="label">Memory Used</div><div class="val" id="k-mem">-- MB</div><div class="sub" id="k-mem-sub">free -- / wire -- MB</div></div>
   <div class="card"><div class="label">Backlight</div><div class="val" id="k-bl">--%</div><div class="sub" id="k-bl-sub">-- / 2047</div></div>
+  <div class="card"><div class="label">Battery</div><div class="val" id="k-bat">--%</div><div class="sub" id="k-bat-sub">-- V / -- mA</div></div>
 </section>
 <section class="charts">
   <div class="chart-card">
@@ -588,6 +642,8 @@ function render(f) {
   document.getElementById('k-mem-sub').textContent = `free ${f.mem_free_mb.toFixed(0)} · act ${f.mem_act_mb.toFixed(0)} · wire ${f.mem_wire_mb.toFixed(0)} MB`;
   document.getElementById('k-bl').textContent = `${f.bl_pct.toFixed(1)}%`;
   document.getElementById('k-bl-sub').textContent = `${f.bl_val} / ${f.bl_max}`;
+  document.getElementById('k-bat').textContent = `${f.bat_soc}%`;
+  document.getElementById('k-bat-sub').textContent = `${(f.bat_mv / 1000).toFixed(3)} V · ${f.bat_ma > 0 ? '+' : ''}${f.bat_ma} mA · ${f.bat_temp_c.toFixed(1)} °C`;
 
   drawChart('ch-cpu', [
     { color: '#58a6ff', fn: p => p.cpu0_mhz },
@@ -752,7 +808,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--baud", type=int, default=115200, help="Baud rate (default: 115200)")
     p.add_argument("--interval", type=int, default=1000, help="Sampling interval in ms (default: 1000, min: 200)")
     p.add_argument("--csv", type=Path, help="Append telemetry rows to CSV file")
-    p.add_argument("--mock", action="store_true", help="Offline mock generator mode (no tablet required)")
+    p.add_argument("--mock", action="store_true", help="Offline synthetic v=3 telemetry mode (no tablet required)")
+    p.add_argument("--demo", action="store_true", help="Alias of --mock (synthetic STATS v=3 frames)")
     p.add_argument("--web", nargs="?", const=8765, type=int, metavar="PORT",
                    help="Serve local HTML+Canvas SSE web dashboard on PORT (default: 8765)")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for --web (default: 127.0.0.1)")
@@ -764,10 +821,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
-    interval_ms = max(200, min(60000, args.interval)) if not args.mock else max(50, args.interval)
+    offline = args.mock or args.demo
+    interval_ms = max(50, args.interval) if offline else max(200, min(60000, args.interval))
 
-    if args.mock:
-        source = MockSource(interval_ms)
+    if offline:
+        source = DemoSource(interval_ms)
     else:
         port = args.port or detect_usb_port()
         if not port:

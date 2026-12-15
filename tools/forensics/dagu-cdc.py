@@ -270,19 +270,19 @@ def open_port(args):
 # fps: `STATS v=1` -> real panel FPS / submit rate
 # ---------------------------------------------------------------------------
 # Field provenance and UNITS, verified against the producers (do not re-guess):
-#   up_ms      mach_absolute_time -> ms, monotonic (package/Monitor/DaguMonitor.cpp).
+#   up_ms      mach_absolute_time -> ms, monotonic (HWMonitor ABI, package/common/hwmonitor).
 #   disp_ret   display retirement count (UINT64, monotonic). One bump == one frame the
 #              display really retired to the panel. NOT disp_cp/disp_tx (CPU copies -- 0
 #              on the zero-copy scanout path) and NOT disp_vs (delivered vsync events).
-#   gpu_fence  GPU fence counter, UINT32 (DaguMonitor.h). A650Publish reports `retired`
+#   gpu_fence  GPU fence counter, UINT32 (HWMonitor ABI). A650Publish reports `retired`
 #              (CP really finished), never `issued`; 32-bit, so it wraps after ~4.29 G
 #              submissions -- a wrap is a skipped sample, not a 4 GHz submit rate.
 #   gpu_busy   A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0 (A650Publish.cpp): a cumulative
 #              *tick* counter of GPU busy cycles on the 19.2 MHz XO clock
-#              (DAGU_MONITOR_GPU_XO_HZ = 19200000, 1 tick = 52.0833 ns). It is NOT a
+#              (19200000 Hz, 1 tick = 52.0833 ns). It is NOT a
 #              percentage, NOT nanoseconds and NOT GPU core cycles, so
 #              `d(gpu_busy) / (d(up_s) * 19.2e6)` is the only correct conversion -- the
-#              same arithmetic package/Monitor/DaguHud.cpp uses for its busy bar.
+#              same arithmetic package/common/hwmonitor/hud/DaguHud.cpp uses for its busy bar.
 #   disp_hz    nominal vsync rate (120 on dagu); gpu_mhz is the requested OPP.
 #   mem_free   a FREE PAGE COUNT, not bytes: multiply by mem_pg (page size on the same
 #              line, 4096 on dagu) before scaling to MiB.
@@ -303,9 +303,11 @@ class SamplesReached(Exception):
 def parse_stats(line):
     """`STATS v=1 up_ms=... k=v ...` -> {field: int} (plus `_v`); None otherwise.
 
-    Only v=1 is accepted: that field set is the pinned monitor ABI
-    (`dagu_monitor_format_kv()`), so on any other version these deltas would be a guess.
-    The `[usb] STATS: ...` human summary never matches -- it has no `v=`.
+    Only v=1 is accepted: every field below is verified against its producer, so on any
+    other version these deltas would be a guess. HWMonitor's `hw_mon_format_kv()` moved
+    the live line to v=3 node-path KV (`sys.uptime_ms=... gpu.freq_mhz=...`), which
+    `fps` does not decode yet -- see the note above. The `[usb] STATS: ...` human
+    summary never matches; it has no `v=`.
     """
     m = STATS_RE.search(line)
     if not m or int(m.group(1)) != 1:
