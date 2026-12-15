@@ -36,6 +36,7 @@
 .mv-v{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mv-v.ok{color:var(--ok)}.mv-v.warn{color:var(--warn)}.mv-v.bad{color:var(--bad)}
 .mv-sub2{font-size:9px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-1px}
+.mv-sub2.bad{color:var(--bad)}
 .mv-video,.mv-pane canvas,.mv-pane video{width:100%;display:block;background:#000;border:1px solid var(--bd);border-radius:8px}
 .mv-video{max-height:44vh;object-fit:contain}
 .mv-cv-wrap{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 0}
@@ -168,10 +169,11 @@
   }
 
   /* 指标格副标（VPU OPP / 峰值等） */
-  function setSub(cells, key, txt) {
+  function setSub(cells, key, txt, cls) {
     var s = cells && cells.__subs && cells.__subs[key];
     if (!s) return;
     s.textContent = txt || '';
+    s.className = 'mv-sub2' + (cls ? ' ' + cls : '');
     s.style.display = txt ? '' : 'none';
   }
 
@@ -188,37 +190,74 @@
     return { mhz: mhz, opp: opp, name: name, sub: sub };
   }
 
-  /* 优先订阅 DaguLab.onTelemetry，同时 500ms 轮询 getTelemetry()，两种加载顺序都即时刷新 */
+  /* 硬件遥测监听：优先订阅 DaguLab.onTelemetry（挂上即撤掉 500ms 兜底轮询），
+     仅当 onTelemetry 尚不可用 / 加载顺序未就绪时用 getTelemetry() 定时兜底，挂上后立即 clearInterval。 */
   function createVpu(onData) {
     var timer = 0, off = null, subscribed = false;
+    function clearTimer() { if (timer) { clearInterval(timer); timer = 0; } }
     function subscribe() {
-      if (subscribed) return;
+      if (subscribed) return true;
       var L = window.DaguLab;
-      if (!L || typeof L.onTelemetry !== 'function') return;
+      if (!L || typeof L.onTelemetry !== 'function') return false;
       subscribed = true;
       try {
         var r = L.onTelemetry(function (t) { onData(t); });
         if (typeof r === 'function') off = r;
         else if (r && typeof r.unsubscribe === 'function') off = function () { r.unsubscribe(); };
-      } catch (e) { /* 订阅失败退回轮询 */ }
+        clearTimer();                 /* 推模式已建立，撤掉兜底轮询 */
+        return true;
+      } catch (e) {
+        subscribed = false;           /* 订阅失败退回轮询 */
+        return false;
+      }
     }
     function pull() {
-      subscribe();
+      if (subscribe()) return;        /* 刚挂上推模式，本拍无需再拉 */
       var L = window.DaguLab;
       onData(L && typeof L.getTelemetry === 'function' ? L.getTelemetry() : null);
     }
     function start() {
-      if (timer) return;
-      subscribe();
-      pull();
+      if (subscribed || timer) return;
+      if (subscribe()) return;        /* 纯推模式：零定时器 */
+      pull();                         /* 首拉一次（可能为 null） */
       timer = setInterval(pull, 500);
     }
     function stop() {
-      if (timer) { clearInterval(timer); timer = 0; }
+      clearTimer();
       if (off) { try { off(); } catch (e) {} off = null; }
       subscribed = false;
     }
     return { start: start, stop: stop, pull: pull };
+  }
+
+  /* 统一能力底座：DaguLab.getCapabilities().mr（缺失则回读 DaguLab.state.caps.mr），返回 MIME 列表 */
+  function pickMrMime(res, can, capList) {
+    var mime = res === '720p' ? 'video/mp4;codecs=avc1.42E01E' : 'video/mp4;codecs=avc1.640028';
+    if (can(mime) || (capList && capList.indexOf(mime) >= 0)) return mime;   /* 本档位 profile（caps 可作确认） */
+    if (can('video/mp4')) return 'video/mp4';
+    if (capList) {
+      for (var i = 0; i < capList.length; i++) if (/^video\/mp4/.test(capList[i])) return capList[i];
+    }
+    return '';
+  }
+
+  function mrTypesFromCaps() {
+    var L = window.DaguLab, cap = null;
+    if (!L) return null;
+    try {
+      if (typeof L.getCapabilities === 'function') cap = L.getCapabilities();
+      if (!cap && L.state && L.state.caps) cap = L.state.caps;
+    } catch (e) { return null; }
+    var mr = cap && cap.mr;
+    if (!mr) return null;
+    var arr = Array.isArray(mr) ? mr : (mr.types || mr.list || null);
+    if (!Array.isArray(arr)) return null;
+    var out = [];
+    arr.forEach(function (x) {
+      if (typeof x === 'string') out.push(x);
+      else if (x && x.type && x.ok !== false) out.push(x.type);
+    });
+    return out.length ? out : null;
   }
 
   /* ------------------------- 片源解析 / 分组 / 排序（纯函数，供离线自检） */
@@ -346,7 +385,7 @@
     var S = {
       list: [], ordered: [], cur: -1, curUrl: '', timer: 0, t0: 0, first: null,
       lastFrames: -1, lastAt: 0, fps: 0, passed: false, loading: false, rvfc: 0,
-      st: {}, dots: {}, groups: [], vpuLast: 0, vpuPeak: 0
+      st: {}, dots: {}, groups: [], vpuLast: 0, vpuPeak: 0, kdec: null, decBase: null
     };
     var D = {}, M = {};
     var KEYS = ['片名', '分辨率', '时长', '总帧', '掉帧', '掉帧率', '实时 fps', '首帧', 'VPU 频点'];
@@ -541,6 +580,11 @@
 
     function updateVpu(t) {
       var v = vpuOf(t);
+      var vp = (t && t.connected) ? (t.vpu || null) : null;
+      if (vp && vp.dec_frames != null && isFinite(Number(vp.dec_frames))) {
+        S.kdec = Number(vp.dec_frames);
+        if (S.decBase == null && S.curUrl) S.decBase = S.kdec;
+      }
       if (!v) {
         setM(M, 'VPU 频点', '--');
         setSub(M, 'VPU 频点', '');
@@ -549,9 +593,13 @@
       S.vpuLast = v.mhz;
       if (S.curUrl && v.mhz > S.vpuPeak) S.vpuPeak = v.mhz;
       setM(M, 'VPU 频点', v.mhz + ' MHz', 'ok');
-      var sub = v.sub;
-      if (S.vpuPeak && S.vpuPeak > v.mhz) sub = (sub ? sub + ' · ' : '') + '峰' + S.vpuPeak;
-      setSub(M, 'VPU 频点', sub);
+      var parts = [];
+      if (v.sub) parts.push(v.sub);
+      if (S.curUrl && S.decBase != null && S.kdec != null && S.kdec >= S.decBase) {
+        parts.push('核+' + (S.kdec - S.decBase) + '帧');
+      }
+      if (S.vpuPeak && S.vpuPeak > v.mhz) parts.push('峰' + S.vpuPeak);
+      setSub(M, 'VPU 频点', parts.join(' · '));
     }
 
     function vpuNote() {
@@ -572,7 +620,7 @@
       var v = D.video, p = parseSrc(src.name);
       S.cur = i; S.curUrl = src.url; S.curTag = tag;
       S.first = null; S.passed = false; S.lastFrames = -1; S.fps = 0;
-      S.vpuPeak = 0;
+      S.vpuPeak = 0; S.decBase = S.kdec;
       if (S.rvfc && v.cancelVideoFrameCallback) { try { v.cancelVideoFrameCallback(S.rvfc); } catch (e) {} }
       S.rvfc = 0;
       markActive(src.url);
@@ -657,6 +705,7 @@
         try { v.removeAttribute('src'); v.load(); } catch (e) {}
       }
       S.cur = -1; S.curUrl = ''; S.passed = false; S.first = null; S.lastFrames = -1; S.fps = 0;
+      S.decBase = null;
       markActive('');
       KEYS.forEach(function (k) { setM(M, k, '—'); });
       if (!quiet) {
@@ -676,7 +725,11 @@
       onShow: function () { if (D.vpu) D.vpu.start(); if (!S.list.length && D.root) loadList(); },
       onHide: function () {
         stopTimer();
-        if (D.video) { try { D.video.pause(); } catch (e) {} }
+        if (D.video) {
+          try { D.video.pause(); } catch (e) {}
+          try { if (S.rvfc && D.video.cancelVideoFrameCallback) D.video.cancelVideoFrameCallback(S.rvfc); } catch (e) {}
+          S.rvfc = 0;
+        }
         if (D.vpu) D.vpu.stop();
       }
     };
@@ -791,7 +844,7 @@
       drawing: false, drawRaf: 0, rec: null, recStream: null, recTimer: 0,
       dec: null, pbTimer: 0, abort: false, matrixBusy: false,
       blob: null, blobUrl: null, blobName: '', lastWC: null, pills: {}, runs: {}, chips: [],
-      vpuLast: 0, vpuPeak: 0
+      vpuLast: 0, vpuPeak: 0, kenc: null, encBase: null, encErr: 0
     };
     var D = {}, M = {}, mx = null, mxCtx = null;
     var KEYS = ['编码帧', 'Key 帧', '字节 · 码率', '耗时 · fps', '回放解码', 'VPU 频点'];
@@ -1045,6 +1098,12 @@
 
     function updateVpu(t) {
       var v = vpuOf(t);
+      var vp = (t && t.connected) ? (t.vpu || null) : null;
+      if (vp && vp.enc_frames != null && isFinite(Number(vp.enc_frames))) {
+        st.kenc = Number(vp.enc_frames);
+        if (st.encBase == null) st.encBase = st.kenc;      /* 开测基线 */
+      }
+      if (vp && vp.enc_err != null && isFinite(Number(vp.enc_err))) st.encErr = Number(vp.enc_err);
       if (!v) {
         setM(M, 'VPU 频点', '--');
         setSub(M, 'VPU 频点', '');
@@ -1052,10 +1111,13 @@
       }
       st.vpuLast = v.mhz;
       if (st.busy && v.mhz > st.vpuPeak) st.vpuPeak = v.mhz;
-      setM(M, 'VPU 频点', v.mhz + ' MHz', 'ok');
-      var sub = v.sub;
-      if (st.vpuPeak && st.vpuPeak > v.mhz) sub = (sub ? sub + ' · ' : '') + '峰' + st.vpuPeak;
-      setSub(M, 'VPU 频点', sub);
+      setM(M, 'VPU 频点', v.mhz + ' MHz', st.encErr > 0 ? 'warn' : 'ok');
+      var parts = [];
+      if (v.sub) parts.push(v.sub);
+      if (st.encBase != null && st.kenc != null && st.kenc >= st.encBase) parts.push('核+' + (st.kenc - st.encBase) + '帧');
+      if (st.encErr > 0) parts.push('err' + st.encErr);
+      if (st.vpuPeak && st.vpuPeak > v.mhz) parts.push('峰' + st.vpuPeak);
+      setSub(M, 'VPU 频点', parts.join(' · '), st.encErr > 0 ? 'bad' : '');
     }
 
     function vpuNote() {
@@ -1084,15 +1146,16 @@
       D.pbTitle.textContent = '回放区 · MediaRecorder';
       D.cv.width = dim[0]; D.cv.height = dim[1];
       st.busy = true;
-      st.vpuPeak = 0;
+      st.vpuPeak = 0; st.encBase = st.kenc;
       markPill(k, 'run', '…');
       btn.classList.add('on');
 
       var durMs = st.opt.dur * 1000;
       var bits = bitrateFor(res, 30);
-      var mime = res === '720p' ? 'video/mp4;codecs=avc1.42E01E' : 'video/mp4;codecs=avc1.640028';
-      var chosen = MediaRecorder.isTypeSupported(mime) ? mime
-        : (MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : '');
+      var can = typeof MediaRecorder.isTypeSupported === 'function'
+        ? function (t) { return MediaRecorder.isTypeSupported(t); }
+        : function () { return false; };
+      var chosen = pickMrMime(res, can, mrTypesFromCaps());
       logg(ID, '● [' + tag + '] MR ' + res + ' · ' + (bits / 1e6) + 'Mbps · ' + st.opt.dur + 's · ' + (chosen || 'default'), 'info');
 
       var chunks = [], total = 0, frames = 0, t0 = performance.now();
@@ -1168,22 +1231,38 @@
 
     /* ---------------------------------------------------------- WebCodecs */
 
+    /* (codec,w,h,fps,fmt) → 已确认可用的 codec profile，避免重复异步探测；码率按当次重建 */
+    var codecCache = {};
+
+    function mkcfg(cdc, dim, fps, bits, fmt, codec) {
+      var cfg = {
+        codec: cdc, width: dim[0], height: dim[1],
+        bitrate: bits, framerate: fps, hardwareAcceleration: 'prefer-hardware'
+      };
+      if (codec === 'h264') cfg.avc = { format: fmt };
+      return cfg;
+    }
+
     async function resolveCodec(codec, res, fps, dim, bits) {
+      var fmt0 = codec === 'h264' ? st.opt.fmt : 'avcc';
+      var key = codec + '|' + dim[0] + 'x' + dim[1] + '|' + fps + '|' + fmt0;
+      var hit = codecCache[key];
+      if (hit) {
+        logg(ID, 'codec 缓存 ' + hit.codec + ' fmt=' + hit.fmt + ' ' + dim[0] + 'x' + dim[1] + '@' + fps, 'info');
+        return { cfg: mkcfg(hit.codec, dim, fps, bits, hit.fmt, codec), codec: hit.codec, fmt: hit.fmt, cached: true };
+      }
       var cands = codecCands(codec, res, fps);
-      var fmt = codec === 'h264' ? st.opt.fmt : 'avcc';
+      var fmt = fmt0;
       for (var attempt = 0; attempt < 2; attempt++) {
         if (attempt === 1) fmt = 'avcc';
         for (var i = 0; i < cands.length; i++) {
-          var cfg = {
-            codec: cands[i], width: dim[0], height: dim[1],
-            bitrate: bits, framerate: fps, hardwareAcceleration: 'prefer-hardware'
-          };
-          if (codec === 'h264') cfg.avc = { format: fmt };
+          var cfg = mkcfg(cands[i], dim, fps, bits, fmt, codec);
           try {
             var sup = await VideoEncoder.isConfigSupported(cfg);
             if (sup && sup.supported) {
               if (attempt === 1) logg(ID, 'AnnexB 不支持，回退 avc', 'warn');
               logg(ID, 'codec=' + cands[i] + ' fmt=' + fmt + ' ' + dim[0] + 'x' + dim[1] + '@' + fps, 'info');
+              codecCache[key] = { codec: cands[i], fmt: fmt };
               return { cfg: cfg, codec: cands[i], fmt: fmt };
             }
           } catch (e) { /* 试下一个 */ }
@@ -1207,7 +1286,7 @@
       st.abort = false;
       resetMetrics();
       st.busy = true;
-      st.vpuPeak = 0;
+      st.vpuPeak = 0; st.encBase = st.kenc;
       markPill(k, 'run', '…');
       btn.classList.add('on');
       D.cv.width = dim[0]; D.cv.height = dim[1];
@@ -1581,6 +1660,7 @@
     window.__daguVideoPure = {
       parseSrc: parseSrc, buildGroups: buildGroups, decPlan: decPlan, encPlan: encPlan,
       vpuOf: vpuOf, createVpu: createVpu,
+      pickMrMime: pickMrMime, mrTypesFromCaps: mrTypesFromCaps,
       CODEC_GROUPS: CODEC_GROUPS, RES_ORDER: RES_ORDER, ENC_GROUPS: ENC_GROUPS
     };
   }

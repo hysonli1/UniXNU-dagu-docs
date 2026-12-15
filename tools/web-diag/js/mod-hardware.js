@@ -66,6 +66,74 @@
     return (typeof v === 'number' && isFinite(v)) ? v : 0;
   }
 
+  /* 只在值变化时写 textContent，避免无意义的重排/重绘 */
+  function setTxt(node, val) {
+    if (!node) return;
+    var s = String(val);
+    if (node.textContent !== s) node.textContent = s;
+  }
+
+  /* 统一能力底座：兼容 DaguLab.getCapabilities()/onCapabilities()，缺失或字段不全时平滑回退 */
+  function capsInfo(c) {
+    if (!c || typeof c !== 'object') return null;
+    var gl = c.gl || c.webgl || null;
+    var a = c.audio;
+    var out = {
+      renderer: (gl && (gl.renderer || gl.unmaskedRenderer)) || c.renderer || '',
+      vendor: (gl && (gl.vendor || gl.unmaskedVendor)) || c.vendor || '',
+      glOk: gl ? (gl.ok !== false) : (typeof c.webgl === 'boolean' ? c.webgl : null),
+      audioOk: (a && typeof a === 'object') ? (a.ok !== false) : (typeof a === 'boolean' ? a : null),
+      sampleRate: (a && a.sr) || c.sampleRate || 0,
+      mic: c.gum !== undefined ? !!c.gum : (c.mic !== undefined ? !!c.mic : null),
+      motion: c.motion !== undefined ? !!c.motion : null
+    };
+    if (!out.renderer && !out.vendor && out.glOk === null && out.audioOk === null &&
+        out.mic === null && out.motion === null) return null;
+    return out;
+  }
+
+  var CAPS_CACHE = null, CAPS_PENDING = null;
+
+  function watchCaps(cb) {
+    var D = window.DaguLab;
+    if (!D || typeof cb !== 'function') return function () {};
+    var offs = [], stopped = false;
+    function emit(c) {
+      if (stopped) return;
+      var info = capsInfo(c);
+      if (info) {
+        CAPS_CACHE = info;
+        try { cb(info); } catch (e) { /* 忽略 */ }
+      }
+    }
+    if (CAPS_CACHE) {
+      try { cb(CAPS_CACHE); } catch (e) { /* 忽略 */ }
+    }
+    if (typeof D.onCapabilities === 'function') {
+      try {
+        var off = D.onCapabilities(emit);
+        if (typeof off === 'function') offs.push(off);
+      } catch (e) { /* 忽略 */ }
+    }
+    // 硬件能力基本静态：全模块共享一次探测结果（异步则共享同一 Promise）
+    if (!CAPS_CACHE && typeof D.getCapabilities === 'function') {
+      try {
+        var r = CAPS_PENDING || D.getCapabilities();
+        if (r && typeof r.then === 'function') {
+          CAPS_PENDING = r;
+          r.then(function (v) { CAPS_PENDING = null; emit(v); }, function () { CAPS_PENDING = null; });
+        } else {
+          emit(r);
+        }
+      } catch (e) { /* 忽略 */ }
+    }
+    return function () {
+      stopped = true;
+      for (var i = 0; i < offs.length; i++) { try { offs[i](); } catch (e) { /* 忽略 */ } }
+      offs = [];
+    };
+  }
+
   /* 以 CSS 尺寸 + DPR 适配画布，返回逻辑坐标系 */
   function ctx2d(cv) {
     var dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -94,6 +162,7 @@
       '.hw-kv{background:#0d131b;border:1px solid #1e2937;border-radius:10px;padding:8px 10px;min-width:0}',
       '.hw-kv b{display:block;font-size:10px;font-weight:600;color:#70839b;letter-spacing:.05em;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.hw-kv span{display:block;font-size:16px;font-weight:700;color:#eaf3ff;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.hw-kv i{display:block;font-style:normal;font-size:10px;color:#5f7288;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.hw-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}',
       '.hw-btn{min-height:42px;min-width:42px;padding:0 14px;border-radius:10px;border:1px solid #2b3a4d;background:#18222e;color:#e9f1fb;font-size:13px;font-weight:600;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s,border-color .12s}',
       '.hw-btn:active{background:#24344a;transform:translateY(1px)}',
@@ -135,30 +204,37 @@
       css();
       var self = this;
 
-      var raf = 0, lastT = 0, ivs = [], lastDraw = 0, lastMetric = 0, fpsVal = 0;
+      var raf = 0, lastT = 0, ivs = [], lastTick = 0, fpsVal = 0;
       var gl2 = null, prog = null, vao = null, count = 256, glT0 = 0, fbo = null, marked = false;
       var uT = null, uAspect = null, uRes = null;
       var cal = null, calKey = null, glFailLogged = false;
+      var dispHz = 60, targetMs = 1000 / 60, dpuLive = false;
+      var teleOff = null, capsOff = null, capsLogged = false;
+      var fencesPrev = null, fenceT = 0, fenceRate = 0, fenceBase = null;
 
       var root = el('div', 'hw');
       add(root, el('div', 'hw-drv', 'GPU & 显示 · Adreno650 · DPU'));
 
       var grid = el('div', 'hw-metric');
-      function kv(label) {
+      function kv(label, withSub) {
         var k = el('div', 'hw-kv');
         add(k, el('b', null, label));
         var v = el('span', null, '—');
         add(k, v);
+        var sub = null;
+        if (withSub) { sub = el('i', null, '--'); add(k, sub); }
         add(grid, k);
-        return v;
+        return withSub ? { v: v, s: sub } : v;
       }
       var vFps = kv('FPS'), vMean = kv('均值 ms'), vP95 = kv('P95 ms'), vJit = kv('抖动 ms');
+      var kvFreq = kv('GPU 频点', true), kvFence = kv('GPU Fence', true), kvDpu = kv('DPU 参考', true);
       add(root, grid);
 
       var fcv = el('canvas', 'hw-canvas');
       fcv.style.height = '140px';
       add(root, fcv);
-      add(root, el('div', 'hw-hint', '帧间隔波形 · 参考 16.7ms(60Hz) / 8.3ms(120Hz)'));
+      var graphHint = el('div', 'hw-hint', '帧间隔波形 · 默认 60Hz 目标 16.7ms');
+      add(root, graphHint);
 
       var glHead = el('div', 'hw-row');
       add(glHead, el('div', 'hw-title', 'WebGL2 压测'));
@@ -382,27 +458,36 @@
         setStatus('gpu', (all && !glerr) ? 'pass' : 'fail', sum);
       }
 
+      function barColor(dt) {
+        // 阈值跟随 DPU 实况：60Hz→16.7ms，120Hz→8.3ms，不再写死
+        if (dt <= targetMs * 1.12) return '#7ee2a8';
+        if (dt <= targetMs * 1.45) return '#5bc0eb';
+        if (dt <= targetMs * 2.0) return '#ffd166';
+        return '#ff6b6b';
+      }
+
       function drawGraph() {
         var g = ctx2d(fcv);
         var c = g.c, w = g.w, h = g.h;
         c.fillStyle = '#070b10';
         c.fillRect(0, 0, w, h);
         var n = ivs.length;
-        var maxMs = n ? Math.max(34, maxOf(ivs) * 1.15) : 40;
+        var maxMs = n ? Math.max(targetMs * 2.4, maxOf(ivs) * 1.15) : Math.max(40, targetMs * 2.4);
         function yOf(ms) { return h - (ms / maxMs) * (h - 6) - 3; }
-        [[16.7, '16.7ms'], [8.3, '8.3ms']].forEach(function (pair) {
-          if (pair[0] > maxMs) return;
-          c.strokeStyle = 'rgba(120,160,200,.28)';
+
+        if (targetMs <= maxMs) {
+          c.strokeStyle = dpuLive ? 'rgba(126,226,168,.45)' : 'rgba(120,160,200,.28)';
           c.setLineDash([3, 3]);
           c.beginPath();
-          c.moveTo(0, yOf(pair[0]));
-          c.lineTo(w, yOf(pair[0]));
+          c.moveTo(0, yOf(targetMs));
+          c.lineTo(w, yOf(targetMs));
           c.stroke();
           c.setLineDash([]);
-          c.fillStyle = 'rgba(150,180,210,.7)';
+          c.fillStyle = dpuLive ? 'rgba(150,235,190,.85)' : 'rgba(150,180,210,.7)';
           c.font = '10px ui-monospace,monospace';
-          c.fillText(pair[1], 4, yOf(pair[0]) - 2);
-        });
+          c.fillText((dpuLive ? '' : '默认 ') + targetMs.toFixed(1) + 'ms / ' + dispHz + 'Hz', 4, yOf(targetMs) - 2);
+        }
+
         if (!n) {
           c.fillStyle = '#4a5a6e';
           c.font = '12px ui-monospace,monospace';
@@ -412,9 +497,8 @@
         var bw = w / n;
         for (var i = 0; i < n; i++) {
           var dt = ivs[i];
-          var col = dt <= 9.5 ? '#7ee2a8' : dt <= 18 ? '#5bc0eb' : dt <= 30 ? '#ffd166' : '#ff6b6b';
           var bh = Math.max(1, (dt / maxMs) * (h - 6));
-          c.fillStyle = col;
+          c.fillStyle = barColor(dt);
           c.fillRect(i * bw, h - bh, Math.max(1, bw - 0.6), bh);
         }
       }
@@ -423,14 +507,15 @@
         if (ivs.length < 3) return;
         var m = mean(ivs), p = p95(ivs), mx = maxOf(ivs);
         fpsVal = 1000 / m;
-        vFps.textContent = fpsVal.toFixed(0);
-        vMean.textContent = m.toFixed(2);
-        vP95.textContent = p.toFixed(2);
-        vJit.textContent = Math.max(0, mx - m).toFixed(2);
+        setTxt(vFps, fpsVal.toFixed(0));
+        setTxt(vMean, m.toFixed(2));
+        setTxt(vP95, p.toFixed(2));
+        setTxt(vJit, Math.max(0, mx - m).toFixed(2));
         if (gl2 && !marked && ivs.length >= 40) {
           marked = true;
           setStatus('gpu', 'pass', fpsVal.toFixed(0) + ' fps · WebGL2 OK');
-          log('gpu', 'VSYNC ≈ ' + fpsVal.toFixed(1) + ' fps · 均值 ' + m.toFixed(2) + 'ms · P95 ' + p.toFixed(2) + 'ms', 'pass');
+          log('gpu', 'VSYNC ≈ ' + fpsVal.toFixed(1) + ' fps · 均值 ' + m.toFixed(2) + 'ms · P95 ' + p.toFixed(2) +
+            'ms · 目标 ' + dispHz + 'Hz/' + targetMs.toFixed(1) + 'ms' + (dpuLive ? ' (DPU)' : ' (默认)'), 'pass');
         }
       }
 
@@ -443,8 +528,12 @@
           if (ivs.length > 180) ivs.shift();
         }
         if (gl2) renderGL(t);
-        if (t - lastDraw > 50) { lastDraw = t; drawGraph(); }
-        if (t - lastMetric > 250) { lastMetric = t; updateMetrics(); }
+        // 文本数值与柱状图统一 250ms 刷新：显著减少 DOM 写入/重排，测量更贴近真实硬件
+        if (t - lastTick >= 250) {
+          lastTick = t;
+          drawGraph();
+          updateMetrics();
+        }
       }
 
       /* ---- 显示校准 ---- */
@@ -548,22 +637,100 @@
         log('gpu', '校准图 · ' + kind, 'info');
       }
 
+      /* ---- 内核遥测（USB CDC 实况）---- */
+
+      function teleReset() {
+        dpuLive = false;
+        dispHz = 60;
+        targetMs = 1000 / 60;
+        fencesPrev = null;
+        fenceT = 0;
+        fenceRate = 0;
+        fenceBase = null;
+        setTxt(kvFreq.v, '--');
+        setTxt(kvFreq.s, '离线');
+        setTxt(kvFence.v, '--');
+        setTxt(kvFence.s, '离线');
+        setTxt(kvDpu.v, '60 Hz');
+        setTxt(kvDpu.s, '默认参考');
+        setTxt(graphHint, '帧间隔波形 · 默认 60Hz 目标 16.7ms');
+      }
+
+      function onTele(t) {
+        if (!t || t.connected === false || !t.gpu) { teleReset(); return; }
+        var g = t.gpu, d = t.disp || {};
+        var now = performance.now();
+
+        var mhz = num(g.mhz);
+        setTxt(kvFreq.v, mhz > 0 ? mhz + ' MHz' : '--');
+        setTxt(kvFreq.s, (g.on ? 'ON' : 'OFF') + ' · err:' + (g.errs == null ? '--' : num(g.errs)));
+
+        var f = (typeof g.fences === 'number' && isFinite(g.fences)) ? g.fences : null;
+        if (f != null) {
+          if (fencesPrev != null && f >= fencesPrev && now > fenceT) {
+            fenceRate = (f - fencesPrev) / ((now - fenceT) / 1000);
+          }
+          if (fenceBase == null || (fencesPrev != null && f < fencesPrev)) fenceBase = f;
+          fencesPrev = f;
+          fenceT = now;
+          setTxt(kvFence.v, fenceRate > 0 ? '+' + Math.round(fenceRate) + '/s' : '--');
+          setTxt(kvFence.s, 'Σ +' + Math.max(0, f - fenceBase));
+        } else {
+          setTxt(kvFence.v, '--');
+          setTxt(kvFence.s, '--');
+        }
+
+        // DPU 实况 → 目标线 / 着色阈值动态校准
+        var hz = num(d.hz);
+        if (hz > 0) {
+          dispHz = hz;
+          targetMs = 1000 / hz;
+          dpuLive = true;
+          setTxt(kvDpu.v, hz + ' Hz');
+          setTxt(kvDpu.s, targetMs.toFixed(1) + ' ms 目标');
+          setTxt(graphHint, '帧间隔波形 · 目标 ' + targetMs.toFixed(1) + 'ms (' + hz + 'Hz)');
+        }
+      }
+
+      function applyCaps(info) {
+        if (!info) return;
+        if (info.glOk === false) {
+          if (!capsLogged) { capsLogged = true; log('gpu', '能力矩阵 · WebGL2 不可用', 'warn'); }
+          return;
+        }
+        if (info.renderer && !capsLogged) {
+          capsLogged = true;
+          var rs = String(info.renderer);
+          if (!glInfo.textContent) {
+            glInfo.textContent = rs.length > 34 ? rs.slice(0, 34) + '…' : rs;
+            glInfo.title = rs + (info.vendor ? ' / ' + info.vendor : '');
+          }
+          log('gpu', '能力矩阵 · WebGL2 ' + rs, 'info');
+        }
+      }
+
       vbtn.onclick = verify;
 
       self._start = function () {
         if (raf) return;
         ivs = [];
         lastT = 0;
-        lastDraw = 0;
-        lastMetric = 0;
+        lastTick = 0;
         marked = false;
         initGL();
+        if (!capsOff) capsOff = watchCaps(applyCaps);
+        if (!teleOff && window.DaguLab && typeof window.DaguLab.onTelemetry === 'function') {
+          try { teleOff = window.DaguLab.onTelemetry(onTele); } catch (e) { teleOff = null; }
+        }
         setStatus('gpu', 'running', '测量中…');
         log('gpu', '开始 VSYNC / rAF 帧率采集', 'info');
         raf = requestAnimationFrame(loop);
       };
       self._stop = function () {
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        if (teleOff) { try { teleOff(); } catch (e) { /* 忽略 */ } teleOff = null; }
+        if (capsOff) { try { capsOff(); } catch (e) { /* 忽略 */ } capsOff = null; }
+        teleReset();
         lastT = 0;
         closeCal();
         exitFs();
@@ -592,6 +759,7 @@
       var raf = 0, analyser = null, micStream = null, micSrc = null;
       var rec = null, chunks = [], recTimer = 0, recStart = 0;
       var blobURL = null, audioEl = null, micOnly = false, buf = null, lastMicDraw = 0, panWarned = false;
+      var capsOff = null, capsLogged = false, lastLevelAt = 0;
 
       var root = el('div', 'hw');
       add(root, el('div', 'hw-drv', '音频双工 · CS35L41 · WCD938x'));
@@ -844,8 +1012,12 @@
         for (var k = 0; k < n; k++) { var d = (buf[k] - 128) / 128; sum += d * d; }
         var rms = Math.sqrt(sum / n);
         var db = rms > 1e-6 ? Math.max(-90, 20 * Math.log10(rms)) : -90;
-        barFill.style.width = Math.max(0, Math.min(100, (db + 90) / 90 * 100)).toFixed(0) + '%';
-        vLvl.textContent = db.toFixed(1);
+        // 电平文本/进度条 150ms 节流，波形本身仍 30fps
+        if (now - lastLevelAt > 150) {
+          lastLevelAt = now;
+          barFill.style.width = Math.max(0, Math.min(100, (db + 90) / 90 * 100)).toFixed(0) + '%';
+          setTxt(vLvl, db.toFixed(1));
+        }
       }
 
       function startRec() {
@@ -930,13 +1102,40 @@
         if (rec || micOnly) stopRec(); else startRec();
       };
 
+      function applyCaps(info) {
+        if (!info) return;
+        if (info.audioOk === false) {
+          if (!capsLogged) { capsLogged = true; log('audio', '能力矩阵 · WebAudio 不可用', 'warn'); }
+          note('能力矩阵: 无 WebAudio');
+          return;
+        }
+        if (!capsLogged) {
+          capsLogged = true;
+          if (info.sampleRate) log('audio', '能力矩阵 · 音频 ' + (info.sampleRate / 1000).toFixed(1) + ' kHz', 'info');
+          if (info.mic === false) { note('能力矩阵: 无麦克风接口'); log('audio', '能力矩阵 · 无 getUserMedia', 'warn'); }
+          else if (info.mic === true) log('audio', '能力矩阵 · 麦克风可用', 'info');
+        }
+      }
+
       self._start = function () {
+        if (!capsOff) capsOff = watchCaps(applyCaps);
         log('audio', '就绪 · 音量 ' + Math.round(vol * 100) + '%（安全上限 50%）', 'info');
       };
       self._stop = function () {
         stopTones();
         if (rec) stopRec(); else cleanupMic();
         if (audioEl && !audioEl.paused) { try { audioEl.pause(); } catch (e) { /* 忽略 */ } }
+        if (ctx) {
+          try {
+            if (typeof ctx.close === 'function') {
+              var p = ctx.close();
+              if (p && p.catch) p.catch(function () {});
+            }
+          } catch (e) { /* 忽略 */ }
+          ctx = null;
+          master = null;
+        }
+        if (capsOff) { try { capsOff(); } catch (e) { /* 忽略 */ } capsOff = null; }
         note('');
       };
     },
@@ -962,7 +1161,7 @@
       var COLORS = ['#ff6b6b', '#ffd166', '#7ee2a8', '#4cc9f0', '#b388ff',
         '#ff8fab', '#f9c74f', '#90be6d', '#43aa8b', '#577590'];
       var pts = {}, moves = [], peak = 0, dirty = true, raf = 0, lastXY = '—';
-      var hzVal = 0;
+      var hzVal = 0, lastMove = 0, lastHud = 0, lastPaint = 0;
 
       var root = el('div', 'hw');
       add(root, el('div', 'hw-drv', '触控 & 键盘 · HX83121A · 软键盘'));
@@ -1009,9 +1208,19 @@
       add(box, root);
 
       function syncHud() {
-        vCur.textContent = String(Object.keys(pts).length);
-        vPeak.textContent = String(peak);
-        vLast.textContent = lastXY;
+        setTxt(vCur, Object.keys(pts).length);
+        setTxt(vPeak, peak);
+        setTxt(vLast, lastXY);
+      }
+
+      function ensureLoop() {
+        if (!raf) raf = requestAnimationFrame(tick);
+      }
+
+      function rateNow() {
+        var now = performance.now(), n = 0;
+        for (var i = 0; i < moves.length; i++) if (now - moves[i] < 1000) n++;
+        return n;
       }
 
       function pos(e) {
@@ -1021,7 +1230,7 @@
 
       function markPass() {
         if (peak < 1 && !tbody.children.length) return;
-        setStatus('touch', 'pass', '峰值' + peak + '点 · ' + hzVal + ' Hz');
+        setStatus('touch', 'pass', '峰值' + peak + '点 · ' + rateNow() + ' Hz');
       }
 
       function onDown(e) {
@@ -1039,6 +1248,8 @@
         if (Object.keys(pts).length > peak) peak = Object.keys(pts).length;
         lastXY = Math.round(p.x) + ',' + Math.round(p.y);
         dirty = true;
+        lastMove = performance.now();
+        ensureLoop();
         syncHud();
         try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
         if (Object.keys(pts).length >= 2) {
@@ -1057,8 +1268,9 @@
         recPt.trail.push({ x: p.x, y: p.y });
         if (recPt.trail.length > 50) recPt.trail.shift();
         lastXY = Math.round(p.x) + ',' + Math.round(p.y);
-        vLast.textContent = lastXY;
-        moves.push(performance.now());
+        var now = performance.now();
+        lastMove = now;
+        moves.push(now);
         if (moves.length > 600) moves.shift();
         dirty = true;
       }
@@ -1067,22 +1279,41 @@
         if (pts[e.pointerId]) {
           delete pts[e.pointerId];
           dirty = true;
+          lastMove = performance.now();
           syncHud();
           markPass();
         }
       }
 
-      function draw() {
-        raf = requestAnimationFrame(draw);
+      function tick() {
+        raf = requestAnimationFrame(tick);
         var now = performance.now();
         var keep = [];
         for (var i = 0; i < moves.length; i++) if (now - moves[i] < 1000) keep.push(moves[i]);
         moves = keep;
         hzVal = keep.length;
-        vHz.textContent = String(hzVal);
-        if (!dirty) return;
-        dirty = false;
 
+        // 数值文本 150ms 节流；画布事件驱动 + 40ms 上限
+        if (now - lastHud > 150) {
+          lastHud = now;
+          setTxt(vHz, hzVal);
+          setTxt(vLast, lastXY);
+        }
+        if (dirty && now - lastPaint > 40) {
+          lastPaint = now;
+          dirty = false;
+          paintPad();
+        }
+        // 空闲自停：无触点且 1.2s 无报点 → 收尾后停掉 rAF，零后台空转
+        if (!Object.keys(pts).length && now - lastMove > 1200) {
+          hzVal = 0;
+          setTxt(vHz, '0');
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      }
+
+      function paintPad() {
         var g = ctx2d(cv);
         var c = g.c, w = g.w, h = g.h;
         if (w < 2 || h < 2) return;
@@ -1151,6 +1382,9 @@
         peak = 0;
         lastXY = '—';
         dirty = true;
+        lastMove = 0;
+        hzVal = 0;
+        ensureLoop();
         syncHud();
         setStatus('touch', 'idle', '已清空');
         log('touch', '清空画板', 'info');
@@ -1168,7 +1402,11 @@
         inp.addEventListener('input', onInput);
         inp.addEventListener('compositionend', onComp);
         syncHud();
-        raf = requestAnimationFrame(draw);
+        lastHud = 0;
+        lastPaint = 0;
+        lastMove = 0;
+        dirty = true;
+        ensureLoop();
       };
       self._stop = function () {
         cv.removeEventListener('pointerdown', onDown);
@@ -1182,8 +1420,13 @@
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
         pts = {};
         moves = [];
+        hzVal = 0;
+        lastMove = 0;
+        lastHud = 0;
+        lastPaint = 0;
         dirty = true;
         syncHud();
+        setTxt(vHz, '0');
       };
     },
 
@@ -1208,7 +1451,8 @@
       var running = false, raf = 0, samples = [];
       var ax = 0, ay = 0, az = 0, ga = 0, gb = 0, gg = 0;
       var oa = 0, ob = 0, og = 0, orientSeen = false;
-      var cnt = 0, hz = 0, hzT = 0, lastDraw = 0, noData = 0, got = false;
+      var cnt = 0, hz = 0, hzT = 0, noData = 0, got = false;
+      var hudDirty = false, lastHud = 0, lastChart = 0, capsOff = null, capsLogged = false;
 
       var root = el('div', 'hw');
       add(root, el('div', 'hw-drv', '传感器 · M1 Motion HID'));
@@ -1310,19 +1554,15 @@
         var a = ev.acceleration || ev.accelerationIncludingGravity;
         if (a && (a.x != null || a.y != null || a.z != null)) {
           ax = num(a.x); ay = num(a.y); az = num(a.z);
-          vAx.textContent = ax.toFixed(2);
-          vAy.textContent = ay.toFixed(2);
-          vAz.textContent = az.toFixed(2);
           samples.push({ x: ax, y: ay, z: az });
           if (samples.length > 240) samples.shift();
+          hudDirty = true;
         }
 
         var r = ev.rotationRate;
         if (r) {
           ga = num(r.alpha); gb = num(r.beta); gg = num(r.gamma);
-          vGa.textContent = ga.toFixed(1);
-          vGb.textContent = gb.toFixed(1);
-          vGg.textContent = gg.toFixed(1);
+          hudDirty = true;
         }
       }
 
@@ -1333,7 +1573,7 @@
         if (typeof ev.gamma === 'number') og = ev.gamma;
         if (typeof ev.beta === 'number' || typeof ev.gamma === 'number') {
           orientSeen = true;
-          vAtt.textContent = ob.toFixed(0) + '°/' + og.toFixed(0) + '°';
+          hudDirty = true;
         }
       }
 
@@ -1345,14 +1585,29 @@
           hz = cnt / Math.max(0.2, sec);
           cnt = 0;
           hzT = now;
-          vHz.textContent = hz.toFixed(0);
           var ang = screenAngle();
-          vScr.textContent = ang + '°';
+          setTxt(vHz, hz.toFixed(0));
+          setTxt(vScr, ang + '°');
           if (running && got) {
             setStatus('sensors', 'pass', hz.toFixed(0) + ' Hz · ' + ang + '°');
           }
         }
-        if (now - lastDraw > 60) { lastDraw = now; drawChart(); }
+        // HUD 150ms 节流；折线 100ms 上限：传感器 100Hz 事件不再直接打 DOM
+        if (hudDirty && now - lastHud > 150) {
+          lastHud = now;
+          hudDirty = false;
+          setTxt(vAx, ax.toFixed(2));
+          setTxt(vAy, ay.toFixed(2));
+          setTxt(vAz, az.toFixed(2));
+          setTxt(vGa, ga.toFixed(1));
+          setTxt(vGb, gb.toFixed(1));
+          setTxt(vGg, gg.toFixed(1));
+          if (orientSeen) setTxt(vAtt, ob.toFixed(0) + '°/' + og.toFixed(0) + '°');
+        }
+        if (now - lastChart > 100 && samples.length) {
+          lastChart = now;
+          drawChart();
+        }
       }
 
       function start() {
@@ -1397,8 +1652,11 @@
           orientSeen = false;
           cnt = 0;
           hzT = performance.now();
-          lastDraw = 0;
+          lastChart = 0;
+          lastHud = 0;
+          hudDirty = true;
           raf = requestAnimationFrame(loop);
+          drawChart();
           vScr.textContent = screenAngle() + '°';
           setStatus('sensors', 'running', '等待数据…');
           log('sensors', '监听 devicemotion / deviceorientation', 'info');
@@ -1429,11 +1687,27 @@
       startBtn.onclick = start;
       stopBtn.onclick = stop;
 
+      function applyCaps(info) {
+        if (!info || capsLogged) return;
+        if (info.motion === false) {
+          capsLogged = true;
+          note('能力矩阵: 无运动传感器');
+          log('sensors', '能力矩阵 · 无运动传感器', 'warn');
+        } else if (info.motion === true) {
+          capsLogged = true;
+          log('sensors', '能力矩阵 · 运动传感器可用', 'info');
+        }
+      }
+
       self._start = function () {
-        vScr.textContent = screenAngle() + '°';
+        setTxt(vScr, screenAngle() + '°');
+        if (!capsOff) capsOff = watchCaps(applyCaps);
         log('sensors', '就绪 · 可开启传感器', 'info');
       };
-      self._stop = stop;
+      self._stop = function () {
+        stop();
+        if (capsOff) { try { capsOff(); } catch (e) { /* 忽略 */ } capsOff = null; }
+      };
     },
 
     onShow: function () { if (this._start) this._start(); },

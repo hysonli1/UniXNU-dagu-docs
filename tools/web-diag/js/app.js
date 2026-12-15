@@ -256,12 +256,14 @@
       S.tele = t;
       paintTelemetry(t);
       emitTelemetry(t);
+      setServerOnline(true);
       var dot = $('#teleDot');
       if (dot) dot.className = 'dot ' + (t && t.connected ? 'ok live' : 'bad');
     } catch (err) {
       S.tele = null;
       paintTelemetry(null);
       emitTelemetry(null);
+      setServerOnline(false);
       var d2 = $('#teleDot');
       if (d2) d2.className = 'dot bad';
     }
@@ -281,6 +283,7 @@
   function buildTelemetry() {
     var grid = $('#teleGrid');
     if (!grid) return;
+    paintCache = Object.create(null);
     grid.innerHTML = TELE_CELLS.map(function (c) {
       return '<div class="tcell" data-tc="' + c.id + '">' +
         '<div class="t-top"><span class="t-label">' + esc(c.label) +
@@ -292,19 +295,28 @@
     }).join('');
   }
 
+  /* dirty-check: only touch the DOM when a value actually changed */
+  var paintCache = Object.create(null);
+
+  function put(key, val, apply) {
+    if (paintCache[key] === val) return;
+    paintCache[key] = val;
+    apply(val);
+  }
+
   function cell(key, val, unit, meta, percent, tagText, tagCls) {
     var v = $('[data-v="' + key + '"]');
     var u = $('[data-u="' + key + '"]');
     var m = $('[data-m="' + key + '"]');
     var bar = $('[data-p="' + key + '"]');
     var tag = $('[data-tag="' + key + '"]');
-    if (v) v.textContent = val;
-    if (u) u.textContent = unit || '';
-    if (m) m.textContent = meta == null ? '' : meta;
-    if (bar) bar.style.width = pct(percent) + '%';
+    if (v) put(key + '.v', String(val), function (x) { v.textContent = x; });
+    if (u) put(key + '.u', unit || '', function (x) { u.textContent = x; });
+    if (m) put(key + '.m', meta == null ? '' : String(meta), function (x) { m.textContent = x; });
+    if (bar) put(key + '.w', pct(percent), function (x) { bar.style.width = x + '%'; });
     if (tag && tagText != null) {
-      tag.textContent = tagText;
-      tag.className = 't-tag' + (tagCls ? ' ' + tagCls : '');
+      put(key + '.t', String(tagText), function (x) { tag.textContent = x; });
+      put(key + '.tc', 't-tag' + (tagCls ? ' ' + tagCls : ''), function (x) { tag.className = x; });
     }
   }
 
@@ -318,6 +330,9 @@
     var tp = $('#tDot');
     var tm = $('#tMsg');
     $$('.tcell').forEach(function (c) { c.classList.remove('dim-2'); });
+    var dpuCell = $('[data-tc="dpu"]');
+    if (dpuCell) dpuCell.classList.remove('low');
+    if (tm) tm.classList.remove('low');
 
     if (!t || !t.connected) {
       if (tp) tp.className = 'dot bad';
@@ -361,8 +376,12 @@
 
     var d = t.disp || {};
     var mem = t.mem || {};
+    /* low free memory = Jetsam risk, flag it early but subtly */
+    var lowMem = mem.free_mb != null && mem.free_mb < 400;
+    if (dpuCell) dpuCell.classList.toggle('low', lowMem);
+    if (tm) tm.classList.toggle('low', lowMem);
     cell('dpu', n(d.hz), 'Hz', 'Free ' + n(mem.free_mb) + ' · Wire ' + n(mem.wire_mb) + ' MB',
-      d.bl_pct, '背光 ' + n(d.bl_pct) + '%');
+      d.bl_pct, lowMem ? '低内存' : '背光 ' + n(d.bl_pct) + '%');
 
     var pw = t.power || {};
     var tc = pw.temp_c;
@@ -371,18 +390,28 @@
       tc == null ? 0 : ((tc - 15) / 40) * 100, pw.zone || '--');
   }
 
+  function stopTeleTimer() {
+    if (S.teleTimer) { clearInterval(S.teleTimer); S.teleTimer = 0; }
+  }
+
+  function startTeleTimer() {
+    stopTeleTimer();
+    S.teleTimer = setInterval(pollTelemetry, 2000);
+  }
+
   function setTelemetry(on) {
     S.teleOn = !!on;
     var btn = $('#btnTele');
     if (btn) btn.classList.toggle('on', S.teleOn);
-    if (S.teleTimer) { clearInterval(S.teleTimer); S.teleTimer = 0; }
     if (S.teleOn) {
       pollTelemetry();
-      S.teleTimer = setInterval(pollTelemetry, 2000);
+      if (!document.hidden) startTeleTimer();
     } else {
+      stopTeleTimer();
       var dot = $('#teleDot');
       if (dot) dot.className = 'dot';
     }
+    syncHeartbeat();
     log('app', '遥测 ' + (S.teleOn ? '开' : '关'), 'info');
   }
 
@@ -622,14 +651,21 @@
     });
   }
 
+  var glCache = null;
+
+  /* one WebGL context for the whole app: baseline + caps + modules share it */
   function glInfo() {
+    if (glCache) return glCache;
     try {
       var c = document.createElement('canvas');
       var gl2 = c.getContext('webgl2');
       var gl = gl2 || c.getContext('webgl') || c.getContext('experimental-webgl');
-      if (!gl) return { ok: false, api: '无 WebGL', renderer: '', vendor: '', version: '' };
+      if (!gl) {
+        glCache = { ok: false, api: '无 WebGL', renderer: '', vendor: '', version: '' };
+        return glCache;
+      }
       var dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      return {
+      glCache = {
         ok: true,
         api: gl2 ? 'WebGL2' : 'WebGL1',
         renderer: dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER)),
@@ -637,8 +673,10 @@
         version: String(gl.getParameter(gl.VERSION)),
         maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE)
       };
+      return glCache;
     } catch (e) {
-      return { ok: false, api: '异常', renderer: String(e && e.message || e), vendor: '', version: '' };
+      glCache = { ok: false, api: '异常', renderer: String(e && e.message || e), vendor: '', version: '' };
+      return glCache;
     }
   }
 
@@ -688,15 +726,74 @@
     return S.codecPromise;
   }
 
+  var audioCache = null;
+
   function probeAudio() {
+    if (audioCache) return audioCache;
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return { ok: false, sr: null };
+    if (!AC) {
+      audioCache = { ok: false, sr: null };
+      return audioCache;
+    }
     try {
       var ac = new AC();
       var sr = ac.sampleRate;
       if (ac.close) ac.close();
-      return { ok: true, sr: sr };
-    } catch (e) { return { ok: true, sr: null }; }
+      audioCache = { ok: true, sr: sr };
+    } catch (e) {
+      audioCache = { ok: true, sr: null };
+    }
+    return audioCache;
+  }
+
+  /* --------------------------------------------- capabilities (Layer 0) */
+  var capSubs = [];
+  var capPromise = null;
+
+  function codecMap(rows) {
+    var map = {};
+    (rows || []).forEach(function (r) {
+      map[r.name] = { codec: r.codec, dec: r.dec, enc: r.enc };
+    });
+    return map;
+  }
+
+  function emitCapabilities(d) {
+    capSubs.slice().forEach(function (fn) {
+      try { fn(d); } catch (e) { log('app', '能力回调异常 ' + (e && e.message || e), 'error'); }
+    });
+  }
+
+  /* single-flight: baseline, caps page and modules all share one probe */
+  function capabilities() {
+    if (!capPromise) {
+      capPromise = probeAll().then(function (d) {
+        S.caps = d;
+        emitCapabilities(d);
+        return d;
+      }).catch(function (err) {
+        capPromise = null;
+        throw err;
+      });
+    }
+    return capPromise;
+  }
+
+  function getCapabilities() { return S.caps || null; }
+
+  function onCapabilities(fn) {
+    if (typeof fn !== 'function') return function () {};
+    capSubs.push(fn);
+    var cur = getCapabilities();
+    if (cur) {
+      Promise.resolve().then(function () {
+        try { fn(cur); } catch (e) { /* subscriber bug, ignore */ }
+      });
+    }
+    return function () {
+      var i = capSubs.indexOf(fn);
+      if (i >= 0) capSubs.splice(i, 1);
+    };
   }
 
   function netInfo() {
@@ -720,21 +817,20 @@
     if (iov) iov.textContent = au.sr ? (au.sr / 1000) + ' kHz' : (au.ok ? 'Audio' : '无声');
     if (iom) iom.textContent = netInfo();
 
-    var rafP = measureRaf();
+    try {
+      var d = await capabilities();          /* shared single-flight probe */
+      var dec = d.codecs.filter(function (r) { return r.dec === true; }).length;
+      var enc = d.codecs.filter(function (r) { return r.enc === true; }).length;
+      var cv = $('#b-codec'); var cm = $('#b-codec-m');
+      if (cv) cv.textContent = d.wc ? dec + '/4 解' : 'WebCodecs ✕';
+      if (cm) cm.textContent = d.wc ? ('解 ' + dec + '/4 · 编 ' + enc + '/4') : '需 HTTPS';
+      var sm = $('#b-screen-m');
+      if (sm) sm.textContent = d.rafHz == null ? 'rAF --' : 'rAF ' + d.rafHz + ' Hz';
+    } catch (e) {
+      log('app', '能力探测失败 ' + (e && e.message || e), 'error');
+    }
 
-    var rows = await codecRows();
-    var dec = rows.filter(function (r) { return r.dec === true; }).length;
-    var enc = rows.filter(function (r) { return r.enc === true; }).length;
-    var hasWC = !!(window.VideoDecoder || window.VideoEncoder);
-    var cv = $('#b-codec'); var cm = $('#b-codec-m');
-    if (cv) cv.textContent = hasWC ? dec + '/4 解' : 'WebCodecs ✕';
-    if (cm) cm.textContent = hasWC ? ('解 ' + dec + '/4 · 编 ' + enc + '/4') : '需 HTTPS';
-
-    var raf = await rafP;
-    var sm = $('#b-screen-m');
-    if (sm) sm.textContent = raf == null ? 'rAF --' : 'rAF ' + raf + ' Hz';
-
-    renderCards();   // refresh any status summaries
+    renderCards();   /* refresh any status summaries */
   }
 
   /* --------------------------------------------------------------- caps */
@@ -776,23 +872,31 @@
       cpu: navigator.hardwareConcurrency || null
     };
     var gl = glInfo();
-    var codecs = await probeCodecs();
+    var rafP = measureRaf();
+    var codecs = await codecRows();
     var mr = null;
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported) {
       mr = MR_TYPES.map(function (t) { return { type: t, ok: MediaRecorder.isTypeSupported(t) }; });
     }
     var audio = probeAudio();
+    var rafHz = await rafP;
+    var wc = !!(window.VideoDecoder || window.VideoEncoder);
     return {
       env: env,
+      webgl: gl,
       gl: gl,
       codecs: codecs,
+      webcodecs: codecMap(codecs),
       mr: mr,
+      mediaRecorder: mr,
       audio: audio,
       gum: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
       motion: ('DeviceMotionEvent' in window) || ('DeviceOrientationEvent' in window),
       webgpu: !!navigator.gpu,
       offscreen: typeof OffscreenCanvas !== 'undefined',
-      wc: !!(window.VideoDecoder || window.VideoEncoder)
+      wc: wc,
+      rafHz: rafHz,
+      probedAt: Date.now()
     };
   }
 
@@ -850,8 +954,7 @@
     card: true,
     mount: function (root) {
       root.innerHTML = '<div class="cap-sec"><h3>探测中</h3><p class="dim">WebCodecs · WebGL · MediaRecorder</p></div>';
-      probeAll().then(function (d) {
-        S.caps = d;
+      capabilities().then(function (d) {
         renderCaps(root, d);
         var dec = d.codecs.filter(function (c) { return c.dec === true; }).length;
         var enc = d.codecs.filter(function (c) { return c.enc === true; }).length;
@@ -940,16 +1043,28 @@
     ]);
   }
 
-  function bindServer() {
+  var pingTimer = 0;
+
+  function setServerOnline(ok) {
     var dot = $('#srvDot');
     var txt = $('#srvTxt');
-    jsonGet('/api/ping').then(function (r) {
-      if (dot) dot.className = 'dot ' + (r && r.ok ? 'ok' : 'bad');
-      if (txt) txt.textContent = r && r.ok ? '服务' : '离线';
-    }).catch(function () {
-      if (dot) dot.className = 'dot bad';
-      if (txt) txt.textContent = '离线';
-    });
+    if (dot) dot.className = 'dot ' + (ok ? 'ok' : 'bad');
+    if (txt) txt.textContent = ok ? '服务' : '离线';
+  }
+
+  async function pingServer() {
+    try {
+      var r = await jsonGet('/api/ping');
+      setServerOnline(!!(r && r.ok));
+    } catch (e) {
+      setServerOnline(false);
+    }
+  }
+
+  /* telemetry already proves the server is alive: only ping while it is off */
+  function syncHeartbeat() {
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = 0; }
+    if (!S.teleOn) pingTimer = setInterval(pingServer, 10000);
   }
 
   function init() {
@@ -970,13 +1085,18 @@
     paintTelemetry(null);
 
     setTelemetry(true);
-    bindServer();
-    setInterval(bindServer, 5000);
 
     window.addEventListener('hashchange', onHash);
     window.addEventListener('pagehide', flushPost);
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && S.teleOn) pollTelemetry();
+      if (document.hidden) {
+        stopTeleTimer();
+        if (S.current && S.byId[S.current]) hook(S.current, 'onHide');
+        flushPost();
+      } else {
+        if (S.teleOn) { pollTelemetry(); startTeleTimer(); }
+        if (S.current && S.byId[S.current]) hook(S.current, 'onShow');
+      }
     });
 
     show((location.hash || '').slice(1) || 'home');
@@ -993,6 +1113,8 @@
     navigate: navigate,
     getTelemetry: getTelemetry,
     onTelemetry: onTelemetry,
+    getCapabilities: getCapabilities,
+    onCapabilities: onCapabilities,
     init: init,
     /* documented extras */
     toast: toast,

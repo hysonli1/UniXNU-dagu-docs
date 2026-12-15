@@ -197,6 +197,13 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .t-bar.o > span { background: var(--orange); }
 .t-bar.r > span { background: var(--red); }
 
+/* low free memory (Jetsam risk) */
+.tcell.low { border-color: rgba(255, 159, 10, .5); background: rgba(255, 159, 10, .06); }
+.tcell.low .t-val b { color: var(--orange); }
+.tcell.low .t-tag { color: var(--orange); border-color: rgba(255, 159, 10, .45); }
+.tcell.low .t-bar > span { background: var(--orange); }
+#tMsg.low { color: var(--orange); }
+
 /* --------------------------------------------------------- module cards */
 .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .card {

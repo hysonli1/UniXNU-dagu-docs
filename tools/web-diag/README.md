@@ -35,10 +35,17 @@ python3 server.py --port 8765 --cdc /dev/cu.usbmodemDAGUDBG011
 | `/api/ping` | `{"ok":true,"ts":ms}` |
 | `/api/speed/down?mb=16` | 流式下发 1..64 MiB，256 KiB 块，Content-Length 精确 |
 | `POST /api/speed/up` | 丢弃 Content-Length 字节，返回 `{"bytes":N,"ms":elapsed}` |
-| `/api/telemetry` | USB CDC 遥测，线程锁 + 1.2s 缓存；设备不在时 `{"connected":false}` |
+| `/api/telemetry` | 直接返回内存快照（**~1–2ms**）；采集在后台线程；设备不在时 `{"connected":false}` |
 
-遥测依次发 `cpu.freq` / `stats` / `video.status` / `video.opp` / `chg.status`（每条 ≤0.35s，命中响应即提前返回），
-解析 CPU 三簇 / GPU / VPU / DPU / RAM / 充电，`?force=1` 可绕过缓存。
+**分层采集（`TelemetryPoller`，独立 daemon 线程）**
+
+| 层 | 周期 | 命令 | 内容 |
+|---|---|---|---|
+| 快 | 1.5s | `stats` + `video.status`（`video.opp` 空闲时半频） | 三簇实时 MHz、GPU、DPU、RAM、VPU 会话/帧 |
+| 慢 | 首次 + 每 10s | `cpu.freq` + `chg.status` | 各簇 min/max 与 mode、板温/充电档 |
+
+HTTP 线程**从不碰串口**：只读快照（首次冷启动最多等 1.2s）。15s 无前端访问 → 后台自动停发串口命令（零串口负载），
+新请求立即唤醒。输出 schema 不变，另加 `stale_ms` 表示快照年龄；`?force=1` 已无必要（保留兼容）。
 
 `vpu` 含实时频点（来自 `[vid] opp=N` 实测档位，读不到时回落 `null`）：
 
@@ -78,12 +85,22 @@ DaguLab.navigate('encode');
 DaguLab.getTelemetry();   // 最新 /api/telemetry 对象
 var off = DaguLab.onTelemetry(function (t) { /* 每次刷新回调；t=null 表示断开 */ });
 off();                    // 取消订阅
+DaguLab.getCapabilities();  // 统一能力底座（未就绪返回 null）
+DaguLab.onCapabilities(function (caps) { /* 探测完成回调；已完成则微任务补推 */ });
 DaguLab.toast('已复制');   // 附加工具
 DaguLab.openSheet(title, html, [{label, fn, pri, close}]);
 ```
 
 已注册路由：`#home` `#caps` `#decode` `#encode` `#gpu` `#audio` `#touch` `#sensors` `#wifi`。
 未知 hash 回落 `#home`；`caps` 内置在 `app.js`（WebGL2 / WebCodecs / MediaRecorder / 能力表）。
+
+能力底座 `capabilities`（全局只探测一次，single-flight）字段：
+`env` `webgl`(=gl) `codecs[]` `webcodecs{名称:{codec,dec,enc}}` `mediaRecorder[]`(=mr)
+`audio` `gum` `motion` `webgpu` `offscreen` `wc` `rafHz` `probedAt`。
+
+**前端零空转**：遥测开启时用 `/api/telemetry` 成败驱动顶栏在线点（不再轮询 `/api/ping`，仅关闭遥测时 10s 一次）；
+页面切后台自动停轮询并给当前模块 `onHide()`，回前台恢复并 `onShow()`；遥测单元格按 key 脏检查（值不变不写 DOM）；
+`mem.free_mb < 400` 时内存格与面板标题转橙提示（Jetsam 预警）。
 
 ## 状态与日志
 

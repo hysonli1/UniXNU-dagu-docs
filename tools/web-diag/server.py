@@ -14,7 +14,7 @@ Routes
   /api/ping                {"ok":true,"ts":ms}
   /api/speed/down?mb=16    stream N MiB
   POST /api/speed/up       drain N bytes, report elapsed
-  /api/telemetry           200 JSON, USB CDC cache 1.2s (cpu.freq/stats/video.status/video.opp/chg.status)
+  /api/telemetry           200 JSON from in-memory snapshot (<2ms); background layered CDC poller
 """
 import argparse
 import json
@@ -31,7 +31,10 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MEDIA_EXT = ('.mp4', '.mov', '.webm')
 CHUNK = 256 * 1024
-TELE_TTL = 1.2
+FAST_PERIOD = 1.5      # fast layer cadence (stats + video.status + video.opp)
+SLOW_PERIOD = 10.0     # slow layer cadence (cpu.freq + chg.status)
+IDLE_AFTER = 15.0      # pause serial traffic when no HTTP access for this long
+COLD_WAIT = 1.2        # first-request wait for the very first snapshot
 MIME = {
     '.html': 'text/html; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
@@ -358,40 +361,150 @@ def parse_telemetry(text):
 # --------------------------------------------------------------------------
 CFG = {}
 CDC = Cdc('/dev/nowhere')
-TELE_LOCK = threading.Lock()
-TELE_CACHE = {'ts': 0.0, 'data': None}
+POLLER = None
 LOG_LOCK = threading.Lock()
 
 
-def get_telemetry(force=False):
-    now = time.time()
-    with TELE_LOCK:
-        cached = TELE_CACHE['data']
-        if cached is not None and not force and now - TELE_CACHE['ts'] < TELE_TTL:
-            return cached
-        try:
-            CDC.ensure()
-            CDC.drain()
-            buf = bytearray()
-            for name, sig in (('cpu.freq', b'prime P:'),
-                              ('stats', b'STATS v='),
-                              ('video.status', b'zc enabled='),
-                              ('video.opp', b'outctrl='),
-                              ('chg.status', b'target icl=')):
-                try:
-                    buf += CDC.cmd(name, sig, 0.35)
-                except OSError:
+class TelemetryPoller(threading.Thread):
+    """Layer-0 collector: serial I/O lives here, never on an HTTP thread.
+
+    fast layer (1.5s): stats + video.status (+ video.opp, every other round
+    while the VPU is idle) — carries live per-cluster MHz, GPU, DPU, RAM.
+    slow layer (10s): cpu.freq (cluster min/max + mode) and chg.status.
+    No HTTP access for 15s -> the loop idles and stops talking to the port.
+    """
+
+    def __init__(self, cdc):
+        super().__init__(name='telemetry-poller', daemon=True)
+        self.cdc = cdc
+        self.lock = threading.Lock()
+        self.snap = None
+        self.snap_at = 0.0
+        # boot counts as an access: warm up once, then idle if nobody watches
+        self.last_hit = time.time()
+        self.wake = threading.Event()
+        self.halt = threading.Event()
+        self.round = 0
+        self.fast_text = ''
+        self.slow_text = ''
+        self.slow_at = 0.0
+
+    # -- HTTP side: sub-ms, no serial access ------------------------------
+    def snapshot(self):
+        self.last_hit = time.time()
+        self.wake.set()
+        with self.lock:
+            snap = self.snap
+            at = self.snap_at
+        if snap is None:
+            return None
+        out = dict(snap)
+        out['stale_ms'] = int(max(0.0, time.time() - at) * 1000)
+        return out
+
+    # -- collector -------------------------------------------------------
+    def run(self):
+        while not self.halt.is_set():
+            if self.last_hit and (time.time() - self.last_hit) > IDLE_AFTER:
+                self.wake.wait(1.0)
+                self.wake.clear()
+                continue
+            t0 = time.time()
+            try:
+                self.poll_once()
+            except (OSError, termios.error) as exc:
+                self.cdc.close()
+                self.publish_failure('cdc-unavailable', exc)
+            except Exception as exc:                                # noqa: BLE001
+                self.publish_failure('poller-error', exc)
+            target = t0 + FAST_PERIOD
+            while not self.halt.is_set():
+                remain = target - time.time()
+                if remain <= 0:
                     break
-            data = parse_telemetry(buf.decode('utf-8', 'replace'))
-        except (OSError, termios.error) as exc:
-            data = {'connected': False, 'ts': int(time.time()),
-                    'reason': 'cdc-unavailable', 'detail': str(exc)}
-        except Exception as exc:                                   # noqa: BLE001
-            data = {'connected': False, 'ts': int(time.time()),
-                    'reason': 'parse-error', 'detail': str(exc)}
-        TELE_CACHE['ts'] = time.time()
-        TELE_CACHE['data'] = data
-        return data
+                self.halt.wait(min(remain, 0.25))
+
+    def poll_once(self):
+        self.cdc.ensure()
+        self.cdc.drain()
+        self.round += 1
+
+        fast = bytearray()
+        fast += self.cmd('stats', b'STATS v=')
+        fast += self.cmd('video.status', b'zc enabled=')
+        # video.opp is the expensive one: half rate while no session is running
+        if self.vpu_busy() or self.round <= 2 or self.round % 2 == 0:
+            fast += self.cmd('video.opp', b'outctrl=')
+        self.fast_text = fast.decode('utf-8', 'replace')
+
+        if not self.slow_text or (time.time() - self.slow_at) >= SLOW_PERIOD:
+            slow = bytearray()
+            slow += self.cmd('cpu.freq', b'prime P:')
+            slow += self.cmd('chg.status', b'target icl=')
+            self.slow_text = slow.decode('utf-8', 'replace')
+            self.slow_at = time.time()
+
+        data = parse_telemetry(self.slow_text + '\n' + self.fast_text)
+        self.override_cpu_mhz(data)
+        self.publish(data)
+
+    def cmd(self, name, sig):
+        try:
+            return self.cdc.cmd(name, sig, 0.35)
+        except OSError:
+            self.cdc.close()
+            self.cdc.ensure()
+            return self.cdc.cmd(name, sig, 0.35)
+
+    def vpu_busy(self):
+        with self.lock:
+            snap = self.snap
+        active = ((snap or {}).get('vpu') or {}).get('active') or ''
+        m = re.match(r'(\d+)/\d+$', active)
+        return bool(m and int(m.group(1)) > 0)
+
+    def override_cpu_mhz(self, data):
+        """stats carries live cpu0/1/2 MHz; cpu.freq only gives min/max."""
+        m = re.search(r'STATS v=[^\n]*', self.fast_text or '')
+        if not m:
+            return
+        line = m.group(0)
+        vals = [_int(line, 'cpu0'), _int(line, 'cpu1'), _int(line, 'cpu2')]
+        for i, cluster in enumerate(data.get('cpu') or []):
+            if i < len(vals) and vals[i] is not None:
+                cluster['mhz'] = vals[i]
+
+    def publish(self, data):
+        data['stale_ms'] = 0
+        with self.lock:
+            self.snap = data
+            self.snap_at = time.time()
+
+    def publish_failure(self, reason, exc):
+        now = time.time()
+        with self.lock:
+            base = dict(self.snap) if self.snap else {}
+        base.update({'connected': False, 'ts': int(now),
+                     'reason': reason, 'detail': str(exc), 'stale_ms': 0})
+        with self.lock:
+            self.snap = base
+            self.snap_at = now
+
+
+def get_telemetry(force=False):
+    """Return the latest snapshot; only a cold first request may block."""
+    if POLLER is None:
+        return {'connected': False, 'ts': int(time.time()), 'reason': 'poller-down'}
+    snap = POLLER.snapshot()
+    if snap is not None:
+        return snap
+    deadline = time.time() + COLD_WAIT
+    while time.time() < deadline:
+        time.sleep(0.04)
+        snap = POLLER.snapshot()
+        if snap is not None:
+            return snap
+    return {'connected': False, 'ts': int(time.time()), 'reason': 'warming'}
 
 
 def append_log(ip, body):
@@ -694,8 +807,10 @@ def main():
 
     CFG.update(videos=os.path.abspath(args.videos), cdc=args.cdc,
                log_file=args.log_file)
-    global CDC
+    global CDC, POLLER
     CDC = Cdc(args.cdc)
+    POLLER = TelemetryPoller(CDC)
+    POLLER.start()
 
     log_dir = os.path.dirname(args.log_file)
     if log_dir:
@@ -719,6 +834,8 @@ def main():
     except KeyboardInterrupt:
         print('\nbye', flush=True)
     finally:
+        if POLLER is not None:
+            POLLER.halt.set()
         CDC.close()
         httpd.server_close()
 
