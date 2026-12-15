@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="dagu Lab">
+<meta name="theme-color" content="#0c0e12">
+<meta name="color-scheme" content="dark">
+<title>dagu Hardware Lab</title>
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">◈</span>
+      <div>
+        <b>dagu Lab</b>
+        <i>Hardware Bench</i>
+      </div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">Phase 1 · chk</div>
+  </aside>
+
+  <div class="main">
+    <header class="header">
+      <div class="h-left">
+        <h1>dagu Hardware Lab</h1>
+        <span class="badge" id="screenBadge">--×-- @--</span>
+        <span class="srv"><i class="dot" id="srvDot"></i><span id="srvTxt">服务端</span></span>
+      </div>
+      <div class="h-right">
+        <button type="button" class="btn ghost" id="btnSmoke">🚀 一键冒烟<span class="p2">P2</span></button>
+        <button type="button" class="btn ghost on" id="btnTele">📡 遥测<i class="dot ok live" id="teleDot"></i></button>
+        <button type="button" class="btn ghost" id="btnLogs">📋 导出日志</button>
+      </div>
+    </header>
+
+    <div class="views" id="views">
+
+      <section class="view active" id="view-home">
+        <div class="baseline" id="baseline">
+          <div class="bcard"><div class="b-k">屏幕 / rAF</div><div class="b-v" id="b-screen">--</div><div class="b-m" id="b-screen-m">--</div></div>
+          <div class="bcard"><div class="b-k">GPU</div><div class="b-v" id="b-gpu">--</div><div class="b-m" id="b-gpu-m">--</div></div>
+          <div class="bcard"><div class="b-k">编解码</div><div class="b-v" id="b-codec">--</div><div class="b-m" id="b-codec-m">--</div></div>
+          <div class="bcard"><div class="b-k">音频 / 网络</div><div class="b-v" id="b-io">--</div><div class="b-m" id="b-io-m">--</div></div>
+        </div>
+
+        <section class="panel">
+          <div class="sec-head">
+            <span class="sec-title">实时频点 &amp; 工况</span>
+            <span class="sec-meta"><i class="dot" id="tDot"></i><span id="tMsg">连接中</span></span>
+          </div>
+          <div class="tele-grid" id="teleGrid"></div>
+        </section>
+
+        <section class="panel">
+          <div class="sec-head">
+            <span class="sec-title">硬件模块</span>
+            <span class="sec-meta" id="modCount">0</span>
+          </div>
+          <div class="cards" id="cards"></div>
+        </section>
+      </section>
+
+    </div>
+
+    <footer class="logdrawer" id="logDrawer">
+      <div class="logbar">
+        <span class="logline" id="logLine">就绪</span>
+        <button type="button" class="btn ghost" id="btnLogToggle">展开(0)</button>
+        <button type="button" class="btn ghost" id="btnLogCopy">复制</button>
+        <button type="button" class="btn ghost" id="btnLogClear">清空</button>
+      </div>
+      <div class="loglist" id="logList"></div>
+    </footer>
+  </div>
+</div>
+
+<script src="/js/app.js"></script>
+<script src="/js/mod-video.js"></script>
+<script src="/js/mod-hardware.js"></script>
+</body>
+</html>

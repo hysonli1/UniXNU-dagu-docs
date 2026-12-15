@@ -1,0 +1,1772 @@
+/* Dagu Hardware Lab — 底层驱动测试模块
+ * 模块: gpu / audio / touch / sensors / wifi
+ * 依赖冻结接口: window.DaguLab.registerModule / log / setStatus
+ * 说明: 所有采样循环、音频、麦克风、事件监听均在 onHide() 中干净停止。
+ */
+(function () {
+  'use strict';
+
+  var STYLE_ID = 'hw-style';
+
+  /* ---------------- 共享工具 ---------------- */
+
+  function log(id, msg, level) {
+    try {
+      if (window.DaguLab && typeof window.DaguLab.log === 'function') {
+        window.DaguLab.log(id, msg, level || 'info');
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
+  function setStatus(id, state, summary) {
+    try {
+      if (window.DaguLab && typeof window.DaguLab.setStatus === 'function') {
+        window.DaguLab.setStatus(id, state, summary || '');
+      }
+    } catch (e) { /* 忽略 */ }
+  }
+
+  function el(tag, cls, txt) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (txt != null) n.textContent = txt;
+    return n;
+  }
+
+  function add(parent) {
+    for (var i = 1; i < arguments.length; i++) {
+      if (arguments[i]) parent.appendChild(arguments[i]);
+    }
+    return parent;
+  }
+
+  function mean(a) {
+    if (!a || !a.length) return 0;
+    var s = 0;
+    for (var i = 0; i < a.length; i++) s += a[i];
+    return s / a.length;
+  }
+
+  function p95(a) {
+    if (!a || !a.length) return 0;
+    var b = a.slice().sort(function (x, y) { return x - y; });
+    var idx = Math.ceil(b.length * 0.95) - 1;
+    if (idx < 0) idx = 0;
+    if (idx > b.length - 1) idx = b.length - 1;
+    return b[idx];
+  }
+
+  function maxOf(a) {
+    var m = 0;
+    for (var i = 0; i < a.length; i++) if (a[i] > m) m = a[i];
+    return m;
+  }
+
+  function num(v) {
+    return (typeof v === 'number' && isFinite(v)) ? v : 0;
+  }
+
+  /* 以 CSS 尺寸 + DPR 适配画布，返回逻辑坐标系 */
+  function ctx2d(cv) {
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var w = Math.round(cv.clientWidth);
+    var h = Math.round(cv.clientHeight);
+    if (w < 2) w = cv.parentElement ? Math.round(cv.parentElement.clientWidth) - 2 : 320;
+    if (w < 2) w = 320;
+    if (h < 2) h = 140;
+    var pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    var c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { c: c, w: w, h: h };
+  }
+
+  function css() {
+    if (document.getElementById(STYLE_ID)) return;
+    var s = document.createElement('style');
+    s.id = STYLE_ID;
+    s.textContent = [
+      '.hw{display:flex;flex-direction:column;gap:10px;padding:2px 0 14px;color:#e6eef7;font-family:system-ui,-apple-system,"PingFang SC",sans-serif}',
+      '.hw-drv{font-size:11px;letter-spacing:.08em;color:#74839a;text-transform:uppercase}',
+      '.hw-title{font-size:12px;font-weight:600;color:#8194ab;letter-spacing:.06em;padding-top:2px}',
+      '.hw-hint{font-size:11px;color:#66788f;line-height:1.5}',
+      '.hw-metric{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}',
+      '.hw-kv{background:#0d131b;border:1px solid #1e2937;border-radius:10px;padding:8px 10px;min-width:0}',
+      '.hw-kv b{display:block;font-size:10px;font-weight:600;color:#70839b;letter-spacing:.05em;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.hw-kv span{display:block;font-size:16px;font-weight:700;color:#eaf3ff;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+      '.hw-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}',
+      '.hw-btn{min-height:42px;min-width:42px;padding:0 14px;border-radius:10px;border:1px solid #2b3a4d;background:#18222e;color:#e9f1fb;font-size:13px;font-weight:600;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .12s,border-color .12s}',
+      '.hw-btn:active{background:#24344a;transform:translateY(1px)}',
+      '.hw-btn.on{background:#123b29;border-color:#31a06a;color:#b6ffd8}',
+      '.hw-btn.danger{background:#2a1618;border-color:#63303a;color:#ffd9de}',
+      '.hw-btn.pri{background:#123a5c;border-color:#2f7fb8;color:#d6efff}',
+      '.hw-btn:disabled{opacity:.45;pointer-events:none}',
+      '.hw-canvas{display:block;width:100%;background:#070b10;border:1px solid #1b2634;border-radius:10px}',
+      '.hw-pad{touch-action:none;overscroll-behavior:none}',
+      '.hw-input{width:100%;min-height:52px;padding:8px 14px;border-radius:10px;border:1px solid #2b3a4d;background:#0c1219;color:#f2f8ff;font-size:24px;font-weight:600;letter-spacing:.06em;outline:none}',
+      '.hw-input:focus{border-color:#3d8fd0;box-shadow:0 0 0 2px rgba(61,143,208,.22)}',
+      '.hw-tbl{width:100%;border-collapse:collapse;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}',
+      '.hw-tbl th{text-align:left;padding:3px 6px;color:#70839b;font-weight:600;border-bottom:1px solid #1e2937}',
+      '.hw-tbl td{text-align:left;padding:4px 6px;color:#c9d8ea;border-bottom:1px solid #151f2b;white-space:nowrap;overflow:hidden;max-width:92px;text-overflow:ellipsis}',
+      '.hw-bar{height:9px;border-radius:5px;background:#131d28;overflow:hidden;border:1px solid #1e2937}',
+      '.hw-bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#2f9e63,#7ee2a8);transition:width .08s linear}',
+      '.hw-cal{position:fixed;inset:0;z-index:2147483000;background:#000;cursor:pointer;touch-action:none}',
+      '.hw-cal-cv{display:block;position:absolute;inset:0;width:100%;height:100%}',
+      '.hw-cal-hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);font:12px ui-monospace,monospace;color:#fff;opacity:.5;pointer-events:none}',
+      '.hw-sl{flex:1;min-width:120px;height:42px;accent-color:#3d8fd0}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
+  /* 二次确认 DaguLab 就绪后注册，容错 app.js 的加载顺序 */
+  var MODULES = [];
+
+  /* =========================================================
+   * 1) GPU & 显示
+   * ========================================================= */
+  var gpu = {
+    id: 'gpu',
+    name: 'GPU & 显示',
+    icon: '🖥️',
+    driver: 'Adreno650 · DPU',
+    order: 4,
+
+    mount: function (box) {
+      css();
+      var self = this;
+
+      var raf = 0, lastT = 0, ivs = [], lastDraw = 0, lastMetric = 0, fpsVal = 0;
+      var gl2 = null, prog = null, vao = null, count = 256, glT0 = 0, fbo = null, marked = false;
+      var uT = null, uAspect = null, uRes = null;
+      var cal = null, calKey = null, glFailLogged = false;
+
+      var root = el('div', 'hw');
+      add(root, el('div', 'hw-drv', 'GPU & 显示 · Adreno650 · DPU'));
+
+      var grid = el('div', 'hw-metric');
+      function kv(label) {
+        var k = el('div', 'hw-kv');
+        add(k, el('b', null, label));
+        var v = el('span', null, '—');
+        add(k, v);
+        add(grid, k);
+        return v;
+      }
+      var vFps = kv('FPS'), vMean = kv('均值 ms'), vP95 = kv('P95 ms'), vJit = kv('抖动 ms');
+      add(root, grid);
+
+      var fcv = el('canvas', 'hw-canvas');
+      fcv.style.height = '140px';
+      add(root, fcv);
+      add(root, el('div', 'hw-hint', '帧间隔波形 · 参考 16.7ms(60Hz) / 8.3ms(120Hz)'));
+
+      var glHead = el('div', 'hw-row');
+      add(glHead, el('div', 'hw-title', 'WebGL2 压测'));
+      var levelBtns = {};
+      [['轻', 64], ['中', 256], ['重', 1024]].forEach(function (pair, i) {
+        var b = el('button', 'hw-btn' + (i === 1 ? ' on' : ''), pair[0]);
+        b.onclick = function () {
+          count = pair[1];
+          Object.keys(levelBtns).forEach(function (k) { levelBtns[k].classList.toggle('on', +k === pair[1]); });
+          log('gpu', '压力档位 ' + pair[0] + ' · ' + pair[1] + ' 实例', 'info');
+        };
+        levelBtns[pair[1]] = b;
+        add(glHead, b);
+      });
+      add(root, glHead);
+
+      var glcv = el('canvas', 'hw-canvas');
+      glcv.style.height = '240px';
+      add(root, glcv);
+
+      var vrow = el('div', 'hw-row');
+      var vbtn = el('button', 'hw-btn', '验色 readPixels');
+      var glInfo = el('span', 'hw-hint', '');
+      add(vrow, vbtn, glInfo);
+      add(root, vrow);
+
+      add(root, el('div', 'hw-title', '显示校准'));
+      var calRow = el('div', 'hw-row');
+      [['彩条', 'bars'], ['红', 'red'], ['绿', 'green'], ['蓝', 'blue'], ['白', 'white'], ['黑', 'black'], ['灰阶', 'gray'], ['棋盘格', 'checker']].forEach(function (pair) {
+        var b = el('button', 'hw-btn', pair[0]);
+        b.onclick = function () { openCal(pair[1]); };
+        add(calRow, b);
+      });
+      add(root, calRow);
+      add(box, root);
+
+      /* ---- WebGL2 ---- */
+
+      function shader(type, src) {
+        var s = gl2.createShader(type);
+        gl2.shaderSource(s, src);
+        gl2.compileShader(s);
+        if (!gl2.getShaderParameter(s, gl2.COMPILE_STATUS)) {
+          log('gpu', 'shader 编译失败: ' + gl2.getShaderInfoLog(s), 'err');
+          gl2.deleteShader(s);
+          return null;
+        }
+        return s;
+      }
+
+      function initGL() {
+        if (gl2) return true;
+        var c;
+        try {
+          c = glcv.getContext('webgl2', {
+            antialias: false, alpha: false, depth: false, stencil: false,
+            preserveDrawingBuffer: false, powerPreference: 'high-performance'
+          });
+        } catch (e) { c = null; }
+        if (!c) {
+          if (!glFailLogged) { glFailLogged = true; log('gpu', 'WebGL2 不可用', 'err'); }
+          glInfo.textContent = 'WebGL2 不可用';
+          setStatus('gpu', 'fail', 'WebGL2 不可用');
+          return false;
+        }
+        gl2 = c;
+
+        var vsSrc = [
+          '#version 300 es',
+          'in vec2 a_pos;',
+          'in vec3 a_inst;',
+          'uniform float u_t;',
+          'uniform float u_aspect;',
+          'out vec3 v_c;',
+          'void main(){',
+          '  float ang = u_t*0.8 + a_inst.z*6.28318;',
+          '  float sc = 0.5 + 0.5*sin(u_t*1.3 + a_inst.z*3.14159);',
+          '  mat2 R = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));',
+          '  vec2 p = R * (a_pos * (0.045 + 0.075*sc));',
+          '  vec2 orb = vec2(cos(u_t*0.9 + a_inst.z*6.28318), sin(u_t*1.15 + a_inst.z*6.28318)) * 0.5;',
+          '  p += a_inst.xy + orb;',
+          '  p.x /= max(u_aspect, 0.0001);',
+          '  gl_Position = vec4(p, 0.0, 1.0);',
+          '  v_c = vec3(0.5+0.5*sin(u_t*2.0 + a_inst.z*6.28318),',
+          '             0.5+0.5*sin(u_t*2.3 + a_inst.z*6.28318 + 2.1),',
+          '             0.5+0.5*sin(u_t*2.7 + a_inst.z*6.28318 + 4.2));',
+          '}'
+        ].join('\n');
+
+        var fsSrc = [
+          '#version 300 es',
+          'precision mediump float;',
+          'in vec3 v_c;',
+          'uniform vec2 u_res;',
+          'out vec4 outColor;',
+          'void main(){',
+          '  vec2 uv = gl_FragCoord.xy / max(u_res, vec2(1.0));',
+          '  vec3 g = mix(v_c, vec3(uv.x*0.85, uv.y*0.6, 1.0-uv.x*0.8), 0.35);',
+          '  outColor = vec4(g, 1.0);',
+          '}'
+        ].join('\n');
+
+        var ps = shader(gl2.VERTEX_SHADER, vsSrc);
+        var fss = shader(gl2.FRAGMENT_SHADER, fsSrc);
+        if (!ps || !fss) return false;
+
+        prog = gl2.createProgram();
+        gl2.attachShader(prog, ps);
+        gl2.attachShader(prog, fss);
+        gl2.linkProgram(prog);
+        if (!gl2.getProgramParameter(prog, gl2.LINK_STATUS)) {
+          log('gpu', 'program link 失败: ' + gl2.getProgramInfoLog(prog), 'err');
+          return false;
+        }
+        gl2.deleteShader(ps);
+        gl2.deleteShader(fss);
+
+        uT = gl2.getUniformLocation(prog, 'u_t');
+        uAspect = gl2.getUniformLocation(prog, 'u_aspect');
+        uRes = gl2.getUniformLocation(prog, 'u_res');
+        var aPos = gl2.getAttribLocation(prog, 'a_pos');
+        var aInst = gl2.getAttribLocation(prog, 'a_inst');
+
+        vao = gl2.createVertexArray();
+        gl2.bindVertexArray(vao);
+
+        var qb = gl2.createBuffer();
+        gl2.bindBuffer(gl2.ARRAY_BUFFER, qb);
+        gl2.bufferData(gl2.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, 0.0, 0.58]), gl2.STATIC_DRAW);
+        gl2.enableVertexAttribArray(aPos);
+        gl2.vertexAttribPointer(aPos, 2, gl2.FLOAT, false, 0, 0);
+
+        var inst = new Float32Array(1024 * 3);
+        for (var i = 0; i < 1024; i++) {
+          var ang = Math.random() * Math.PI * 2;
+          var r = Math.sqrt(Math.random()) * 0.82;
+          inst[i * 3] = Math.cos(ang) * r;
+          inst[i * 3 + 1] = Math.sin(ang) * r * 0.55;
+          inst[i * 3 + 2] = Math.random();
+        }
+        var ib = gl2.createBuffer();
+        gl2.bindBuffer(gl2.ARRAY_BUFFER, ib);
+        gl2.bufferData(gl2.ARRAY_BUFFER, inst, gl2.STATIC_DRAW);
+        gl2.enableVertexAttribArray(aInst);
+        gl2.vertexAttribPointer(aInst, 3, gl2.FLOAT, false, 0, 0);
+        gl2.vertexAttribDivisor(aInst, 1);
+        gl2.bindVertexArray(null);
+
+        var tex = gl2.createTexture();
+        gl2.bindTexture(gl2.TEXTURE_2D, tex);
+        gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA8, 64, 64, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, null);
+        gl2.texParameteri(gl2.TEXTURE_2D, gl2.TEXTURE_MIN_FILTER, gl2.LINEAR);
+        gl2.texParameteri(gl2.TEXTURE_2D, gl2.TEXTURE_MAG_FILTER, gl2.LINEAR);
+        fbo = gl2.createFramebuffer();
+        gl2.bindFramebuffer(gl2.FRAMEBUFFER, fbo);
+        gl2.framebufferTexture2D(gl2.FRAMEBUFFER, gl2.COLOR_ATTACHMENT0, gl2.TEXTURE_2D, tex, 0);
+        var fboOk = gl2.checkFramebufferStatus(gl2.FRAMEBUFFER) === gl2.FRAMEBUFFER_COMPLETE;
+        gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+        if (!fboOk) log('gpu', 'FBO 不完整，readPixels 校验可能失败', 'warn');
+
+        var ext = gl2.getExtension('WEBGL_debug_renderer_info');
+        var renderer = ext ? gl2.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl2.getParameter(gl2.RENDERER);
+        var vendor = ext ? gl2.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl2.getParameter(gl2.VENDOR);
+        var rs = String(renderer || '?'), vs = String(vendor || '?');
+        glInfo.textContent = rs.length > 34 ? rs.slice(0, 34) + '…' : rs;
+        glInfo.title = rs + ' / ' + vs;
+        log('gpu', 'WebGL2 OK · ' + rs + ' · ' + vs, 'pass');
+        glT0 = performance.now();
+        return true;
+      }
+
+      function renderGL(t) {
+        var dpr = Math.min(2, window.devicePixelRatio || 1);
+        var w = Math.round(glcv.clientWidth * dpr);
+        var h = Math.round(glcv.clientHeight * dpr);
+        if (w > 0 && h > 0 && (glcv.width !== w || glcv.height !== h)) {
+          glcv.width = w;
+          glcv.height = h;
+        }
+        if (!glcv.width) return;
+        gl2.viewport(0, 0, glcv.width, glcv.height);
+        gl2.clearColor(0.02, 0.03, 0.05, 1);
+        gl2.clear(gl2.COLOR_BUFFER_BIT);
+        gl2.useProgram(prog);
+        gl2.uniform1f(uT, (t - glT0) * 0.001);
+        gl2.uniform1f(uAspect, glcv.width / Math.max(1, glcv.height));
+        gl2.uniform2f(uRes, glcv.width, glcv.height);
+        gl2.bindVertexArray(vao);
+        gl2.drawArraysInstanced(gl2.TRIANGLES, 0, 3, count);
+        gl2.bindVertexArray(null);
+      }
+
+      function verify() {
+        if (!initGL()) return;
+        var px = new Uint8Array(4);
+        var checks = [
+          { name: 'R', col: [255, 0, 0], ok: function (p) { return p[0] > 200 && p[1] < 60 && p[2] < 60; } },
+          { name: 'G', col: [0, 255, 0], ok: function (p) { return p[1] > 200 && p[0] < 60 && p[2] < 60; } },
+          { name: 'B', col: [0, 0, 255], ok: function (p) { return p[2] > 200 && p[0] < 60 && p[1] < 60; } }
+        ];
+        var detail = [];
+        var all = true;
+        gl2.bindFramebuffer(gl2.FRAMEBUFFER, fbo);
+        gl2.viewport(0, 0, 64, 64);
+        for (var i = 0; i < checks.length; i++) {
+          var ck = checks[i];
+          gl2.clearColor(ck.col[0] / 255, ck.col[1] / 255, ck.col[2] / 255, 1);
+          gl2.clear(gl2.COLOR_BUFFER_BIT);
+          gl2.readPixels(32, 32, 1, 1, gl2.RGBA, gl2.UNSIGNED_BYTE, px);
+          var ok = ck.ok(px);
+          all = all && ok;
+          detail.push(ck.name + ':' + px[0] + ',' + px[1] + ',' + px[2] + (ok ? '✓' : '✗'));
+        }
+        var glerr = gl2.getError();
+        gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+        var msg = 'readPixels ' + detail.join(' | ') + (glerr ? ' · GLERR ' + glerr : '');
+        log('gpu', msg, (all && !glerr) ? 'pass' : 'err');
+        glInfo.textContent = all ? '验色 OK · 无通道翻转' : '验色失败';
+        // 通过时保持规定的 "<fps> fps · WebGL2 OK" 摘要
+        var sum = all ? (fpsVal > 0 ? fpsVal.toFixed(0) + ' fps · WebGL2 OK' : 'readPixels 通道 OK') : 'readPixels 异常';
+        setStatus('gpu', (all && !glerr) ? 'pass' : 'fail', sum);
+      }
+
+      function drawGraph() {
+        var g = ctx2d(fcv);
+        var c = g.c, w = g.w, h = g.h;
+        c.fillStyle = '#070b10';
+        c.fillRect(0, 0, w, h);
+        var n = ivs.length;
+        var maxMs = n ? Math.max(34, maxOf(ivs) * 1.15) : 40;
+        function yOf(ms) { return h - (ms / maxMs) * (h - 6) - 3; }
+        [[16.7, '16.7ms'], [8.3, '8.3ms']].forEach(function (pair) {
+          if (pair[0] > maxMs) return;
+          c.strokeStyle = 'rgba(120,160,200,.28)';
+          c.setLineDash([3, 3]);
+          c.beginPath();
+          c.moveTo(0, yOf(pair[0]));
+          c.lineTo(w, yOf(pair[0]));
+          c.stroke();
+          c.setLineDash([]);
+          c.fillStyle = 'rgba(150,180,210,.7)';
+          c.font = '10px ui-monospace,monospace';
+          c.fillText(pair[1], 4, yOf(pair[0]) - 2);
+        });
+        if (!n) {
+          c.fillStyle = '#4a5a6e';
+          c.font = '12px ui-monospace,monospace';
+          c.fillText('等待帧…', 8, h / 2);
+          return;
+        }
+        var bw = w / n;
+        for (var i = 0; i < n; i++) {
+          var dt = ivs[i];
+          var col = dt <= 9.5 ? '#7ee2a8' : dt <= 18 ? '#5bc0eb' : dt <= 30 ? '#ffd166' : '#ff6b6b';
+          var bh = Math.max(1, (dt / maxMs) * (h - 6));
+          c.fillStyle = col;
+          c.fillRect(i * bw, h - bh, Math.max(1, bw - 0.6), bh);
+        }
+      }
+
+      function updateMetrics() {
+        if (ivs.length < 3) return;
+        var m = mean(ivs), p = p95(ivs), mx = maxOf(ivs);
+        fpsVal = 1000 / m;
+        vFps.textContent = fpsVal.toFixed(0);
+        vMean.textContent = m.toFixed(2);
+        vP95.textContent = p.toFixed(2);
+        vJit.textContent = Math.max(0, mx - m).toFixed(2);
+        if (gl2 && !marked && ivs.length >= 40) {
+          marked = true;
+          setStatus('gpu', 'pass', fpsVal.toFixed(0) + ' fps · WebGL2 OK');
+          log('gpu', 'VSYNC ≈ ' + fpsVal.toFixed(1) + ' fps · 均值 ' + m.toFixed(2) + 'ms · P95 ' + p.toFixed(2) + 'ms', 'pass');
+        }
+      }
+
+      function loop(t) {
+        raf = requestAnimationFrame(loop);
+        var dt = lastT ? t - lastT : 0;
+        lastT = t;
+        if (dt > 0 && dt < 500) {
+          ivs.push(dt);
+          if (ivs.length > 180) ivs.shift();
+        }
+        if (gl2) renderGL(t);
+        if (t - lastDraw > 50) { lastDraw = t; drawGraph(); }
+        if (t - lastMetric > 250) { lastMetric = t; updateMetrics(); }
+      }
+
+      /* ---- 显示校准 ---- */
+
+      function exitFs() {
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            var p = document.exitFullscreen();
+            if (p && p.catch) p.catch(function () {});
+          } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+            document.webkitExitFullscreen();
+          }
+        } catch (e) { /* 忽略 */ }
+      }
+
+      function closeCal() {
+        if (calKey) { document.removeEventListener('keydown', calKey); calKey = null; }
+        if (cal) {
+          var o = cal;
+          cal = null;
+          if (document.fullscreenElement === o && document.exitFullscreen) {
+            try {
+              var p = document.exitFullscreen();
+              if (p && p.catch) p.catch(function () {});
+            } catch (e) { /* 忽略 */ }
+          }
+          if (o.parentNode) o.parentNode.removeChild(o);
+        }
+      }
+
+      function paintCal(c, w, h, kind) {
+        if (kind === 'red' || kind === 'green' || kind === 'blue' || kind === 'white' || kind === 'black') {
+          c.fillStyle = { red: '#ff0000', green: '#00ff00', blue: '#0000ff', white: '#ffffff', black: '#000000' }[kind];
+          c.fillRect(0, 0, w, h);
+          return;
+        }
+        if (kind === 'bars') {
+          var top = ['#ffffff', '#ffff00', '#00ffff', '#00ff00', '#ff00ff', '#ff0000', '#0000ff'];
+          var bot = ['#0000ff', '#000000', '#ff00ff', '#000000', '#00ffff', '#000000', '#ffffff'];
+          var bw = w / 7, mid = Math.round(h * 0.72);
+          for (var i = 0; i < 7; i++) {
+            c.fillStyle = top[i];
+            c.fillRect(Math.floor(i * bw), 0, Math.ceil(bw) + 1, mid);
+            c.fillStyle = bot[i];
+            c.fillRect(Math.floor(i * bw), mid, Math.ceil(bw) + 1, h - mid);
+          }
+          return;
+        }
+        if (kind === 'gray') {
+          var steps = 16;
+          for (var s = 0; s < steps; s++) {
+            var gv = Math.round(s * 255 / (steps - 1));
+            c.fillStyle = 'rgb(' + gv + ',' + gv + ',' + gv + ')';
+            c.fillRect(Math.floor(w * s / steps), 0, Math.ceil(w / steps) + 1, h);
+          }
+          return;
+        }
+        if (kind === 'checker') {
+          var cell = Math.max(12, Math.round(Math.min(w, h) / 24));
+          for (var y = 0; y < h; y += cell) {
+            for (var x = 0; x < w; x += cell) {
+              var on = (((x / cell) | 0) + ((y / cell) | 0)) % 2 === 0;
+              c.fillStyle = on ? '#ffffff' : '#000000';
+              c.fillRect(x, y, cell, cell);
+            }
+          }
+        }
+      }
+
+      function openCal(kind) {
+        closeCal();
+        var ov = el('div', 'hw-cal');
+        var cv = el('canvas', 'hw-cal-cv');
+        var hint = el('div', 'hw-cal-hint', '点击退出');
+        add(ov, cv, hint);
+        document.body.appendChild(ov);
+        cal = ov;
+
+        var w = Math.max(1, window.innerWidth);
+        var h = Math.max(1, window.innerHeight);
+        var dpr = Math.min(2, window.devicePixelRatio || 1);
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+        var c = cv.getContext('2d');
+        c.setTransform(dpr, 0, 0, dpr, 0, 0);
+        paintCal(c, w, h, kind);
+
+        ov.addEventListener('pointerdown', function (e) {
+          if (e && e.preventDefault) e.preventDefault();
+          closeCal();
+        });
+        calKey = function (e) { if (e.key === 'Escape') closeCal(); };
+        document.addEventListener('keydown', calKey);
+
+        if (ov.requestFullscreen) {
+          try {
+            var p = ov.requestFullscreen();
+            if (p && p.catch) p.catch(function () {});
+          } catch (e) { /* 忽略 */ }
+        }
+        log('gpu', '校准图 · ' + kind, 'info');
+      }
+
+      vbtn.onclick = verify;
+
+      self._start = function () {
+        if (raf) return;
+        ivs = [];
+        lastT = 0;
+        lastDraw = 0;
+        lastMetric = 0;
+        marked = false;
+        initGL();
+        setStatus('gpu', 'running', '测量中…');
+        log('gpu', '开始 VSYNC / rAF 帧率采集', 'info');
+        raf = requestAnimationFrame(loop);
+      };
+      self._stop = function () {
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        lastT = 0;
+        closeCal();
+        exitFs();
+      };
+    },
+
+    onShow: function () { if (this._start) this._start(); },
+    onHide: function () { if (this._stop) this._stop(); }
+  };
+
+  /* =========================================================
+   * 2) 音频双工
+   * ========================================================= */
+  var audio = {
+    id: 'audio',
+    name: '音频双工',
+    icon: '🔊',
+    driver: 'CS35L41 · WCD938x',
+    order: 5,
+
+    mount: function (box) {
+      css();
+      var self = this;
+
+      var ctx = null, master = null, vol = 0.25, tones = [];
+      var raf = 0, analyser = null, micStream = null, micSrc = null;
+      var rec = null, chunks = [], recTimer = 0, recStart = 0;
+      var blobURL = null, audioEl = null, micOnly = false, buf = null, lastMicDraw = 0, panWarned = false;
+
+      var root = el('div', 'hw');
+      add(root, el('div', 'hw-drv', '音频双工 · CS35L41 · WCD938x'));
+
+      var grid = el('div', 'hw-metric');
+      function kv(label) {
+        var k = el('div', 'hw-kv');
+        add(k, el('b', null, label));
+        var v = el('span', null, '—');
+        add(k, v);
+        add(grid, k);
+        return v;
+      }
+      var vOut = kv('输出'), vLvl = kv('电平 dBFS'), vRec = kv('录音'), vVol = kv('音量');
+      add(root, grid);
+
+      add(root, el('div', 'hw-title', '扬声器'));
+      var toneRow = el('div', 'hw-row');
+      [['left', '左声道 440Hz'], ['right', '右声道 880Hz'], ['both', '双声道 1kHz'], ['sweep', '扫频 200→4kHz']].forEach(function (pair) {
+        var b = el('button', 'hw-btn', pair[1]);
+        b.onclick = function () { playTone(pair[0]); };
+        add(toneRow, b);
+      });
+      var stopBtn = el('button', 'hw-btn danger', '停止');
+      stopBtn.onclick = function () { stopTones(); log('audio', '已停止输出', 'info'); };
+      add(toneRow, stopBtn);
+      add(root, toneRow);
+
+      var vrow = el('div', 'hw-row');
+      var sl = el('input');
+      sl.type = 'range';
+      sl.className = 'hw-sl';
+      sl.min = '0';
+      sl.max = '50';
+      sl.step = '1';
+      sl.value = '25';
+      sl.setAttribute('aria-label', '音量');
+      var slv = el('span', 'hw-hint', '25%');
+      sl.oninput = function () {
+        vol = Math.min(0.5, Math.max(0, (+sl.value) / 100));
+        if (master) master.gain.value = vol;
+        slv.textContent = sl.value + '%';
+        vVol.textContent = sl.value + '%';
+      };
+      add(vrow, el('span', 'hw-hint', '音量'), sl, slv);
+      add(root, vrow);
+
+      add(root, el('div', 'hw-title', '麦克风 · 回环'));
+      var micRow = el('div', 'hw-row');
+      var micBtn = el('button', 'hw-btn pri', '开始录音 (5s)');
+      add(micRow, micBtn);
+      add(root, micRow);
+
+      var mcv = el('canvas', 'hw-canvas');
+      mcv.style.height = '100px';
+      add(root, mcv);
+
+      var barWrap = el('div', 'hw-bar');
+      var barFill = el('i');
+      barWrap.appendChild(barFill);
+      add(root, barWrap);
+
+      var audioHost = el('div');
+      add(root, audioHost);
+      var noteEl = el('div', 'hw-hint', '');
+      add(root, noteEl);
+      add(box, root);
+
+      function note(msg) { noteEl.textContent = msg || ''; }
+
+      function ac() {
+        if (!ctx) {
+          var C = window.AudioContext || window.webkitAudioContext;
+          if (!C) { log('audio', '无 Web Audio API', 'err'); return null; }
+          try { ctx = new C(); } catch (e) { log('audio', 'AudioContext 创建失败: ' + e.message, 'err'); return null; }
+        }
+        if (ctx.state === 'suspended') { ctx.resume().catch(function () {}); }
+        return ctx;
+      }
+
+      function ensureMaster(a) {
+        if (!master) {
+          master = a.createGain();
+          master.gain.value = vol;
+          master.connect(a.destination);
+        }
+        return master;
+      }
+
+      function stopTones() {
+        tones.forEach(function (t) {
+          try { t.osc.stop(); } catch (e) { /* 忽略 */ }
+          try { t.osc.disconnect(); } catch (e) { /* 忽略 */ }
+          try { t.g.disconnect(); } catch (e) { /* 忽略 */ }
+          if (t.pan) { try { t.pan.disconnect(); } catch (e) { /* 忽略 */ } }
+        });
+        tones = [];
+        vOut.textContent = '—';
+      }
+
+      function playTone(kind) {
+        var a = ac();
+        if (!a) return;
+        var dest = ensureMaster(a);
+        stopTones();
+
+        var osc = a.createOscillator();
+        osc.type = 'sine';
+        var g = a.createGain();
+        g.gain.setValueAtTime(0.0001, a.currentTime);
+        var pan = null, label = '', freq = 0;
+
+        if (kind === 'left' || kind === 'right') {
+          freq = kind === 'left' ? 440 : 880;
+          osc.frequency.value = freq;
+          if (typeof a.createStereoPanner === 'function') {
+            pan = a.createStereoPanner();
+            pan.pan.value = kind === 'left' ? -1 : 1;
+            g.connect(pan);
+            pan.connect(dest);
+          } else {
+            if (!panWarned) { log('audio', '无 StereoPanner，左右声道不可分离', 'warn'); panWarned = true; }
+            g.connect(dest);
+          }
+          label = (kind === 'left' ? '左' : '右') + ' ' + freq + 'Hz';
+        } else if (kind === 'both') {
+          freq = 1000;
+          osc.frequency.value = freq;
+          g.connect(dest);
+          label = '双声道 1kHz';
+        } else {
+          freq = 200;
+          osc.frequency.setValueAtTime(200, a.currentTime);
+          osc.frequency.exponentialRampToValueAtTime(4000, a.currentTime + 3);
+          g.connect(dest);
+          label = '扫频 200→4kHz';
+        }
+
+        g.gain.linearRampToValueAtTime(vol, a.currentTime + 0.03);
+        osc.connect(g);
+        osc.start();
+        if (kind === 'sweep') osc.stop(a.currentTime + 3.2);
+
+        tones.push({ osc: osc, g: g, pan: pan, label: label });
+        vOut.textContent = label;
+        vVol.textContent = Math.round(vol * 100) + '%';
+        setStatus('audio', 'pass', label + ' 输出');
+        log('audio', '播放 ' + label + ' @' + Math.round(vol * 100) + '%', 'pass');
+      }
+
+      function pickMime() {
+        if (typeof window.MediaRecorder === 'undefined') return '';
+        var list = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+        for (var i = 0; i < list.length; i++) {
+          try { if (MediaRecorder.isTypeSupported(list[i])) return list[i]; } catch (e) { /* 忽略 */ }
+        }
+        return '';
+      }
+
+      function stopMic() {
+        if (micSrc) { try { micSrc.disconnect(); } catch (e) { /* 忽略 */ } micSrc = null; }
+        if (micStream) {
+          micStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) { /* 忽略 */ } });
+          micStream = null;
+        }
+        analyser = null;
+      }
+
+      function cleanupMic() {
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        stopMic();
+        rec = null;
+        micOnly = false;
+        micBtn.textContent = '开始录音 (5s)';
+        barFill.style.width = '0%';
+      }
+
+      function onRecStop() {
+        if (recTimer) { clearTimeout(recTimer); recTimer = 0; }
+        var secs = Math.max(0.1, (performance.now() - recStart) / 1000);
+        var type = (rec && rec.mimeType) || 'audio/webm';
+        var size = 0;
+        for (var i = 0; i < chunks.length; i++) size += chunks[i].size;
+        var blob;
+        try { blob = new Blob(chunks, { type: type }); } catch (e) { blob = new Blob(chunks); }
+        chunks = [];
+        if (blobURL) { try { URL.revokeObjectURL(blobURL); } catch (e) { /* 忽略 */ } }
+        blobURL = URL.createObjectURL(blob);
+        if (!audioEl) {
+          audioEl = document.createElement('audio');
+          audioEl.controls = true;
+          audioEl.style.width = '100%';
+          audioEl.style.marginTop = '6px';
+          audioHost.appendChild(audioEl);
+        }
+        audioEl.src = blobURL;
+        cleanupMic();
+        vRec.textContent = secs.toFixed(1) + 's';
+        var kbs = (size / 1024).toFixed(0);
+        note('回放就绪 · ' + secs.toFixed(1) + 's · ' + kbs + ' KB · ' + type);
+        log('audio', '录音完成 · ' + secs.toFixed(1) + 's · ' + kbs + ' KB · ' + type, 'pass');
+        setStatus('audio', 'pass', secs.toFixed(1) + 's 录音 · ' + kbs + ' KB');
+      }
+
+      function stopRec() {
+        if (recTimer) { clearTimeout(recTimer); recTimer = 0; }
+        if (rec) {
+          try {
+            if (rec.state !== 'inactive') { rec.stop(); }
+            else { cleanupMic(); }
+          } catch (e) { cleanupMic(); }
+          return;
+        }
+        cleanupMic();
+      }
+
+      function drawMic() {
+        if (!analyser) { raf = 0; return; }
+        raf = requestAnimationFrame(drawMic);
+        var now = performance.now();
+        if (now - lastMicDraw < 33) return;
+        lastMicDraw = now;
+        var g = ctx2d(mcv);
+        var c = g.c, w = g.w, h = g.h;
+        if (w < 2 || h < 2) return;
+        if (!buf || buf.length !== analyser.fftSize) buf = new Uint8Array(analyser.fftSize);
+        analyser.getByteTimeDomainData(buf);
+
+        c.fillStyle = '#070b10';
+        c.fillRect(0, 0, w, h);
+        c.strokeStyle = '#1b2634';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(0, h / 2);
+        c.lineTo(w, h / 2);
+        c.stroke();
+
+        c.strokeStyle = '#4cc9f0';
+        c.lineWidth = 1.6;
+        c.beginPath();
+        var n = buf.length;
+        for (var i = 0; i < n; i++) {
+          var x = (i / (n - 1)) * w;
+          var y = ((buf[i] - 128) / 128) * (h / 2 - 3) + h / 2;
+          if (i) c.lineTo(x, y); else c.moveTo(x, y);
+        }
+        c.stroke();
+
+        var sum = 0;
+        for (var k = 0; k < n; k++) { var d = (buf[k] - 128) / 128; sum += d * d; }
+        var rms = Math.sqrt(sum / n);
+        var db = rms > 1e-6 ? Math.max(-90, 20 * Math.log10(rms)) : -90;
+        barFill.style.width = Math.max(0, Math.min(100, (db + 90) / 90 * 100)).toFixed(0) + '%';
+        vLvl.textContent = db.toFixed(1);
+      }
+
+      function startRec() {
+        if (rec || micOnly) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          note('不支持麦克风采集');
+          log('audio', '无 getUserMedia', 'err');
+          return;
+        }
+        note('请求麦克风…');
+        navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        }).then(function (stream) {
+          micStream = stream;
+          var a = ac();
+          if (!a) { note('无 AudioContext'); stopMic(); return; }
+          try {
+            micSrc = a.createMediaStreamSource(stream);
+            analyser = a.createAnalyser();
+            analyser.fftSize = 2048;
+            analyser.smoothingTimeConstant = 0.5;
+            micSrc.connect(analyser);
+          } catch (e) {
+            note('分析器创建失败');
+            log('audio', 'Analyser 失败 · ' + (e.message || e), 'err');
+            stopMic();
+            return;
+          }
+          buf = new Uint8Array(analyser.fftSize);
+          lastMicDraw = 0;
+          raf = requestAnimationFrame(drawMic);
+
+          if (typeof window.MediaRecorder === 'undefined') {
+            micOnly = true;
+            micBtn.textContent = '停止麦克风';
+            note('无 MediaRecorder · 仅实时波形');
+            log('audio', '无 MediaRecorder，仅实时波形', 'warn');
+            return;
+          }
+          var mime = pickMime();
+          try {
+            rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+          } catch (e) {
+            try { rec = new MediaRecorder(stream); }
+            catch (e2) {
+              rec = null;
+              micOnly = true;
+              micBtn.textContent = '停止麦克风';
+              note('MediaRecorder 不可用 · 仅波形');
+              log('audio', 'MediaRecorder 创建失败', 'err');
+              return;
+            }
+          }
+          chunks = [];
+          rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+          rec.onstop = onRecStop;
+          try { rec.start(); }
+          catch (e) {
+            rec = null;
+            micOnly = true;
+            micBtn.textContent = '停止麦克风';
+            note('录音启动失败 · 仅波形');
+            log('audio', 'MediaRecorder start 失败', 'err');
+            return;
+          }
+          recStart = performance.now();
+          vRec.textContent = '录音中';
+          micBtn.textContent = '停止录音';
+          note('录音中 · 5s 自动停止');
+          log('audio', '录音开始 · ' + (rec.mimeType || 'default'), 'info');
+          setStatus('audio', 'running', '录音中');
+          recTimer = setTimeout(function () { if (rec) stopRec(); }, 5000);
+        }).catch(function (err) {
+          var hint = (!window.isSecureContext) ? '需 HTTPS 或 localhost' : ((err && err.name) || '权限被拒');
+          note('麦克风不可用 · ' + hint);
+          log('audio', '麦克风失败 · ' + hint, 'err');
+          setStatus('audio', 'fail', '麦克风不可用');
+        });
+      }
+
+      micBtn.onclick = function () {
+        if (rec || micOnly) stopRec(); else startRec();
+      };
+
+      self._start = function () {
+        log('audio', '就绪 · 音量 ' + Math.round(vol * 100) + '%（安全上限 50%）', 'info');
+      };
+      self._stop = function () {
+        stopTones();
+        if (rec) stopRec(); else cleanupMic();
+        if (audioEl && !audioEl.paused) { try { audioEl.pause(); } catch (e) { /* 忽略 */ } }
+        note('');
+      };
+    },
+
+    onShow: function () { if (this._start) this._start(); },
+    onHide: function () { if (this._stop) this._stop(); }
+  };
+
+  /* =========================================================
+   * 3) 触控 & 键盘
+   * ========================================================= */
+  var touch = {
+    id: 'touch',
+    name: '触控键盘',
+    icon: '👆',
+    driver: 'HX83121A · 软键盘',
+    order: 6,
+
+    mount: function (box) {
+      css();
+      var self = this;
+
+      var COLORS = ['#ff6b6b', '#ffd166', '#7ee2a8', '#4cc9f0', '#b388ff',
+        '#ff8fab', '#f9c74f', '#90be6d', '#43aa8b', '#577590'];
+      var pts = {}, moves = [], peak = 0, dirty = true, raf = 0, lastXY = '—';
+      var hzVal = 0;
+
+      var root = el('div', 'hw');
+      add(root, el('div', 'hw-drv', '触控 & 键盘 · HX83121A · 软键盘'));
+
+      var grid = el('div', 'hw-metric');
+      function kv(label) {
+        var k = el('div', 'hw-kv');
+        add(k, el('b', null, label));
+        var v = el('span', null, '—');
+        add(k, v);
+        add(grid, k);
+        return v;
+      }
+      var vCur = kv('当前触点'), vPeak = kv('峰值触点'), vHz = kv('报点率 Hz'), vLast = kv('最后坐标');
+      add(root, grid);
+
+      var cv = el('canvas', 'hw-canvas hw-pad');
+      cv.style.height = '320px';
+      add(root, cv);
+
+      var row = el('div', 'hw-row');
+      var clearBtn = el('button', 'hw-btn', '清空画板');
+      add(row, clearBtn, el('span', 'hw-hint', '最多 10 点 · 12px 边缘参考'));
+      add(root, row);
+
+      add(root, el('div', 'hw-title', '软键盘事件'));
+      var inp = el('input', 'hw-input');
+      inp.type = 'text';
+      inp.placeholder = '软键盘输入…';
+      inp.autocomplete = 'off';
+      inp.spellcheck = false;
+      inp.setAttribute('autocapitalize', 'off');
+      inp.setAttribute('autocorrect', 'off');
+      add(root, inp);
+
+      var tbl = el('table', 'hw-tbl');
+      var thead = el('thead');
+      var htr = el('tr');
+      ['类型', 'key', 'code', 'keyCode', 'value'].forEach(function (t) { add(htr, el('th', null, t)); });
+      add(thead, htr);
+      var tbody = el('tbody');
+      add(tbl, thead, tbody);
+      add(root, tbl);
+      add(box, root);
+
+      function syncHud() {
+        vCur.textContent = String(Object.keys(pts).length);
+        vPeak.textContent = String(peak);
+        vLast.textContent = lastXY;
+      }
+
+      function pos(e) {
+        var r = cv.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top };
+      }
+
+      function markPass() {
+        if (peak < 1 && !tbody.children.length) return;
+        setStatus('touch', 'pass', '峰值' + peak + '点 · ' + hzVal + ' Hz');
+      }
+
+      function onDown(e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (e.preventDefault) e.preventDefault();
+        var p = pos(e);
+        var n = Object.keys(pts).length;
+        pts[e.pointerId] = {
+          color: COLORS[n % COLORS.length],
+          trail: [{ x: p.x, y: p.y }],
+          x: p.x,
+          y: p.y,
+          id: e.pointerId
+        };
+        if (Object.keys(pts).length > peak) peak = Object.keys(pts).length;
+        lastXY = Math.round(p.x) + ',' + Math.round(p.y);
+        dirty = true;
+        syncHud();
+        try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+        if (Object.keys(pts).length >= 2) {
+          log('touch', '多点触控 ' + Object.keys(pts).length + ' 点', 'pass');
+        }
+        markPass();
+      }
+
+      function onMove(e) {
+        var recPt = pts[e.pointerId];
+        if (!recPt) return;
+        if (e.preventDefault) e.preventDefault();
+        var p = pos(e);
+        recPt.x = p.x;
+        recPt.y = p.y;
+        recPt.trail.push({ x: p.x, y: p.y });
+        if (recPt.trail.length > 50) recPt.trail.shift();
+        lastXY = Math.round(p.x) + ',' + Math.round(p.y);
+        vLast.textContent = lastXY;
+        moves.push(performance.now());
+        if (moves.length > 600) moves.shift();
+        dirty = true;
+      }
+
+      function onUp(e) {
+        if (pts[e.pointerId]) {
+          delete pts[e.pointerId];
+          dirty = true;
+          syncHud();
+          markPass();
+        }
+      }
+
+      function draw() {
+        raf = requestAnimationFrame(draw);
+        var now = performance.now();
+        var keep = [];
+        for (var i = 0; i < moves.length; i++) if (now - moves[i] < 1000) keep.push(moves[i]);
+        moves = keep;
+        hzVal = keep.length;
+        vHz.textContent = String(hzVal);
+        if (!dirty) return;
+        dirty = false;
+
+        var g = ctx2d(cv);
+        var c = g.c, w = g.w, h = g.h;
+        if (w < 2 || h < 2) return;
+
+        c.fillStyle = '#070b10';
+        c.fillRect(0, 0, w, h);
+
+        c.strokeStyle = 'rgba(120,180,255,.32)';
+        c.lineWidth = 12;
+        c.strokeRect(6, 6, Math.max(1, w - 12), Math.max(1, h - 12));
+        c.strokeStyle = 'rgba(120,180,255,.10)';
+        c.lineWidth = 1;
+        c.strokeRect(0.5, 0.5, w - 1, h - 1);
+
+        Object.keys(pts).forEach(function (id) {
+          var p = pts[id];
+          var tr = p.trail;
+          if (tr.length > 1) {
+            c.strokeStyle = p.color;
+            c.globalAlpha = 0.55;
+            c.lineWidth = 2;
+            c.beginPath();
+            for (var i2 = 0; i2 < tr.length; i2++) {
+              if (i2) c.lineTo(tr[i2].x, tr[i2].y); else c.moveTo(tr[i2].x, tr[i2].y);
+            }
+            c.stroke();
+            c.globalAlpha = 1;
+          }
+          c.strokeStyle = p.color;
+          c.lineWidth = 2;
+          c.beginPath();
+          c.arc(p.x, p.y, 32, 0, 6.28318);
+          c.stroke();
+          c.fillStyle = p.color;
+          c.globalAlpha = 0.16;
+          c.beginPath();
+          c.arc(p.x, p.y, 32, 0, 6.28318);
+          c.fill();
+          c.globalAlpha = 1;
+          c.fillStyle = p.color;
+          c.font = '11px ui-monospace,monospace';
+          c.fillText('#' + p.id + ' ' + Math.round(p.x) + ',' + Math.round(p.y), p.x + 36, p.y + 4);
+        });
+      }
+
+      function pushRow(type, ev) {
+        var tr = el('tr');
+        var keyTxt = (ev.key === ' ') ? '␣' : (ev.key != null ? String(ev.key) : '');
+        var vals = [type, keyTxt, ev.code || '', ev.keyCode != null ? String(ev.keyCode) : '', inp.value];
+        vals.forEach(function (v) { add(tr, el('td', null, String(v).slice(0, 24))); });
+        if (tbody.firstChild) tbody.insertBefore(tr, tbody.firstChild);
+        else tbody.appendChild(tr);
+        while (tbody.children.length > 12) tbody.removeChild(tbody.lastChild);
+      }
+
+      function onKeyDown(e) {
+        pushRow('keydown', e);
+        markPass();
+      }
+      function onInput(e) { pushRow('input', e); }
+      function onComp(e) { pushRow('compositionend', e); }
+
+      clearBtn.onclick = function () {
+        pts = {};
+        moves = [];
+        peak = 0;
+        lastXY = '—';
+        dirty = true;
+        syncHud();
+        setStatus('touch', 'idle', '已清空');
+        log('touch', '清空画板', 'info');
+      };
+
+      self._start = function () {
+        if (raf) return;
+        dirty = true;
+        cv.addEventListener('pointerdown', onDown, { passive: false });
+        cv.addEventListener('pointermove', onMove, { passive: false });
+        cv.addEventListener('pointerup', onUp);
+        cv.addEventListener('pointercancel', onUp);
+        cv.addEventListener('pointerleave', onUp);
+        inp.addEventListener('keydown', onKeyDown);
+        inp.addEventListener('input', onInput);
+        inp.addEventListener('compositionend', onComp);
+        syncHud();
+        raf = requestAnimationFrame(draw);
+      };
+      self._stop = function () {
+        cv.removeEventListener('pointerdown', onDown);
+        cv.removeEventListener('pointermove', onMove);
+        cv.removeEventListener('pointerup', onUp);
+        cv.removeEventListener('pointercancel', onUp);
+        cv.removeEventListener('pointerleave', onUp);
+        inp.removeEventListener('keydown', onKeyDown);
+        inp.removeEventListener('input', onInput);
+        inp.removeEventListener('compositionend', onComp);
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        pts = {};
+        moves = [];
+        dirty = true;
+        syncHud();
+      };
+    },
+
+    onShow: function () { if (this._start) this._start(); },
+    onHide: function () { if (this._stop) this._stop(); }
+  };
+
+  /* =========================================================
+   * 4) 传感器 & 方向
+   * ========================================================= */
+  var sensors = {
+    id: 'sensors',
+    name: '传感器',
+    icon: '🧭',
+    driver: 'M1 Motion HID',
+    order: 7,
+
+    mount: function (box) {
+      css();
+      var self = this;
+
+      var running = false, raf = 0, samples = [];
+      var ax = 0, ay = 0, az = 0, ga = 0, gb = 0, gg = 0;
+      var oa = 0, ob = 0, og = 0, orientSeen = false;
+      var cnt = 0, hz = 0, hzT = 0, lastDraw = 0, noData = 0, got = false;
+
+      var root = el('div', 'hw');
+      add(root, el('div', 'hw-drv', '传感器 · M1 Motion HID'));
+
+      var grid = el('div', 'hw-metric');
+      function kv(label) {
+        var k = el('div', 'hw-kv');
+        add(k, el('b', null, label));
+        var v = el('span', null, '—');
+        add(k, v);
+        add(grid, k);
+        return v;
+      }
+      var vAx = kv('AX m/s²'), vAy = kv('AY m/s²'), vAz = kv('AZ m/s²');
+      var vGa = kv('Gα °/s'), vGb = kv('Gβ °/s'), vGg = kv('Gγ °/s');
+      var vAtt = kv('姿态 β/γ'), vHz = kv('采样率 Hz'), vScr = kv('屏幕角度');
+      add(root, grid);
+
+      var row = el('div', 'hw-row');
+      var startBtn = el('button', 'hw-btn pri', '开启传感器');
+      var stopBtn = el('button', 'hw-btn', '停止');
+      add(row, startBtn, stopBtn);
+      add(root, row);
+
+      var scv = el('canvas', 'hw-canvas');
+      scv.style.height = '150px';
+      add(root, scv);
+      add(root, el('div', 'hw-hint', '加速度三轴 · 红 X / 绿 Y / 蓝 Z'));
+
+      var noteEl = el('div', 'hw-hint', '');
+      add(root, noteEl);
+      add(box, root);
+
+      function note(msg) { noteEl.textContent = msg || ''; }
+
+      function screenAngle() {
+        try {
+          if (window.screen && screen.orientation && typeof screen.orientation.angle === 'number') {
+            return screen.orientation.angle;
+          }
+          if (typeof window.orientation === 'number') return (window.orientation + 360) % 360;
+        } catch (e) { /* 忽略 */ }
+        return 0;
+      }
+
+      function drawChart() {
+        var g = ctx2d(scv);
+        var c = g.c, w = g.w, h = g.h;
+        if (w < 2 || h < 2) return;
+        c.fillStyle = '#070b10';
+        c.fillRect(0, 0, w, h);
+
+        var mx = 5;
+        for (var i = 0; i < samples.length; i++) {
+          var s = samples[i];
+          mx = Math.max(mx, Math.abs(s.x), Math.abs(s.y), Math.abs(s.z));
+        }
+        var sc = Math.max(10, mx * 1.15);
+        function yOf(v) { return h / 2 - (v / sc) * (h / 2 - 4); }
+
+        c.strokeStyle = '#1b2634';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(0, yOf(0));
+        c.lineTo(w, yOf(0));
+        c.stroke();
+
+        var axes = [[0, '#ff6b6b'], [1, '#7ee2a8'], [2, '#5bc0eb']];
+        for (var a = 0; a < axes.length; a++) {
+          var idx = axes[a][0];
+          c.strokeStyle = axes[a][1];
+          c.lineWidth = 1.5;
+          c.beginPath();
+          for (var k = 0; k < samples.length; k++) {
+            var sv = samples[k];
+            var val = idx === 0 ? sv.x : idx === 1 ? sv.y : sv.z;
+            var x = samples.length > 1 ? (k / (samples.length - 1)) * w : 0;
+            if (k) c.lineTo(x, yOf(val)); else c.moveTo(x, yOf(val));
+          }
+          c.stroke();
+        }
+
+        c.fillStyle = '#5d7189';
+        c.font = '10px ui-monospace,monospace';
+        c.fillText('±' + sc.toFixed(0), 4, 12);
+        if (!samples.length) {
+          c.fillStyle = '#4a5a6e';
+          c.font = '12px ui-monospace,monospace';
+          c.fillText('等待数据…', 10, h / 2 + 20);
+        }
+      }
+
+      function onMotion(ev) {
+        if (!running) return;
+        got = true;
+        if (noData) { clearTimeout(noData); noData = 0; }
+        cnt++;
+
+        var a = ev.acceleration || ev.accelerationIncludingGravity;
+        if (a && (a.x != null || a.y != null || a.z != null)) {
+          ax = num(a.x); ay = num(a.y); az = num(a.z);
+          vAx.textContent = ax.toFixed(2);
+          vAy.textContent = ay.toFixed(2);
+          vAz.textContent = az.toFixed(2);
+          samples.push({ x: ax, y: ay, z: az });
+          if (samples.length > 240) samples.shift();
+        }
+
+        var r = ev.rotationRate;
+        if (r) {
+          ga = num(r.alpha); gb = num(r.beta); gg = num(r.gamma);
+          vGa.textContent = ga.toFixed(1);
+          vGb.textContent = gb.toFixed(1);
+          vGg.textContent = gg.toFixed(1);
+        }
+      }
+
+      function onOrient(ev) {
+        if (!running) return;
+        if (typeof ev.alpha === 'number') oa = ev.alpha;
+        if (typeof ev.beta === 'number') ob = ev.beta;
+        if (typeof ev.gamma === 'number') og = ev.gamma;
+        if (typeof ev.beta === 'number' || typeof ev.gamma === 'number') {
+          orientSeen = true;
+          vAtt.textContent = ob.toFixed(0) + '°/' + og.toFixed(0) + '°';
+        }
+      }
+
+      function loop(t) {
+        raf = requestAnimationFrame(loop);
+        var now = performance.now();
+        if (now - hzT >= 1000) {
+          var sec = (now - hzT) / 1000;
+          hz = cnt / Math.max(0.2, sec);
+          cnt = 0;
+          hzT = now;
+          vHz.textContent = hz.toFixed(0);
+          var ang = screenAngle();
+          vScr.textContent = ang + '°';
+          if (running && got) {
+            setStatus('sensors', 'pass', hz.toFixed(0) + ' Hz · ' + ang + '°');
+          }
+        }
+        if (now - lastDraw > 60) { lastDraw = now; drawChart(); }
+      }
+
+      function start() {
+        if (running) return;
+        note('');
+        if (typeof window.DeviceMotionEvent === 'undefined') {
+          note('不支持运动传感器');
+          log('sensors', '浏览器无 DeviceMotionEvent', 'err');
+          setStatus('sensors', 'fail', '不支持');
+          return;
+        }
+        setStatus('sensors', 'running', '授权中…');
+        log('sensors', '请求传感器权限…', 'info');
+
+        var p = Promise.resolve('granted');
+        try {
+          if (typeof DeviceMotionEvent.requestPermission === 'function') {
+            p = DeviceMotionEvent.requestPermission();
+          }
+        } catch (e) {
+          p = Promise.reject(e);
+        }
+
+        p.then(function (perm) {
+          if (perm !== 'granted') {
+            note('未授权 · ' + perm);
+            log('sensors', '运动权限失败 · ' + perm, 'err');
+            setStatus('sensors', 'fail', '未授权');
+            return;
+          }
+          try {
+            if (typeof DeviceOrientationEvent !== 'undefined' &&
+                typeof DeviceOrientationEvent.requestPermission === 'function') {
+              DeviceOrientationEvent.requestPermission().catch(function () {});
+            }
+          } catch (e) { /* 忽略 */ }
+
+          window.addEventListener('devicemotion', onMotion, { passive: true });
+          window.addEventListener('deviceorientation', onOrient, { passive: true });
+          running = true;
+          got = false;
+          orientSeen = false;
+          cnt = 0;
+          hzT = performance.now();
+          lastDraw = 0;
+          raf = requestAnimationFrame(loop);
+          vScr.textContent = screenAngle() + '°';
+          setStatus('sensors', 'running', '等待数据…');
+          log('sensors', '监听 devicemotion / deviceorientation', 'info');
+          noData = setTimeout(function () {
+            if (!got && running) {
+              note('未收到数据 · 设备可能无传感器');
+              log('sensors', '未收到运动数据', 'warn');
+              setStatus('sensors', 'fail', '无数据');
+            }
+          }, 4000);
+        }).catch(function (err) {
+          note('授权异常 · ' + ((err && err.message) || err));
+          log('sensors', '授权异常 · ' + ((err && err.message) || err), 'err');
+          setStatus('sensors', 'fail', '授权失败');
+        });
+      }
+
+      function stop() {
+        if (noData) { clearTimeout(noData); noData = 0; }
+        if (!running) return;
+        running = false;
+        window.removeEventListener('devicemotion', onMotion);
+        window.removeEventListener('deviceorientation', onOrient);
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        log('sensors', '停止传感器监听', 'info');
+      }
+
+      startBtn.onclick = start;
+      stopBtn.onclick = stop;
+
+      self._start = function () {
+        vScr.textContent = screenAngle() + '°';
+        log('sensors', '就绪 · 可开启传感器', 'info');
+      };
+      self._stop = stop;
+    },
+
+    onShow: function () { if (this._start) this._start(); },
+    onHide: function () { if (this._stop) this._stop(); }
+  };
+
+  /* =========================================================
+   * 5) Wi-Fi 内网测速
+   * ========================================================= */
+  var wifi = {
+    id: 'wifi',
+    name: 'Wi-Fi 测速',
+    icon: '📶',
+    driver: 'QCA6390 ath11k',
+    order: 8,
+
+    mount: function (box) {
+      css();
+      var self = this;
+
+      var pings = [], fails = 0, downRate = 0, upRate = 0;
+      var ctl = null, busy = false, upBuf = null;
+
+      var root = el('div', 'hw');
+      add(root, el('div', 'hw-drv', 'Wi-Fi 内网测速 · QCA6390 ath11k'));
+
+      var grid = el('div', 'hw-metric');
+      function kv(label) {
+        var k = el('div', 'hw-kv');
+        add(k, el('b', null, label));
+        var v = el('span', null, '—');
+        add(k, v);
+        add(grid, k);
+        return v;
+      }
+      var vP = kv('Ping 均值'), vP95 = kv('Ping P95'), vPmax = kv('Ping 最大');
+      var vDMB = kv('下行 MB/s'), vDMb = kv('下行 Mbps');
+      var vUMB = kv('上行 MB/s'), vUMb = kv('上行 Mbps');
+      var vFail = kv('失败次数');
+      add(root, grid);
+
+      var row = el('div', 'hw-row');
+      var btnPing = el('button', 'hw-btn', 'Ping (20次)');
+      var btnD16 = el('button', 'hw-btn', '下行 16MB');
+      var btnD64 = el('button', 'hw-btn', '下行 64MB');
+      var btnU8 = el('button', 'hw-btn', '上行 8MB');
+      var btnFull = el('button', 'hw-btn pri', '完整跑一遍');
+      add(row, btnPing, btnD16, btnD64, btnU8, btnFull);
+      add(root, row);
+
+      var pcv = el('canvas', 'hw-canvas');
+      pcv.style.height = '90px';
+      add(root, pcv);
+
+      var noteEl = el('div', 'hw-hint', '');
+      add(root, noteEl);
+      add(box, root);
+
+      function note(msg) { noteEl.textContent = msg || ''; }
+
+      function setBusy(b) {
+        busy = b;
+        [btnPing, btnD16, btnD64, btnU8, btnFull].forEach(function (x) { x.disabled = b; });
+      }
+
+      function stats() {
+        if (!pings.length) {
+          vP.textContent = '—';
+          vP95.textContent = '—';
+          vPmax.textContent = '—';
+          return;
+        }
+        vP.textContent = mean(pings).toFixed(1);
+        vP95.textContent = p95(pings).toFixed(1);
+        vPmax.textContent = maxOf(pings).toFixed(1);
+      }
+
+      function drawPing() {
+        var g = ctx2d(pcv);
+        var c = g.c, w = g.w, h = g.h;
+        if (w < 2 || h < 2) return;
+        c.fillStyle = '#070b10';
+        c.fillRect(0, 0, w, h);
+        c.strokeStyle = '#1b2634';
+        c.lineWidth = 1;
+        c.beginPath();
+        c.moveTo(0, h - 3);
+        c.lineTo(w, h - 3);
+        c.stroke();
+        if (!pings.length) {
+          c.fillStyle = '#4a5a6e';
+          c.font = '11px ui-monospace,monospace';
+          c.fillText('无数据', 8, h / 2 + 4);
+          return;
+        }
+        var mx = Math.max(40, maxOf(pings) * 1.15);
+        var n = pings.length, bw = w / n;
+        for (var i = 0; i < n; i++) {
+          var v = pings[i];
+          var bh = Math.max(1, (v / mx) * (h - 6));
+          c.fillStyle = v < 30 ? '#7ee2a8' : v < 80 ? '#5bc0eb' : v < 150 ? '#ffd166' : '#ff6b6b';
+          c.fillRect(i * bw, h - bh, Math.max(1, bw - 1), bh);
+        }
+        c.fillStyle = '#5d7189';
+        c.font = '10px ui-monospace,monospace';
+        c.fillText(mx.toFixed(0) + 'ms', 4, 11);
+      }
+
+      function pingInner(n) {
+        var c = new AbortController();
+        ctl = c;
+        pings = [];
+        fails = 0;
+        vFail.textContent = '0';
+        var seq = 0;
+
+        function one() {
+          if (seq >= n) return Promise.resolve();
+          var i = seq++;
+          var t0 = performance.now();
+          return fetch('/api/ping?_=' + Date.now() + '_' + i, { cache: 'no-store', signal: c.signal })
+            .then(function (r) {
+              if (!r.ok) throw new Error('HTTP ' + r.status);
+              return r.json();
+            })
+            .then(function () {
+              pings.push(performance.now() - t0);
+            })
+            .catch(function (err) {
+              if (err && err.name === 'AbortError') throw err;
+              fails++;
+              vFail.textContent = String(fails);
+            })
+            .then(function () {
+              stats();
+              drawPing();
+              note('Ping ' + seq + '/' + n);
+              return one();
+            });
+        }
+
+        return one().then(function () {
+          if (!pings.length) throw new Error('全部失败');
+          var m = mean(pings), p = p95(pings), mx = maxOf(pings);
+          log('wifi', 'Ping ' + n + ' 次 · 均值 ' + m.toFixed(1) + 'ms · P95 ' + p.toFixed(1) +
+            'ms · 最大 ' + mx.toFixed(1) + 'ms · 失败 ' + fails, fails ? 'warn' : 'pass');
+          note('Ping 均值 ' + m.toFixed(1) + 'ms · P95 ' + p.toFixed(1) + 'ms');
+          setStatus('wifi', 'pass', m.toFixed(0) + ' ms · 丢包 ' + fails);
+        });
+      }
+
+      function downInner(mb) {
+        var c = new AbortController();
+        ctl = c;
+        var t0 = performance.now();
+        var bytes = 0, lastNote = 0;
+        note('↓ 0.0/' + mb + ' MB');
+
+        return fetch('/api/speed/down?mb=' + mb + '&_=' + Date.now(), { cache: 'no-store', signal: c.signal })
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            if (r.body && r.body.getReader) {
+              var rd = r.body.getReader();
+              function pump() {
+                return rd.read().then(function (res) {
+                  if (res.done) return;
+                  bytes += res.value ? res.value.byteLength : 0;
+                  if (bytes - lastNote > 1048576) {
+                    lastNote = bytes;
+                    note('↓ ' + (bytes / 1048576).toFixed(1) + '/' + mb + ' MB');
+                  }
+                  return pump();
+                });
+              }
+              return pump();
+            }
+            return r.arrayBuffer().then(function (b) { bytes += b.byteLength; });
+          })
+          .then(function () {
+            var sec = Math.max(0.001, (performance.now() - t0) / 1000);
+            downRate = (bytes / 1048576) / sec;
+            vDMB.textContent = downRate.toFixed(2);
+            vDMb.textContent = (downRate * 8).toFixed(1);
+            var msg = '下行 ' + mb + 'MB · ' + downRate.toFixed(2) + ' MB/s · ' +
+              (downRate * 8).toFixed(1) + ' Mbps · ' + sec.toFixed(2) + 's';
+            note(msg);
+            log('wifi', msg, 'pass');
+            setStatus('wifi', 'pass', '↓' + downRate.toFixed(2) + ' MB/s · ' +
+              (pings.length ? mean(pings).toFixed(0) : '—') + ' ms');
+            ctl = null;
+          });
+      }
+
+      function upBody(mb) {
+        var need = Math.round(mb * 1048576);
+        if (!upBuf || upBuf.byteLength !== need) {
+          upBuf = new Uint8Array(need);
+          upBuf.fill(0x5a);
+        }
+        return upBuf;
+      }
+
+      function upInner(mb) {
+        var c = new AbortController();
+        ctl = c;
+        var body = upBody(mb);
+        note('↑ 发送 ' + mb + ' MB…');
+        var t0 = performance.now();
+        return fetch('/api/speed/up', {
+          method: 'POST',
+          body: body,
+          headers: { 'Content-Type': 'application/octet-stream' },
+          signal: c.signal
+        }).then(function (r) {
+          var localMs = performance.now() - t0;
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.json().then(function (js) {
+            var bytes = (js && typeof js.bytes === 'number') ? js.bytes : body.byteLength;
+            var ms = (js && typeof js.ms === 'number' && js.ms > 5) ? js.ms : localMs;
+            upRate = (bytes / 1048576) / (ms / 1000);
+            vUMB.textContent = upRate.toFixed(2);
+            vUMb.textContent = (upRate * 8).toFixed(1);
+            var msg = '上行 ' + mb + 'MB · ' + upRate.toFixed(2) + ' MB/s · ' +
+              (upRate * 8).toFixed(1) + ' Mbps · ' + (ms / 1000).toFixed(2) + 's';
+            note(msg);
+            log('wifi', msg, 'pass');
+            setStatus('wifi', 'pass', '↑' + upRate.toFixed(2) + ' MB/s · ' +
+              (pings.length ? mean(pings).toFixed(0) : '—') + ' ms');
+            ctl = null;
+          });
+        });
+      }
+
+      function run(fn, label) {
+        if (busy) return;
+        setBusy(true);
+        setStatus('wifi', 'running', label + '中…');
+        fn().catch(function (err) {
+          if (err && err.name === 'AbortError') {
+            note('已中止');
+            return;
+          }
+          fails++;
+          vFail.textContent = String(fails);
+          note(label + ' 失败 · ' + ((err && err.message) || err));
+          log('wifi', label + ' 失败 · ' + ((err && err.message) || err), 'err');
+          setStatus('wifi', 'fail', label + ' 失败');
+        }).then(function () {
+          ctl = null;
+          setBusy(false);
+        });
+      }
+
+      function fullRun() {
+        if (busy) return;
+        setBusy(true);
+        setStatus('wifi', 'running', '完整测速中…');
+        log('wifi', '完整跑一遍 · Ping→16MB↓→8MB↑', 'info');
+        pingInner(20)
+          .then(function () { return downInner(16); })
+          .then(function () { return upInner(8); })
+          .then(function () {
+            var s = '↓' + downRate.toFixed(2) + ' / ↑' + upRate.toFixed(2) + ' MB/s · ' +
+              (pings.length ? mean(pings).toFixed(0) : '?') + ' ms';
+            note(s);
+            log('wifi', '全部完成 · ' + s, 'pass');
+            setStatus('wifi', 'pass', s);
+          })
+          .catch(function (err) {
+            if (err && err.name === 'AbortError') {
+              note('已中止');
+            } else {
+              fails++;
+              vFail.textContent = String(fails);
+              log('wifi', '完整跑一遍中断 · ' + ((err && err.message) || err), 'err');
+              setStatus('wifi', 'fail', '测速中断');
+              note('中断 · ' + ((err && err.message) || err));
+            }
+          })
+          .then(function () {
+            ctl = null;
+            setBusy(false);
+          });
+      }
+
+      btnPing.onclick = function () { run(function () { return pingInner(20); }, 'Ping'); };
+      btnD16.onclick = function () { run(function () { return downInner(16); }, '下行 16MB'); };
+      btnD64.onclick = function () { run(function () { return downInner(64); }, '下行 64MB'); };
+      btnU8.onclick = function () { run(function () { return upInner(8); }, '上行 8MB'); };
+      btnFull.onclick = fullRun;
+
+      self._start = function () {
+        stats();
+        drawPing();
+        log('wifi', '就绪 · /api/ping 与 speed 接口', 'info');
+      };
+      self._stop = function () {
+        if (ctl) {
+          try { ctl.abort(); } catch (e) { /* 忽略 */ }
+          ctl = null;
+        }
+        setBusy(false);
+      };
+    },
+
+    onShow: function () { if (this._start) this._start(); },
+    onHide: function () { if (this._stop) this._stop(); }
+  };
+
+  /* ---------------- 注册 ---------------- */
+
+  MODULES = [gpu, audio, touch, sensors, wifi];
+
+  (function boot() {
+    var attempts = 0;
+    function tryRegister() {
+      var D = window.DaguLab;
+      if (!D || typeof D.registerModule !== 'function') return false;
+      MODULES.forEach(function (m) {
+        try { D.registerModule(m); }
+        catch (e) { console.error('[hw] registerModule ' + m.id + ' 失败', e); }
+      });
+      return true;
+    }
+    if (tryRegister()) return;
+    var iv = setInterval(function () {
+      attempts++;
+      if (tryRegister() || attempts > 120) {
+        clearInterval(iv);
+        if (attempts > 120 && !window.DaguLab) {
+          console.error('[hw] DaguLab 未就绪，硬件模块未注册');
+        }
+      }
+    }, 50);
+  })();
+})();
