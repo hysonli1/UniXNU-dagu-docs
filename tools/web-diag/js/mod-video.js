@@ -35,6 +35,7 @@
 .mv-k{font-size:9.5px;color:var(--mut);letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mv-v{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mv-v.ok{color:var(--ok)}.mv-v.warn{color:var(--warn)}.mv-v.bad{color:var(--bad)}
+.mv-sub2{font-size:9px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:-1px}
 .mv-video,.mv-pane canvas,.mv-pane video{width:100%;display:block;background:#000;border:1px solid var(--bd);border-radius:8px}
 .mv-video{max-height:44vh;object-fit:contain}
 .mv-cv-wrap{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0 0}
@@ -142,15 +143,19 @@
 
   function metricStrip(host, keys) {
     var wrap = el('div', 'mv-metrics');
-    var cells = {};
+    var cells = {}, subs = {};
     keys.forEach(function (k) {
       var c = el('div', 'mv-m');
       c.appendChild(el('div', 'mv-k', k));
       var vv = el('div', 'mv-v', '—');
-      c.appendChild(vv);
+      var ss = el('div', 'mv-sub2', '');
+      ss.style.display = 'none';
+      c.appendChild(vv); c.appendChild(ss);
       wrap.appendChild(c);
       cells[k] = vv;
+      subs[k] = ss;
     });
+    cells.__subs = subs;
     host.appendChild(wrap);
     return cells;
   }
@@ -160,6 +165,60 @@
     if (!c) return;
     c.textContent = val == null ? '—' : String(val);
     c.className = 'mv-v' + (cls ? ' ' + cls : '');
+  }
+
+  /* 指标格副标（VPU OPP / 峰值等） */
+  function setSub(cells, key, txt) {
+    var s = cells && cells.__subs && cells.__subs[key];
+    if (!s) return;
+    s.textContent = txt || '';
+    s.style.display = txt ? '' : 'none';
+  }
+
+  /* ------------------------------------------------------------ VPU 频点 */
+
+  function vpuOf(t) {
+    if (!t || !t.connected || !t.vpu || t.vpu.mhz == null) return null;
+    var mhz = Number(t.vpu.mhz);
+    if (!isFinite(mhz)) return null;
+    var opp = t.vpu.opp, name = t.vpu.opp_name || '';
+    var sub = '';
+    if (opp != null && opp !== '') sub = 'OPP' + opp + (name ? ' ' + name : '');
+    else if (name) sub = name;
+    return { mhz: mhz, opp: opp, name: name, sub: sub };
+  }
+
+  /* 优先订阅 DaguLab.onTelemetry，同时 500ms 轮询 getTelemetry()，两种加载顺序都即时刷新 */
+  function createVpu(onData) {
+    var timer = 0, off = null, subscribed = false;
+    function subscribe() {
+      if (subscribed) return;
+      var L = window.DaguLab;
+      if (!L || typeof L.onTelemetry !== 'function') return;
+      subscribed = true;
+      try {
+        var r = L.onTelemetry(function (t) { onData(t); });
+        if (typeof r === 'function') off = r;
+        else if (r && typeof r.unsubscribe === 'function') off = function () { r.unsubscribe(); };
+      } catch (e) { /* 订阅失败退回轮询 */ }
+    }
+    function pull() {
+      subscribe();
+      var L = window.DaguLab;
+      onData(L && typeof L.getTelemetry === 'function' ? L.getTelemetry() : null);
+    }
+    function start() {
+      if (timer) return;
+      subscribe();
+      pull();
+      timer = setInterval(pull, 500);
+    }
+    function stop() {
+      if (timer) { clearInterval(timer); timer = 0; }
+      if (off) { try { off(); } catch (e) {} off = null; }
+      subscribed = false;
+    }
+    return { start: start, stop: stop, pull: pull };
   }
 
   /* ------------------------- 片源解析 / 分组 / 排序（纯函数，供离线自检） */
@@ -287,10 +346,10 @@
     var S = {
       list: [], ordered: [], cur: -1, curUrl: '', timer: 0, t0: 0, first: null,
       lastFrames: -1, lastAt: 0, fps: 0, passed: false, loading: false, rvfc: 0,
-      st: {}, dots: {}, groups: []
+      st: {}, dots: {}, groups: [], vpuLast: 0, vpuPeak: 0
     };
     var D = {}, M = {};
-    var KEYS = ['片名', '分辨率', '时长', '总帧', '掉帧', '掉帧率', '实时 fps', '首帧'];
+    var KEYS = ['片名', '分辨率', '时长', '总帧', '掉帧', '掉帧率', '实时 fps', '首帧', 'VPU 频点'];
 
     function build(container) {
       injectStyle();
@@ -319,6 +378,8 @@
       D.btnPlay = root.querySelector('[data-a="play"]');
       var btnMute = root.querySelector('[data-a="mute"]');
       M = metricStrip(root.querySelector('[data-r="metrics"]'), KEYS);
+      D.vpu = createVpu(updateVpu);
+      D.vpu.start();
 
       D.btnPlay.addEventListener('click', function () {
         var v = D.video;
@@ -346,9 +407,12 @@
         setM(M, '时长', '0:00 / ' + fmtTime(v.duration));
       });
       v.addEventListener('playing', function () {
-        if (S.first === null && S.t0) { S.first = performance.now() - S.t0; setM(M, '首帧', Math.round(S.first) + 'ms', 'ok'); }
+        if (S.first === null && S.t0) noteFirst(performance.now() - S.t0);
       });
-      v.addEventListener('ended', function () { stopTimer(); logg(ID, '播放结束', 'info'); });
+      v.addEventListener('ended', function () {
+        stopTimer();
+        logg(ID, '播放结束' + (S.vpuPeak ? ' · VPU 峰' + S.vpuPeak + 'MHz' : ''), 'info');
+      });
       v.addEventListener('error', function () {
         var err = v.error, code = err ? err.code : '?';
         logg(ID, '解码失败 code=' + code + (err && err.message ? ' ' + err.message : ''), 'err');
@@ -475,6 +539,32 @@
       });
     }
 
+    function updateVpu(t) {
+      var v = vpuOf(t);
+      if (!v) {
+        setM(M, 'VPU 频点', '--');
+        setSub(M, 'VPU 频点', '');
+        return;
+      }
+      S.vpuLast = v.mhz;
+      if (S.curUrl && v.mhz > S.vpuPeak) S.vpuPeak = v.mhz;
+      setM(M, 'VPU 频点', v.mhz + ' MHz', 'ok');
+      var sub = v.sub;
+      if (S.vpuPeak && S.vpuPeak > v.mhz) sub = (sub ? sub + ' · ' : '') + '峰' + S.vpuPeak;
+      setSub(M, 'VPU 频点', sub);
+    }
+
+    function vpuNote() {
+      return S.vpuLast ? ' · vpu=' + S.vpuLast + 'MHz' : '';
+    }
+
+    function noteFirst(ms) {
+      if (S.first !== null) return;
+      S.first = ms;
+      setM(M, '首帧', Math.round(ms) + 'ms', 'ok');
+      logg(ID, '首帧 ' + Math.round(ms) + 'ms' + vpuNote(), 'info');
+    }
+
     function select(i) {
       var o = S.ordered[i];
       if (!o || !o.src) return;
@@ -482,6 +572,7 @@
       var v = D.video, p = parseSrc(src.name);
       S.cur = i; S.curUrl = src.url; S.curTag = tag;
       S.first = null; S.passed = false; S.lastFrames = -1; S.fps = 0;
+      S.vpuPeak = 0;
       if (S.rvfc && v.cancelVideoFrameCallback) { try { v.cancelVideoFrameCallback(S.rvfc); } catch (e) {} }
       S.rvfc = 0;
       markActive(src.url);
@@ -499,7 +590,7 @@
       if (v.requestVideoFrameCallback) {
         S.rvfc = v.requestVideoFrameCallback(function () {
           S.rvfc = 0;
-          if (S.first === null) { S.first = performance.now() - S.t0; setM(M, '首帧', Math.round(S.first) + 'ms', 'ok'); }
+          if (S.first === null) noteFirst(performance.now() - S.t0);
         });
       }
       var pr = v.play();
@@ -549,9 +640,10 @@
       if (!S.passed && total >= 15 && !v.paused) {
         S.passed = true;
         var res = v.videoWidth ? (v.videoWidth + '×' + v.videoHeight) : '已播';
+        var vn = vpuNote();
         if (S.curUrl) setState(S.curUrl, 'ok');
-        stat(ID, 'pass', res + ' · 掉帧' + rate.toFixed(1) + '%');
-        logg(ID, 'PASS [' + (S.curTag || '') + '] ' + res + ' · 掉帧' + rate.toFixed(1) + '% · ' + S.fps.toFixed(1) + 'fps', 'pass');
+        stat(ID, 'pass', res + ' · 掉帧' + rate.toFixed(1) + '%' + vn);
+        logg(ID, 'PASS [' + (S.curTag || '') + '] ' + res + ' · 掉帧' + rate.toFixed(1) + '% · ' + S.fps.toFixed(1) + 'fps' + vn, 'pass');
       }
     }
 
@@ -567,7 +659,11 @@
       S.cur = -1; S.curUrl = ''; S.passed = false; S.first = null; S.lastFrames = -1; S.fps = 0;
       markActive('');
       KEYS.forEach(function (k) { setM(M, k, '—'); });
-      if (!quiet) { stat(ID, 'idle', '已停止'); logg(ID, '■ 停止', 'info'); }
+      if (!quiet) {
+        stat(ID, 'idle', '已停止');
+        logg(ID, '■ 停止' + (S.vpuPeak ? ' · VPU 峰' + S.vpuPeak + 'MHz' : ''), 'info');
+      }
+      S.vpuPeak = 0;
     }
 
     return {
@@ -577,10 +673,11 @@
       driver: 'AppleD5500 · IRIS2',
       order: 2,
       mount: function (container) { try { build(container); } catch (e) { logg(ID, '挂载失败: ' + e.message, 'err'); } },
-      onShow: function () { if (!S.list.length && D.root) loadList(); },
+      onShow: function () { if (D.vpu) D.vpu.start(); if (!S.list.length && D.root) loadList(); },
       onHide: function () {
         stopTimer();
         if (D.video) { try { D.video.pause(); } catch (e) {} }
+        if (D.vpu) D.vpu.stop();
       }
     };
   }
@@ -693,10 +790,11 @@
       view: 'main', busy: false, opt: { br: 'auto', dur: 3, input: 'canvas', fmt: 'avcc' },
       drawing: false, drawRaf: 0, rec: null, recStream: null, recTimer: 0,
       dec: null, pbTimer: 0, abort: false, matrixBusy: false,
-      blob: null, blobUrl: null, blobName: '', lastWC: null, pills: {}, runs: {}, chips: []
+      blob: null, blobUrl: null, blobName: '', lastWC: null, pills: {}, runs: {}, chips: [],
+      vpuLast: 0, vpuPeak: 0
     };
     var D = {}, M = {}, mx = null, mxCtx = null;
-    var KEYS = ['编码帧', 'Key 帧', '字节 · 码率', '耗时 · fps', '回放解码'];
+    var KEYS = ['编码帧', 'Key 帧', '字节 · 码率', '耗时 · fps', '回放解码', 'VPU 频点'];
 
     /* ------------------------------------------------------------ 挂载 */
 
@@ -763,6 +861,8 @@
         matrix: root.querySelector('[data-v="matrix"]')
       };
       M = metricStrip(root.querySelector('[data-r="metrics"]'), KEYS);
+      D.vpu = createVpu(updateVpu);
+      D.vpu.start();
 
       root.addEventListener('click', function (ev) {
         var t = ev.target;
@@ -943,6 +1043,28 @@
       KEYS.forEach(function (k) { setM(M, k, '—'); });
     }
 
+    function updateVpu(t) {
+      var v = vpuOf(t);
+      if (!v) {
+        setM(M, 'VPU 频点', '--');
+        setSub(M, 'VPU 频点', '');
+        return;
+      }
+      st.vpuLast = v.mhz;
+      if (st.busy && v.mhz > st.vpuPeak) st.vpuPeak = v.mhz;
+      setM(M, 'VPU 频点', v.mhz + ' MHz', 'ok');
+      var sub = v.sub;
+      if (st.vpuPeak && st.vpuPeak > v.mhz) sub = (sub ? sub + ' · ' : '') + '峰' + st.vpuPeak;
+      setSub(M, 'VPU 频点', sub);
+    }
+
+    function vpuNote() {
+      if (!st.vpuLast) return '';
+      var s = ' · vpu=' + st.vpuLast + 'MHz';
+      if (st.vpuPeak && st.vpuPeak > st.vpuLast) s += ' · 峰' + st.vpuPeak + 'MHz';
+      return s;
+    }
+
     /* ------------------------------------------------------- MediaRecorder */
 
     function runRec(res, k, btn, tag) {
@@ -962,6 +1084,7 @@
       D.pbTitle.textContent = '回放区 · MediaRecorder';
       D.cv.width = dim[0]; D.cv.height = dim[1];
       st.busy = true;
+      st.vpuPeak = 0;
       markPill(k, 'run', '…');
       btn.classList.add('on');
 
@@ -1024,7 +1147,7 @@
           startPbTimer();
           markPill(k, 'ok', fmtM(blob.size));
           stat(ID, 'pass', '[' + tag + '] MR ' + res + ' · ' + st.opt.dur + 's · ' + fmtMB(blob.size));
-          logg(ID, 'PASS [' + tag + '] MR ' + res + ' · ' + frames + ' 帧 · ' + fmtBytes(blob.size), 'pass');
+          logg(ID, 'PASS [' + tag + '] MR ' + res + ' · ' + frames + ' 帧 · ' + fmtBytes(blob.size) + vpuNote(), 'pass');
         } else {
           markPill(k, 'err', 'x');
           logg(ID, '产物为空', 'err'); stat(ID, 'fail', '产物为空');
@@ -1084,6 +1207,7 @@
       st.abort = false;
       resetMetrics();
       st.busy = true;
+      st.vpuPeak = 0;
       markPill(k, 'run', '…');
       btn.classList.add('on');
       D.cv.width = dim[0]; D.cv.height = dim[1];
@@ -1177,7 +1301,7 @@
         return;
       }
       markPill(k, 'ok', mfps.toFixed(1) + 'fps');
-      logg(ID, 'PASS ' + label + ' · codec=' + pick.codec, 'pass');
+      logg(ID, 'PASS ' + label + ' · codec=' + pick.codec + vpuNote(), 'pass');
       st.lastWC = decCfg ? { cfg: decCfg, chunks: chunks, label: label } : null;
       if (!decCfg) { stat(ID, 'pass', label); logg(ID, '无 decoderConfig，跳过回放', 'warn'); return; }
       await playWC(decCfg, chunks, label);
@@ -1446,8 +1570,8 @@
       driver: 'VtParavirt ver=3',
       order: 3,
       mount: function (container) { try { build(container); } catch (e) { logg(ID, '挂载失败: ' + e.message, 'err'); } },
-      onShow: function () { if (D.root) setView(st.view); },
-      onHide: function () { stopAll(true); }
+      onShow: function () { if (D.vpu) D.vpu.start(); if (D.root) setView(st.view); },
+      onHide: function () { stopAll(true); if (D.vpu) D.vpu.stop(); }
     };
   }
 
@@ -1456,6 +1580,7 @@
   if (typeof window !== 'undefined') {
     window.__daguVideoPure = {
       parseSrc: parseSrc, buildGroups: buildGroups, decPlan: decPlan, encPlan: encPlan,
+      vpuOf: vpuOf, createVpu: createVpu,
       CODEC_GROUPS: CODEC_GROUPS, RES_ORDER: RES_ORDER, ENC_GROUPS: ENC_GROUPS
     };
   }

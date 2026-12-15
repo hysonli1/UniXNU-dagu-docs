@@ -14,7 +14,7 @@ Routes
   /api/ping                {"ok":true,"ts":ms}
   /api/speed/down?mb=16    stream N MiB
   POST /api/speed/up       drain N bytes, report elapsed
-  /api/telemetry           200 JSON, USB CDC cache 1.2s
+  /api/telemetry           200 JSON, USB CDC cache 1.2s (cpu.freq/stats/video.status/video.opp/chg.status)
 """
 import argparse
 import json
@@ -178,6 +178,12 @@ RE_ZC = re.compile(r'\[vid\]\s+zc\b([^\n]*)')
 RE_HFI = re.compile(r'\[vid\]\s+hfi\b([^\n]*)')
 RE_IRQ = re.compile(r'\[usb\]\s+GPU-IRQ:([^\n]*)')
 RE_TEMP = re.compile(r'\btemp=([+-]?\d+(?:\.\d+)?)C')
+# video.opp:  [vid] opp0 LOW_SVS rcg=720MHz vpu=240MHz ...
+RE_OPP_ROW = re.compile(r'\[vid\]\s+opp(\d+)\s+(\w+)\s+rcg=(\d+)MHz\s+vpu=(\d+)MHz')
+# video.opp:  [vid] opp=0 (LOW_SVS) mode=0x... lock=1 ...
+RE_OPP_APPLIED = re.compile(r'\[vid\]\s+opp=(\d+)\s*\(([^)]*)\)')
+# video.opp:  [vid] opp target=0 mode=auto hi_sess=0 ...
+RE_OPP_TARGET = re.compile(r'\[vid\]\s+opp\s+target=(\d+)\s+mode=(\w+)')
 
 
 def _num(s, key):
@@ -209,6 +215,9 @@ def parse_telemetry(text):
     stats = irq = sess = zc = hfi = None
     services = {}
     zone = templ = plug = icl = fcc = None
+    opp_table = {}
+    opp_applied = opp_target = None
+    opp_applied_name = opp_mode = None
 
     for line in text.splitlines():
         m = RE_MODE.search(line)
@@ -232,6 +241,24 @@ def parse_telemetry(text):
             continue
         if '[usb] GPU-IRQ' in line:
             irq = line
+            continue
+        m = RE_OPP_ROW.search(line)
+        if m:
+            opp_table[int(m.group(1))] = {
+                'name': m.group(2),
+                'rcg': int(m.group(3)),
+                'vpu': int(m.group(4)),
+            }
+            continue
+        m = RE_OPP_APPLIED.search(line)
+        if m:
+            opp_applied = int(m.group(1))
+            opp_applied_name = m.group(2).strip() or None
+            continue
+        m = RE_OPP_TARGET.search(line)
+        if m:
+            opp_target = int(m.group(1))
+            opp_mode = m.group(2)
             continue
         m = RE_SERVICE.search(line)
         if m:
@@ -275,6 +302,9 @@ def parse_telemetry(text):
     dec = _num(services.get('AppleD5500', ''), 'frames')
     enc = _num(services.get('VtParavirt', ''), 'frames')
     sessv = RE_SESS.sub(r'\1', sess or '') if sess else ''
+    # applied OPP wins over the requested target; table gives vpu/rcg per level
+    opp_idx = opp_applied if opp_applied is not None else opp_target
+    opp_row = opp_table.get(opp_idx) if opp_idx is not None else None
 
     data = {
         'connected': bool(clusters or stats),
@@ -297,7 +327,11 @@ def parse_telemetry(text):
             'active': _txt(sessv, 'active'),
             'zc_hits': _int(zc, 'hits'),
             'hfi_to': _int(hfi, 'timeouts'),
-            'mhz': None,
+            'mhz': opp_row['vpu'] if opp_row else None,
+            'rcg_mhz': opp_row['rcg'] if opp_row else None,
+            'opp': opp_idx,
+            'opp_name': (opp_row['name'] if opp_row else None) or opp_applied_name,
+            'opp_mode': opp_mode,
         },
         'npu': {'status': '未接入', 'mhz': None},
         'disp': {'hz': _int(stats, 'disp_hz'), 'bl_pct': bl_pct},
@@ -342,6 +376,7 @@ def get_telemetry(force=False):
             for name, sig in (('cpu.freq', b'prime P:'),
                               ('stats', b'STATS v='),
                               ('video.status', b'zc enabled='),
+                              ('video.opp', b'outctrl='),
                               ('chg.status', b'target icl=')):
                 try:
                     buf += CDC.cmd(name, sig, 0.35)

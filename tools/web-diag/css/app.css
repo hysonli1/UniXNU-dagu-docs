@@ -192,7 +192,7 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .t-val i { font-size: 10px; font-style: normal; color: var(--dim-2); }
 .t-meta { font-size: 10px; color: var(--dim-2); font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: #1c222d; }
-.t-bar > span { display: block; height: 100%; width: 0; background: var(--blue); transition: width .4s ease; }
+.t-bar > span { display: block; height: 100%; width: 0; min-width: 2px; background: var(--blue); transition: width .4s ease; }
 .t-bar.g > span { background: var(--green); }
 .t-bar.o > span { background: var(--orange); }
 .t-bar.r > span { background: var(--red); }

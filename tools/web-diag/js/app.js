@@ -27,6 +27,8 @@
 
   var PILL = { idle: '未测', running: '运行中', pass: 'PASS', fail: 'FAIL' };
   var STATES = { idle: 1, running: 1, pass: 1, fail: 1 };
+  var VF_MIN = 240;   /* VPU OPP0 */
+  var VF_MAX = 444;   /* VPU OPP3 */
 
   /* ------------------------------------------------------------- state */
   var S = {
@@ -213,6 +215,28 @@
   /* ------------------------------------------------------------ telemetry */
   function getTelemetry() { return S.tele; }
 
+  /* telemetry subscribers: mod-video/mod-hardware can read live VPU freq without polling */
+  var teleSubs = [];
+
+  function onTelemetry(fn) {
+    if (typeof fn !== 'function') return function () {};
+    teleSubs.push(fn);
+    if (S.tele) {
+      try { fn(S.tele); } catch (e) { log('app', '遥测回调异常 ' + (e && e.message || e), 'error'); }
+    }
+    return function () {
+      var i = teleSubs.indexOf(fn);
+      if (i >= 0) teleSubs.splice(i, 1);
+    };
+  }
+
+  function emitTelemetry(t) {
+    if (!teleSubs.length) return;
+    teleSubs.slice().forEach(function (fn) {
+      try { fn(t); } catch (e) { log('app', '遥测回调异常 ' + (e && e.message || e), 'error'); }
+    });
+  }
+
   async function jsonGet(url) {
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 4500);
@@ -231,11 +255,13 @@
       var t = await jsonGet('/api/telemetry');
       S.tele = t;
       paintTelemetry(t);
+      emitTelemetry(t);
       var dot = $('#teleDot');
       if (dot) dot.className = 'dot ' + (t && t.connected ? 'ok live' : 'bad');
     } catch (err) {
       S.tele = null;
       paintTelemetry(null);
+      emitTelemetry(null);
       var d2 = $('#teleDot');
       if (d2) d2.className = 'dot bad';
     }
@@ -246,7 +272,7 @@
     { id: 'cpu-G', label: 'CPU4..6 (G)', tag: 'G', bar: '' },
     { id: 'cpu-P', label: 'CPU7 (P)', tag: 'P', bar: '' },
     { id: 'gpu', label: 'GPU (A650)', tag: 'ON', bar: 'g' },
-    { id: 'vpu', label: 'VPU (IRIS2)', tag: '-- MHz', bar: 'o' },
+    { id: 'vpu', label: 'VPU (IRIS2)', tag: '--', bar: 'o' },
     { id: 'npu', label: 'NPU (CDSP)', tag: 'off', bar: '' },
     { id: 'dpu', label: 'DPU / RAM', tag: '背光', bar: '' },
     { id: 'pwr', label: '温控 / 充电', tag: 'plug', bar: 'g' }
@@ -298,7 +324,7 @@
       if (tm) tm.textContent = t && t.reason === 'no-data' ? '无数据' : '未连接';
       ['cpu-L', 'cpu-G', 'cpu-P'].forEach(function (k) { cell(k, '--', 'MHz', 'USB CDC 未连', 0); });
       cell('gpu', '--', 'MHz', 'on -- · err --', 0, 'OFF', 'off');
-      cell('vpu', '--', '', '解 -- · 编 --', 0, '-- MHz');
+      cell('vpu', '--', 'MHz', '解 -- · 编 --', 0, '--');
       cell('npu', '--', '', '未接入', 0, 'off');
       cell('dpu', '--', 'Hz', 'Free -- · Wire -- MB', 0, '--%');
       cell('pwr', '--', '°C', '-- mA', 0, '--');
@@ -320,13 +346,14 @@
     cell('gpu', n(g.mhz), 'MHz', (g.on ? 'ON' : 'OFF') + ' · err ' + n(g.errs) + ' · hang ' + n(g.hangs),
       g.on ? 100 : 0, g.on ? 'ON' : 'OFF', g.on ? 'on' : 'off');
 
+    /* VPU (IRIS2): live OPP frequency 240/338/366/444 MHz + sessions + frames */
     var v = t.vpu || {};
-    var act = v.active || '--/--';
-    var ratio = 0;
-    var mm = /^(\d+)\/(\d+)$/.exec(act);
-    if (mm && Number(mm[2])) ratio = (Number(mm[1]) / Number(mm[2])) * 100;
-    cell('vpu', act, '', '解 ' + n(v.dec_frames) + ' · 编 ' + n(v.enc_frames), ratio,
-      v.mhz == null ? '-- MHz' : v.mhz + ' MHz');
+    var vf = v.mhz;
+    var vp = vf == null ? 0 : ((vf - VF_MIN) / (VF_MAX - VF_MIN)) * 100;
+    var oppLabel = v.opp == null ? 'OPP --' : 'OPP' + v.opp + (v.opp_name ? ' ' + v.opp_name : '');
+    cell('vpu', vf == null ? '--' : vf, 'MHz',
+      oppLabel + ' · 解' + n(v.dec_frames) + ' / 编' + n(v.enc_frames),
+      vp, v.active || '--/--');
 
     cell('npu', '--', '', (t.npu && t.npu.status) || '未接入', 0, 'off');
     var npu = $('[data-tc="npu"]');
@@ -965,6 +992,7 @@
     setStatus: setStatus,
     navigate: navigate,
     getTelemetry: getTelemetry,
+    onTelemetry: onTelemetry,
     init: init,
     /* documented extras */
     toast: toast,

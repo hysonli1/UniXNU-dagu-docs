@@ -37,8 +37,17 @@ python3 server.py --port 8765 --cdc /dev/cu.usbmodemDAGUDBG011
 | `POST /api/speed/up` | 丢弃 Content-Length 字节，返回 `{"bytes":N,"ms":elapsed}` |
 | `/api/telemetry` | USB CDC 遥测，线程锁 + 1.2s 缓存；设备不在时 `{"connected":false}` |
 
-遥测依次发 `cpu.freq` / `stats` / `video.status` / `chg.status`（每条 ≤0.35s，命中响应即提前返回），
+遥测依次发 `cpu.freq` / `stats` / `video.status` / `video.opp` / `chg.status`（每条 ≤0.35s，命中响应即提前返回），
 解析 CPU 三簇 / GPU / VPU / DPU / RAM / 充电，`?force=1` 可绕过缓存。
+
+`vpu` 含实时频点（来自 `[vid] opp=N` 实测档位，读不到时回落 `null`）：
+
+```json
+{"mhz": 240, "rcg_mhz": 720, "opp": 0, "opp_name": "LOW_SVS", "opp_mode": "auto",
+ "active": "0/6", "dec_frames": 5039, "enc_frames": 717}
+```
+
+档位表：`opp0 LOW_SVS 240MHz` / `opp1 SVS 338` / `opp2 SVS_L1 366` / `opp3 NOM 444`。
 
 ## 前端模块接口
 
@@ -67,6 +76,8 @@ DaguLab.log('decode', '帧 2136', 'pass');    // info | pass | ok | warn | err |
 DaguLab.setStatus('decode', 'pass', '4K60 · 2136 帧'); // idle|running|pass|fail
 DaguLab.navigate('encode');
 DaguLab.getTelemetry();   // 最新 /api/telemetry 对象
+var off = DaguLab.onTelemetry(function (t) { /* 每次刷新回调；t=null 表示断开 */ });
+off();                    // 取消订阅
 DaguLab.toast('已复制');   // 附加工具
 DaguLab.openSheet(title, html, [{label, fn, pri, close}]);
 ```
