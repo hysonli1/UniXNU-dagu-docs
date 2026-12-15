@@ -22,10 +22,8 @@ Routes
 """
 import argparse
 import json
-from collections import deque
 import os
 import re
-import shlex
 import socket
 import socketserver
 import ssl
@@ -61,154 +59,6 @@ CFG = {'videos': '', 'log_file': '', 'ca_cert': '', 'agent_proxy': ''}
 LOG_LOCK = threading.Lock()
 
 LOCAL_HINT = 'use local 127.0.0.1:8766'
-
-ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
-SYSLOG_RE = re.compile(
-    r'^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+'
-    r'([^\[\{\s]+)(?:\{([^}]*)\})?\[(\d+)\]\s+<([^>]+)>:\s*(.*)$'
-)
-SYSLOG_LEVEL = {
-    'DEBUG': 1, 'INFO': 2, 'NOTICE': 3, 'DEFAULT': 3,
-    'WARNING': 4, 'WARN': 4, 'ERROR': 4, 'FAULT': 5, 'CRITICAL': 5,
-}
-
-
-class SyslogRing:
-    """后台跑 USB syslog（如 pymobiledevice3 syslog live），在内存保留最新 2000 条。
-
-    仅作为 `/agent/api/logs/userspace` 在板内返回 0 条时的热兜底；支持自动重连（拔插/重启）。
-    """
-
-    def __init__(self, cmd, maxlen=2000):
-        self.argv = shlex.split(cmd)
-        self.buf = deque(maxlen=maxlen)
-        self.lock = threading.Lock()
-        self.stop_ev = threading.Event()
-        self.proc = None
-        self.total = 0
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
-
-    def _run(self):
-        while not self.stop_ev.is_set():
-            proc = None
-            try:
-                env = dict(os.environ)
-                env['PYTHONUNBUFFERED'] = '1'
-                proc = subprocess.Popen(
-                    self.argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    text=True, encoding='utf-8', errors='replace', bufsize=1, env=env,
-                )
-                self.proc = proc
-                for raw in proc.stdout:
-                    if self.stop_ev.is_set():
-                        break
-                    line = ANSI_RE.sub('', raw).rstrip('\r\n')
-                    if not line:
-                        continue
-                    m = SYSLOG_RE.match(line)
-                    now = time.time()
-                    if m:
-                        ts, proc_name, sub, pid_s, lvl_s, msg = m.groups()
-                        entry = {
-                            'epoch': now,
-                            'ts': ts.replace(' ', 'T'),
-                            'pid': int(pid_s),
-                            'process': proc_name,
-                            'subsystem': sub or '',
-                            'category': '',
-                            'level': SYSLOG_LEVEL.get(lvl_s.upper(), 3),
-                            'message': msg[:1024],
-                        }
-                    else:
-                        entry = {
-                            'epoch': now,
-                            'ts': time.strftime('%Y-%m-%dT%H:%M:%S'),
-                            'pid': 0,
-                            'process': '',
-                            'subsystem': '',
-                            'category': '',
-                            'level': 3,
-                            'message': line[:1024],
-                        }
-                    with self.lock:
-                        self.buf.append(entry)
-                        self.total += 1
-            except OSError:
-                pass
-            finally:
-                self.proc = None
-                if proc is not None:
-                    try:
-                        proc.terminate()
-                        proc.wait(timeout=1.0)
-                    except Exception:
-                        try:
-                            proc.kill()
-                        except Exception:
-                            pass
-            if not self.stop_ev.is_set():
-                self.stop_ev.wait(3.0)
-
-    def query(self, query_str):
-        qs = parse_qs(query_str or '')
-        try:
-            since_s = max(0, min(int((qs.get('since_s') or ['60'])[0]), 86400))
-        except ValueError:
-            since_s = 60
-        try:
-            limit = max(1, min(int((qs.get('limit') or ['300'])[0]), 2000))
-        except ValueError:
-            limit = 300
-        proc_f = (qs.get('process') or [''])[0].strip().lower()
-        sub_f = (qs.get('subsystem') or [''])[0].strip().lower()
-        boot_rel = 'since_boot' in qs
-        cutoff = 0.0 if (boot_rel or since_s <= 0) else (time.time() - since_s)
-
-        with self.lock:
-            snap = list(self.buf)
-            ring_len = len(snap)
-            total = self.total
-
-        matched = []
-        for e in snap:
-            if cutoff > 0.0 and e['epoch'] < cutoff:
-                continue
-            if proc_f and proc_f not in e['process'].lower():
-                continue
-            if sub_f and sub_f not in e['subsystem'].lower():
-                continue
-            matched.append({
-                'ts': e['ts'],
-                'pid': e['pid'],
-                'process': e['process'],
-                'subsystem': e['subsystem'],
-                'category': e['category'],
-                'level': e['level'],
-                'message': e['message'],
-            })
-        if len(matched) > limit:
-            matched = matched[-limit:]
-        return {
-            'ok': True,
-            'source': 'usb-syslog',
-            'ring': ring_len,
-            'total': total,
-            'count': len(matched),
-            'entries': matched,
-        }
-
-    def stop(self):
-        self.stop_ev.set()
-        proc = self.proc
-        if proc is not None:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
-
-
-SYSLOG_RING = None
 
 
 def append_log(ip, body):
@@ -616,19 +466,8 @@ class Handler(BaseHTTPRequestHandler):
             code = exc.code
             ctype = exc.headers.get('Content-Type') if exc.headers else 'application/json; charset=utf-8'
         except (URLError, OSError) as exc:
-            if method == 'GET' and sub == '/api/logs/userspace' and SYSLOG_RING is not None:
-                self._json(SYSLOG_RING.query(parsed.query))
-                return
             self._json({'ok': False, 'error': 'upstream unreachable: %s' % exc}, 502)
             return
-        if method == 'GET' and sub == '/api/logs/userspace' and SYSLOG_RING is not None:
-            try:
-                j = json.loads(body.decode('utf-8', 'replace'))
-                if not j.get('ok') or int(j.get('count') or 0) == 0:
-                    self._json(SYSLOG_RING.query(parsed.query))
-                    return
-            except Exception:
-                pass
         self.send_response(code)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
@@ -840,16 +679,10 @@ def main():
                     help='local CA / server cert directory (default /tmp/dagu-webdiag-cert)')
     ap.add_argument('--agent-proxy', dest='agent_proxy', default='',
                     help='optional upstream dagu-diagd URL (e.g. http://127.0.0.1:18766) exposed at /agent/api/*')
-    ap.add_argument('--syslog-cmd', dest='syslog_cmd', default='',
-                    help='optional live syslog command (e.g. "pymobiledevice3 syslog live") for /agent/api/logs/userspace fallback')
     args = ap.parse_args()
 
     CFG.update(videos=os.path.abspath(args.videos), log_file=args.log_file,
                agent_proxy=(args.agent_proxy or '').strip())
-    global SYSLOG_RING
-    if (args.syslog_cmd or '').strip():
-        SYSLOG_RING = SyslogRing(args.syslog_cmd.strip())
-
     log_dir = os.path.dirname(args.log_file)
     if log_dir:
         try:
@@ -892,8 +725,6 @@ def main():
     except KeyboardInterrupt:
         print('\nbye', flush=True)
     finally:
-        if SYSLOG_RING is not None:
-            SYSLOG_RING.stop()
         httpd.server_close()
 
 

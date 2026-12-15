@@ -170,7 +170,7 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .b-m { font-size: 10.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ------------------------------------------------------------- telemetry */
-.tele-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.tele-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
 .tcell {
   position: relative;
   background: var(--card-2);

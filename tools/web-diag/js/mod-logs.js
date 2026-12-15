@@ -1,4 +1,4 @@
-/* dagu Hardware Lab — 系统日志（内核 / 用户态 / 崩溃 / 全部节点）
+/* dagu Hardware Lab — 系统日志（内核 / 崩溃 / 全部节点）
  * 数据源：本机 dagu-diagd（默认 127.0.0.1:8766），绝不走远端网页服务器的串口。
  * 性能：文本区最多保留 800 行；onHide() 停止跟流定时器并 abort 所有未完成请求。
  */
@@ -11,14 +11,13 @@
 
   var TABS = [
     { k: 'klog', t: '内核日志', s: 'KLOG' },
-    { k: 'oslog', t: '用户态日志', s: 'OSLog' },
     { k: 'crash', t: '崩溃日志', s: '.ips' },
     { k: 'nodes', t: '全部节点', s: 'nodes' }
   ];
 
   var ST = {
     tab: 'klog',
-    lines: { klog: [], oslog: [] },
+    lines: { klog: [] },
     cursor: '',
     follow: 0,
     ctrls: [],
@@ -171,23 +170,6 @@
         '<pre class="lg-out" data-out="klog">点「拉取最新」读取内核日志</pre>' +
         '</section>';
     }
-    if (k === 'oslog') {
-      return '<section class="lg-pane" data-pane="oslog" hidden>' +
-        '<div class="lg-tools">' +
-        '<select class="lg-sel" data-f="since" aria-label="时间窗">' +
-        '<option value="30">30s</option><option value="60">60s</option>' +
-        '<option value="300">300s</option></select>' +
-        '<select class="lg-sel" data-f="limit" aria-label="条数">' +
-        '<option value="200">200 条</option><option value="500">500 条</option></select>' +
-        '<input class="lg-in" data-f="proc" placeholder="process">' +
-        '<input class="lg-in" data-f="subsys" placeholder="subsystem">' +
-        '<button type="button" class="btn mini pri" data-a="o-go">刷新</button>' +
-        '<button type="button" class="btn mini" data-a="o-dl">下载 .txt</button>' +
-        '</div>' +
-        '<p class="lg-hint">OSLog 用户态日志 · 可按进程 / subsystem 过滤</p>' +
-        '<pre class="lg-out" data-out="oslog">选择范围后点「刷新」</pre>' +
-        '</section>';
-    }
     if (k === 'crash') {
       return '<section class="lg-pane" data-pane="crash" hidden>' +
         '<div class="lg-tools">' +
@@ -230,7 +212,7 @@
 
     var t = api && api.getTelemetry ? api.getTelemetry() : null;
     if (t) onTele(t);
-    setStatus('idle', 'Kernel · OSLog · Crash');
+    setStatus('idle', 'Kernel · Crash');
   }
 
   function onClick(e) {
@@ -248,8 +230,6 @@
       case 'k-follow': if (ST.follow) stopFollow(); else startFollow(); break;
       case 'k-clear': ST.lines.klog = []; ST.cursor = ''; paintLog('klog'); break;
       case 'k-dl': dlText('klog', 'klog'); break;
-      case 'o-go': osFetch(); break;
-      case 'o-dl': dlText('oslog', 'oslog'); break;
       case 'c-list': loadCrashes(); break;
       case 'c-dl': dlCrash(); break;
       case 'n-re': if (NP) NP.refresh(); break;
@@ -277,7 +257,6 @@
     });
     if (k === 'nodes' && NP) NP.refresh();
     if (k === 'crash' && !ST.crashes.length) loadCrashes();
-    if (k === 'oslog' && !ST.lines.oslog.length) osFetch();
   }
 
   /* ------------------------------------------------------------- banner */
@@ -362,27 +341,6 @@
     if (b) { b.classList.remove('on'); b.textContent = '自动跟流'; }
   }
 
-  /* ------------------------------------------------------------- 用户态 */
-  async function osFetch() {
-    var since = (qs('[data-f="since"]') || {}).value || '30';
-    var limit = (qs('[data-f="limit"]') || {}).value || '200';
-    var proc = (qs('[data-f="proc"]') || {}).value || '';
-    var subsys = (qs('[data-f="subsys"]') || {}).value || '';
-    var q = '/api/logs/userspace?since_s=' + encodeURIComponent(since) +
-      '&limit=' + encodeURIComponent(limit);
-    if (proc) q += '&process=' + encodeURIComponent(proc);
-    if (subsys) q += '&subsystem=' + encodeURIComponent(subsys);
-    try {
-      var j = await fetchAgent(q, { timeout: 6000 });
-      ST.lines.oslog = [];
-      appendLines('oslog', textOf(j), false);
-      setStatus('pass', 'OSLog ' + ST.lines.oslog.length + ' 行');
-      logg('用户态日志 ' + ST.lines.oslog.length + ' 行', 'ok');
-    } catch (e) {
-      if (!isAbort(e)) fail('用户态日志', e);
-    }
-  }
-
   /* --------------------------------------------------------------- 崩溃 */
   async function loadCrashes() {
     var box = qs('[data-out="crash-list"]');
@@ -448,7 +406,7 @@
   function dlText(kind, label) {
     var lines = ST.lines[kind] || [];
     if (!lines.length) { toast('暂无内容'); return; }
-    var ext = kind === 'klog' ? '.log' : '.txt';
+    var ext = '.log';
     var name = 'dagu-' + label + '-' + stampTxt() + ext;
     var ok = download(name, lines.join('\n') + '\n');
     toast(ok ? '已下载 ' + name : '下载失败');
@@ -494,7 +452,7 @@
     id: ID,
     name: '系统日志',
     icon: '🧾',
-    driver: 'Kernel · OSLog · Crash',
+    driver: 'Kernel · Crash',
     order: 8,
     card: true,
     mount: mount,

@@ -293,103 +293,12 @@
     }
   }
 
-  /* 统一适配器：/api/nodes → 稳定 tele 对象（cpu 逐核、无电压、缺项 null） */
-  function normalizeNodes(raw) {
-    var nodes = raw && Array.isArray(raw.nodes) ? raw.nodes : [];
-    var map = Object.create(null);
-    for (var i = 0; i < nodes.length; i++) {
-      var nd = nodes[i];
-      if (!nd || !nd.path) continue;
-      map[nd.path] = (nd.num !== undefined && nd.num !== null) ? nd.num : nd.value;
-    }
+  /* 硬件信息分割层：一次 /api/nodes → HwStore 标准硬件域（js/hw-store.js，index.html 先加载）。
+     本文件不再手工扫描节点；S.tele 始终指向 HwStore.get()，离线态由 HwStore.offline() 同形提供。 */
+  var Hw = window.HwStore;
+  if (!Hw) console.error('[dagu] 缺少 js/hw-store.js（必须在 app.js 之前加载）');
 
-    var cores = scanCores(map, /^cpu\.(\d+)\.freq_mhz$/);
-    if (!cores.length) cores = scanCores(map, /^cpu\.(\d+)\.mhz$/);
-
-    var gpuMhz = numOf(pick(map, ['gpu.freq_mhz', 'gpu.mhz']));
-    var gpuAct = numOf(map['gpu.active']);
-    var gpu = (gpuMhz == null && gpuAct == null && map['gpu.fences'] === undefined &&
-      pick(map, ['gpu.errors', 'gpu.errs']) === null) ? null : {
-      mhz: gpuMhz,
-      active: gpuAct,
-      fences: numOf(map['gpu.fences']),
-      errs: numOf(pick(map, ['gpu.errors', 'gpu.errs']))
-    };
-
-    var vpuMhz = numOf(pick(map, ['vpu.freq_mhz', 'vpu.mhz']));
-    var vpu = (vpuMhz == null && map['vpu.opp'] === undefined &&
-      map['vpu.dec_frames'] === undefined) ? null : {
-      mhz: vpuMhz,
-      opp: numOf(map['vpu.opp']),
-      opp_name: map['vpu.opp_name'] == null ? null : String(map['vpu.opp_name']),
-      active: numOf(map['vpu.active']),
-      dec_frames: numOf(map['vpu.dec_frames']),
-      enc_frames: numOf(map['vpu.enc_frames']),
-      enc_err: numOf(pick(map, ['vpu.errors', 'vpu.err']))
-    };
-
-    var hz = numOf(pick(map, ['disp.panel.hz', 'disp.hz']));
-    var blMax = numOf(pick(map, ['disp.bl.max', 'bl.max']));
-    var blLvl = numOf(pick(map, ['disp.bl.level', 'bl.level']));
-    var blPct = (blMax != null && blMax > 0 && blLvl != null) ? Math.round((blLvl / blMax) * 100) : null;
-    var disp = (hz == null && blPct == null) ? null : { hz: hz, bl_pct: blPct };
-
-    var freeKb = numOf(map['mem.free_kb']);
-    var wiredKb = numOf(map['mem.wired_kb']);
-    var mem = (freeKb == null && wiredKb == null) ? null : {
-      free_mb: freeKb == null ? null : Math.round(freeKb / 1024),
-      wired_mb: wiredKb == null ? null : Math.round(wiredKb / 1024)
-    };
-
-    var upMs = numOf(map['sys.uptime_ms']);
-
-    return {
-      connected: true,
-      ok: !!(raw && raw.ok !== false),
-      platform: raw && raw.platform ? String(raw.platform) : '',
-      agent: getAgentUrl(),
-      ts: raw && raw.ts ? raw.ts : 0,
-      uptime_s: upMs == null ? null : Math.round(upMs / 1000),
-      nodes: nodes,
-      map: map,
-      cpu: cores,
-      gpu: gpu,
-      vpu: vpu,
-      disp: disp,
-      mem: mem
-    };
-  }
-
-  function pick(map, keys) {
-    for (var i = 0; i < keys.length; i++) {
-      var v = map[keys[i]];
-      if (v !== undefined && v !== null && v !== '') return v;
-    }
-    return null;
-  }
-
-  /* 逐核：优先 cpu.N.freq_mhz，兼容 cpu.N.mhz */
-  function scanCores(map, re) {
-    var out = [];
-    for (var p in map) {
-      var m = re.exec(p);
-      if (!m) continue;
-      var mhz = numOf(map[p]);
-      if (mhz == null) continue;
-      out.push({ core: Number(m[1]), mhz: mhz });
-    }
-    out.sort(function (a, b) { return a.core - b.core; });
-    return out;
-  }
-
-  function offlineTele() {
-    return {
-      connected: false, ok: false, platform: '', agent: getAgentUrl(), ts: 0, uptime_s: null,
-      nodes: [], map: Object.create(null), cpu: [], gpu: null, vpu: null, disp: null, mem: null
-    };
-  }
-
-  function getTelemetry() { return S.tele; }
+  function getTelemetry() { return Hw ? Hw.get() : S.tele; }
 
   /* telemetry subscribers: mod-video/mod-hardware 读实时 VPU/GPU，无需轮询 */
   var teleSubs = [];
@@ -476,7 +385,7 @@
           throw e0;
         }
       }
-      var t = normalizeNodes(raw);
+      var t = Hw.ingest(raw, { agent: getAgentUrl() });
       S.tele = t;
       syncNodeProfile(t.map);
       ok = true;
@@ -492,7 +401,7 @@
       if (S.teleFails === 0) {
         log('app', '本机节点失败 · ' + (err && err.name ? err.name + ': ' : '') + (err && err.message || err), 'warn');
       }
-      var off = offlineTele();
+      var off = Hw.setOffline(getAgentUrl());
       S.tele = off;
       syncNodeProfile(null);
       paintTelemetry(off);
@@ -599,9 +508,59 @@
   var TELE_CELLS = [
     { id: 'gpu', label: 'GPU', tag: 'OFF', bar: 'g' },
     { id: 'vpu', label: 'VPU', tag: '--', bar: 'o' },
-    { id: 'dpu', label: 'DPU', tag: '--', bar: '' },
+    { id: 'dpu', label: 'DPU', tag: '--', bar: 'g' },
     { id: 'mem', label: '内存', tag: 'MB', bar: '' }
   ];
+  /* 电池格：只有本机节点给出 power.battery 才插入（Android/桌面无电池数据 → 整格不渲染） */
+  var BAT_CELL = { id: 'bat', label: '电池', tag: '--', bar: 'g' };
+
+  function teleCellHtml(c) {
+    return '<div class="tcell" data-tc="' + c.id + '">' +
+      '<div class="t-top"><span class="t-label">' + esc(c.label) +
+      '</span><span class="t-tag" data-tag="' + c.id + '">' + esc(c.tag) + '</span></div>' +
+      '<div class="t-val"><b data-v="' + c.id + '">--</b><i data-u="' + c.id + '"></i></div>' +
+      '<div class="t-meta" data-m="' + c.id + '">--</div>' +
+      (c.bar ? '<div class="t-bar ' + c.bar + '"><span data-p="' + c.id + '"></span></div>' : '') +
+      '</div>';
+  }
+
+  /* 惰性增删电池格：数据消失时连 DOM 一起移除，并清掉该格绘制缓存 */
+  function ensureBatCell(present) {
+    var box = $('#teleCells');
+    if (!box) return;
+    var has = !!$('[data-tc="bat"]', box);
+    if (present === has) return;
+    if (present) {
+      box.insertAdjacentHTML('beforeend', teleCellHtml(BAT_CELL));
+    } else {
+      var cellEl = $('[data-tc="bat"]', box);
+      if (cellEl && cellEl.parentNode) cellEl.parentNode.removeChild(cellEl);
+    }
+    ['v', 'u', 'm', 'w', 't', 'tc'].forEach(function (k) { delete paintCache['bat.' + k]; });
+  }
+
+  /* 电池/电源格：soc% · 电压 V · 电流 mA · 温度 °C · 充电 ICL mA */
+  function paintBattery(hw) {
+    var p = hw.power;
+    var b = p && p.battery ? p.battery : null;
+    var has = !!(b && (b.soc != null || b.voltage_mv != null || b.current_ma != null || b.temp_c != null));
+    ensureBatCell(has);
+    if (!has) return;
+    var chg = p.charging || {};
+    var pmic = p.pmic || {};
+    var isChg = pmic.charging === 1 || pmic.charging === true;
+    var hasUsb = pmic.usbin === 1 || pmic.usbin === true;
+    var tag = isChg ? 'CHG' : (hasUsb ? (b.soc != null && b.soc >= 100 ? 'FULL' : 'USB') : 'BAT');
+    var tagCls = (isChg || hasUsb) ? 'on' : 'off';
+    var parts = [];
+    if (b.voltage_mv != null) parts.push((b.voltage_mv / 1000).toFixed(2) + ' V');
+    if (b.current_ma != null) parts.push(b.current_ma + ' mA');
+    if (b.temp_c != null) parts.push(Number(b.temp_c).toFixed(1) + ' °C');
+    if (chg.icl_ma != null) parts.push('ICL ' + chg.icl_ma + ' mA');
+    cell('bat', b.soc == null ? '--' : b.soc, '%',
+      parts.length ? parts.join(' · ') : '--',
+      b.soc == null ? 0 : b.soc, tag, tagCls);
+  }
 
   function buildTelemetry() {
     var cells = $('#teleCells');
@@ -610,15 +569,7 @@
     paintCache = Object.create(null);
     coreCache = { key: null, max: 0 };
     row.innerHTML = '';
-    cells.innerHTML = TELE_CELLS.map(function (c) {
-      return '<div class="tcell" data-tc="' + c.id + '">' +
-        '<div class="t-top"><span class="t-label">' + esc(c.label) +
-        '</span><span class="t-tag" data-tag="' + c.id + '">' + esc(c.tag) + '</span></div>' +
-        '<div class="t-val"><b data-v="' + c.id + '">--</b><i data-u="' + c.id + '"></i></div>' +
-        '<div class="t-meta" data-m="' + c.id + '">--</div>' +
-        (c.bar ? '<div class="t-bar ' + c.bar + '"><span data-p="' + c.id + '"></span></div>' : '') +
-        '</div>';
-    }).join('');
+    cells.innerHTML = TELE_CELLS.map(teleCellHtml).join('');
     paintCoreRow(null);
   }
 
@@ -733,6 +684,7 @@
     if (tm) tm.classList.remove('low');
 
     if (!ok) {
+      ensureBatCell(false);
       if (tp) tp.className = 'dot bad';
       if (tm) tm.textContent = S.teleOn ? '未开启' : '已关闭';
       cell('gpu', '--', 'MHz', 'on -- · err --', 0, 'OFF', 'off');
@@ -744,6 +696,7 @@
 
     if (tp) tp.className = 'dot ok live';
     if (tm) tm.textContent = '2s · up ' + (t.uptime_s == null ? '--' : Math.round(t.uptime_s)) + 's';
+    paintBattery(t);
 
     var g = t.gpu;
     if (g) {
@@ -772,8 +725,13 @@
     if (dpuCell) dpuCell.classList.toggle('low', lowMem);
     if (tm) tm.classList.toggle('low', lowMem);
 
-    cell('dpu', n(d.hz), 'Hz', '背光 ' + (d.bl_pct == null ? '--' : d.bl_pct + '%'),
-      d.bl_pct == null ? 0 : d.bl_pct, d.bl_pct == null ? '--' : d.bl_pct + '%');
+    var blPct = d.bl_pct != null ? Math.max(0, Math.min(100, Math.round(Number(d.bl_pct)))) : null;
+    var blMeta = blPct != null
+      ? ('背光 ' + blPct + '%' +
+        (d.bl_level != null ? ' (' + d.bl_level + (d.bl_max != null ? '/' + d.bl_max : '') + ')' : ''))
+      : (d.bl_level != null ? ('背光 ' + d.bl_level) : '背光 --');
+    var blTag = blPct != null ? (blPct + '%') : (d.bl_level != null ? String(d.bl_level) : '--');
+    cell('dpu', n(d.hz), 'Hz', blMeta, blPct == null ? 0 : blPct, blTag, blPct != null ? 'on' : '');
     cell('mem', n(mem.free_mb), 'MB', '常驻 ' + n(mem.wired_mb) + ' MB', 0,
       lowMem ? '低内存' : '可用', lowMem ? 'low' : '');
   }
@@ -977,7 +935,7 @@
   function masksOf(j) {
     var out = {};
     if (!j) return out;
-    var m = j.modules || j.mask || j;
+    var m = j.masks || j.modules || j.mask || j;
     if (Array.isArray(m)) {
       m.forEach(function (x) {
         if (!x) return;
@@ -1001,7 +959,7 @@
     if (!host) return null;
     host.innerHTML =
       '<div class="nd-bar">' +
-      '<input type="search" class="node-q" placeholder="搜索节点：gpu. / vpu. / disp. / mem.">' +
+      '<input type="search" class="node-q" placeholder="搜索节点：cpu. / gpu. / vpu. / disp. / power. / sensor. / mem.">' +
       '<button type="button" class="btn mini" data-np="refresh">刷新</button>' +
       '<span class="nd-meta" data-np="meta"></span></div>' +
       '<div class="nd-mask" data-np="mask"></div>' +
@@ -1082,10 +1040,22 @@
       if (st.busy) return;
       st.busy = true;
       try {
-        var list = null, mask = null;
+        var list = null, mask = null, live = null;
         try { list = await agentFetch('/api/list', { timeout: 4000 }); } catch (e) { list = null; }
         try { mask = await agentFetch('/api/mask', { timeout: 3000 }); } catch (e) { mask = null; }
+        try { live = await agentFetch('/api/nodes', { timeout: 3000 }); } catch (e) { live = null; }
+        var liveMap = Object.create(null);
+        if (live && Array.isArray(live.nodes)) {
+          live.nodes.forEach(function (nd) { if (nd && nd.path) liveMap[nd.path] = nd.value; });
+        } else if (S.tele && S.tele.map) {
+          liveMap = S.tele.map;
+        }
         var rows = listOf(list);
+        if (rows.length) {
+          rows.forEach(function (r) {
+            if (r.value == null && liveMap[r.path] !== undefined) r.value = liveMap[r.path];
+          });
+        }
         st.rows = rows.length ? rows : localNodes();
         st.masks = masksOf(mask);
         paint();
@@ -1116,10 +1086,11 @@
       agentFetch('/api/mask', {
         method: 'POST', timeout: 4000,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ module: mod, mask: mask })
+        body: JSON.stringify({ group: mod, mask: mask })
       }).then(function () {
         toast('mask ' + mod + ' = 0x' + mask.toString(16));
         log('app', '模块掩码 ' + mod + ' = 0x' + mask.toString(16) + '（' + maskText(mask) + '）', 'info');
+        reconnectTele();
         reload();
       }, function (err) {
         toast('掩码写入失败');
@@ -1196,7 +1167,7 @@
       S.teleBackoff = false;
       var dot = $('#teleDot');
       if (dot) dot.className = 'dot';
-      S.tele = offlineTele();
+      S.tele = Hw.setOffline(getAgentUrl());
       paintTelemetry(S.tele);
       emitTelemetry(S.tele);
     }
@@ -1897,7 +1868,7 @@
     probeScreen();
     loadBrowserProfile();
     paintBaseline();
-    paintTelemetry(offlineTele());
+    paintTelemetry(Hw.setOffline(getAgentUrl()));
 
     setTelemetry(true);
     pingServer();
@@ -1930,6 +1901,9 @@
     navigate: navigate,
     getTelemetry: getTelemetry,
     onTelemetry: onTelemetry,
+    getHw: function () { return Hw ? Hw.get() : null; },
+    getHwDomain: function (name) { return Hw ? Hw.getDomain(name) : null; },
+    onHw: function (domain, fn) { return Hw ? Hw.on(domain, fn) : function () {}; },
     getAgentUrl: getAgentUrl,
     agentFetch: agentFetch,
     reconnectTelemetry: reconnectTele,

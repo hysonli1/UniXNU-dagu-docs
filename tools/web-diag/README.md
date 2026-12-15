@@ -12,10 +12,11 @@ web-diag/
 ├── index.html     主壳（侧栏 / 顶栏 / 总览 / 日志抽屉）
 ├── css/app.css    深色 UI（横屏 210px 侧栏 / 竖屏顶部胶囊栏）
 └── js/
-    ├── app.js           DaguLab API + 路由 + 本机节点适配器 + 能力矩阵
+    ├── hw-store.js      HwStore：一次 /api/nodes → 标准硬件域（最底层分割，所有模块复用）
+    ├── app.js           DaguLab API + 路由 + 能力矩阵（遥测/派发全部交给 HwStore）
     ├── mod-video.js     视频硬解 / 硬编
     ├── mod-hardware.js  GPU / 音频 / 触摸 / 传感器 / Wi-Fi
-    └── mod-logs.js      系统日志（KLOG / OSLog / Crash / 全部节点）
+    └── mod-logs.js      系统日志（KLOG / Crash / 全部节点）
 ```
 
 ## 启动
@@ -56,7 +57,6 @@ curl -O http://<本机IP>:8765/ca.crt     # 或浏览器打开 http://<本机IP>
 |---|---|
 | `GET /api/nodes` | 1.5s 超时、`credentials: omit`；返回 `{ok,ts,platform,nodes:[{path,group,unit,value,num}],map}` |
 | `GET /api/logs/kernel?source=klog&cursor=<tail 或 next 或 token>&max=16384` | 内核日志 |
-| `GET /api/logs/userspace?since_s=30&limit=200&process=&subsystem=` | 用户态日志 |
 | `GET /api/logs/crashes?limit=30` | `.ips` 文件列表 |
 | `GET /api/logs/crashes/<name>` | 单个崩溃报告全文 |
 | `GET /api/mask` · `POST /api/mask` | 模块掩码（`{module, mask}`，`1/2/4 = 基础/详尽/调试`） |
@@ -94,36 +94,59 @@ curl -O http://<本机IP>:8765/ca.crt     # 或浏览器打开 http://<本机IP>
 Android 无本机代理时，主页逐核频点无法读取（浏览器沙箱无法直读 `/sys`），单行条会说明原因；
 UI 用浏览器探测值兜底，宁可留空也不显示错误型号。
 
-## 前端遥测对象（`DaguLab.getTelemetry()`）
+## 硬件信息分割层 `HwStore`（`js/hw-store.js`）
 
-`/api/nodes` 在 `app.js` 内规范化为稳定对象 `tele`：
+一次 `/api/nodes` 拉取（2s 轮询，页面隐藏即停）在**最底层**一次性分割成标准硬件域，
+所有模块复用同一份对象，不再各自扫节点。`index.html` 必须先加载它：
 
-```js
-tele.connected  // bool
-tele.platform   // "dagu-ipados"
-tele.agent      // 实际使用的本机代理 URL
-tele.ts         // 板端时间戳
-tele.nodes      // 原数组
-tele.map        // 键值字典 {"cpu.0.mhz":1517,...}
-tele.cpu        // 逐核动态数组 [{core:0,mhz:1517},...]（无集群合并、无 mV）
-tele.gpu        // {mhz,active,fences,errs}
-tele.vpu        // {mhz,opp,opp_name,active,dec_frames,enc_frames,enc_err}
-tele.disp       // {hz,bl_pct}
-tele.mem        // {free_mb,wired_mb}
+```html
+<script src="/js/hw-store.js"></script>
+<script src="/js/app.js"></script>
 ```
 
-示例节点：`cpu.N.mhz` `gpu.mhz/active/fences/errs` `vpu.mhz/opp/opp_name/active/dec_frames/enc_frames/err`
-`disp.hz` `bl.level/bl.max` `mem.free_kb/wired_kb` `sys.uptime_ms`。
+```js
+HwStore.ingest(raw, { agent });   // raw = /api/nodes 返回；返回并记录标准对象
+HwStore.setOffline(agent);        // 断开 → 同形离线态（connected:false）
+HwStore.get();                    // 当前标准对象（= DaguLab.getHw()）
+HwStore.getDomain('power');       // 单域；DaguLab.getHwDomain(name)
+var off = HwStore.on('sensor', fn);  // 订阅单域，返回取消函数（= DaguLab.onHw）
+```
+
+标准域（字段读不到即 `null`，绝不硬编码板名/驱动名）：
+
+```js
+hw.connected ok platform agent ts uptime_s nodes map
+hw.sys     // {board, soc, os, uptime_s}
+hw.cpu     // [{core, mhz, domain}]  ← 兼容老 tele.cpu 消费者
+hw.cpuInfo // {model, count}
+hw.mem     // {free_mb, wired_mb, active_mb}
+hw.gpu     // {model, active, mhz, fences, errs, irq_count, busy_ticks}
+hw.vpu     // {model, active, mhz, opp, opp_name, dec_frames, enc_frames, enc_err}
+hw.disp    // {model, hz, bl_level, bl_max, bl_pct}
+hw.power   // {battery:{soc,voltage_mv,current_ma,temp_c,temp_deci_c,fcc_mah,rm_mah},
+           //  pmic:{usbin,charging}, charging:{icl_ma,fcc_ma,active}}   temp_c = temp_deci_c/10
+hw.sensor  // {hall:{lid,tablet}, motion:{orient,reports}}
+hw.groups  // {group: [node,...]} 按内核 nd.group 自动归组：新增组零改动即可 on('组名')
+```
+
+某域全缺 → 该域为 `null`（`sys` 恒为对象）。`app.js` 的 `S.tele` 直接指向 `HwStore.get()`；
+`DaguLab.getTelemetry()/onTelemetry()` 保留给 `mod-video.js` 零破坏复用，
+新代码用 `DaguLab.getHw()/getHwDomain(name)/onHw(domain, fn)`。
+派发做序列化脏检查：同域内容不变不回调，无后台空转。
+
+示例节点：`sys.board/soc/os/uptime_ms` `cpu.model/count/N.freq_mhz` `gpu.model/active/freq_mhz/fences/errors`
+`vpu.model/active/freq_mhz/opp/dec_frames/enc_frames` `disp.panel.hz/bl.level/bl.max`
+`mem.free_kb/wired_kb/active_kb` `power.battery.*/power.pmic.*/power.charging.*` `sensor.hall.*/sensor.motion.*`。
 
 `mod-video.js` 消费 `tele.vpu.*`（频点 / OPP / 帧增量），`mod-hardware.js` 消费
-`tele.gpu.*`（频点 / Fence 增量）与 `tele.disp.hz`（DPU 目标线）。
+`tele.gpu.*`（频点 / Fence 增量）与 `tele.disp.hz`（DPU 目标线），并额外订阅
+`onHw('gpu')` / `onHw('sensor')` 直读本机硬件域。
 
 ## 系统日志模块（`#logs`）
 
 | 页签 | 能力 |
 |---|---|
 | 内核日志 KLOG | 拉取最新 / 增量追加 / 自动跟流(2s) / 关键字过滤 / 清空 / 下载 `.log` |
-| 用户态日志 OSLog | 时间窗 30/60/300s、条数 200/500、process/subsystem 过滤、下载 `.txt` |
 | 崩溃日志 `.ips` | 列表 + 点击预览 + 下载 |
 | 全部节点 | 全量节点表 + 搜索（零额外接口） |
 
@@ -148,6 +171,7 @@ tele.mem        // {free_mb,wired_mb}
 前端模块接口不变：
 
 ```html
+<script src="/js/hw-store.js"></script>
 <script src="/js/app.js"></script>
 <script src="/js/mod-video.js"></script>
 <script src="/js/mod-hardware.js"></script>
@@ -160,6 +184,8 @@ DaguLab.log('decode', '帧 2136', 'pass');          // info|pass|ok|warn|err|err
 DaguLab.setStatus('decode', 'pass', '4K60');
 DaguLab.navigate('encode');
 DaguLab.getTelemetry();                            // 最新 tele（离线时 connected:false）
+DaguLab.getHw();                                   // HwStore 标准硬件对象
+DaguLab.onHw('power', function (p) { ... });       // 单域订阅（脏检查，返回取消函数）
 var off = DaguLab.onTelemetry(function (t) {});    // 推模式，零轮询；off() 取消
 DaguLab.getHardwareProfile();                      // 合并后的硬件档案
 DaguLab.onHardwareProfile(function (h) {});        // 档案变化回调

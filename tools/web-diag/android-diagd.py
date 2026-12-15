@@ -194,8 +194,8 @@ def _pick_gpu_path():
 
 
 POWER_CANDIDATES = [
-    ('power.battery.capacity', '/sys/class/power_supply/battery/capacity', '%', 'int', 1.0),
-    ('power.battery.temp', '/sys/class/power_supply/battery/temp', '°C', 'float', 0.1),
+    ('power.battery.soc', '/sys/class/power_supply/battery/capacity', '%', 'int', 1.0),
+    ('power.battery.temp_deci_c', '/sys/class/power_supply/battery/temp', '0.1C', 'int', 1.0),
     ('power.battery.voltage_mv', '/sys/class/power_supply/battery/voltage_now', 'mV', 'int', 0.001),
     ('power.battery.current_ma', '/sys/class/power_supply/battery/current_now', 'mA', 'int', 0.001),
 ]
@@ -300,7 +300,7 @@ def _build_nodes():
         _add('gpu.freq_mhz', 'gpu', 'MHz', 'int', BASIC,
              lambda p=gpu_path: (lambda v: int(round(v / 1000000.0)) if v else None)(_read_int(p)))
 
-    # ---- power（仅可读项，DETAIL）
+    # ---- power（仅可读项，BASIC，与内核 HWMonitor 对齐）
     for path, sysfs, unit, kind, scale in POWER_CANDIDATES:
         raw = _read_int(sysfs)
         if raw is None:
@@ -314,7 +314,7 @@ def _build_nodes():
             val = v * sc
             return val if k == 'float' else int(round(val))
 
-        _add(path, 'power', unit, kind, DETAIL, _reader)
+        _add(path, 'power', unit, kind, BASIC, _reader)
 
     return stats
 

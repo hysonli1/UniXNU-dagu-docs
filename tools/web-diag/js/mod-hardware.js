@@ -209,7 +209,7 @@
       var uT = null, uAspect = null, uRes = null;
       var cal = null, calKey = null, glFailLogged = false;
       var dispHz = 60, targetMs = 1000 / 60, dpuLive = false;
-      var teleOff = null, capsOff = null, capsLogged = false;
+      var teleOff = null, hwOff = null, capsOff = null, capsLogged = false;
       var fencesPrev = null, fenceT = 0, fenceRate = 0, fenceBase = null;
 
       var root = el('div', 'hw');
@@ -254,6 +254,18 @@
       glcv.style.height = '240px';
       add(root, glcv);
 
+      /* WebGL2 上下文丢失/恢复：一律不抛异常、不阻断 onShow；
+         VSYNC 测帧、显示校准彩条、hw.gpu 遥测都走 2D/CPU 路径，照常工作。 */
+      glcv.addEventListener('webglcontextlost', function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        glDown('上下文丢失');
+      }, false);
+      glcv.addEventListener('webglcontextrestored', function () {
+        log('gpu', 'WebGL2 上下文恢复 · 重建资源', 'info');
+        glFailLogged = false;
+        initGL();
+      }, false);
+
       var vrow = el('div', 'hw-row');
       var vbtn = el('button', 'hw-btn', '验色 readPixels');
       var glInfo = el('span', 'hw-hint', '');
@@ -272,13 +284,32 @@
 
       /* ---- WebGL2 ---- */
 
+      /* 优雅降级：丢掉 GL 句柄，只留 2D/CPU 能力；永不把 null 传给 WebGL API */
+      function glDown(reason) {
+        gl2 = null;
+        prog = null;
+        vao = null;
+        fbo = null;
+        if (glInfo) glInfo.textContent = 'WebGL2 已降级 · ' + reason;
+        log('gpu', 'WebGL2 降级 · ' + reason + '（VSYNC / 彩条 / 遥测继续）', 'warn');
+      }
+
       function shader(type, src) {
-        var s = gl2.createShader(type);
-        gl2.shaderSource(s, src);
-        gl2.compileShader(s);
-        if (!gl2.getShaderParameter(s, gl2.COMPILE_STATUS)) {
-          log('gpu', 'shader 编译失败: ' + gl2.getShaderInfoLog(s), 'err');
-          gl2.deleteShader(s);
+        if (!gl2 || (typeof gl2.isContextLost === 'function' && gl2.isContextLost())) return null;
+        var g = gl2;
+        var s = null;
+        try { s = g.createShader(type); } catch (e) { s = null; }
+        if (!s) {
+          var nm = type === g.VERTEX_SHADER ? 'vertex' : 'fragment';
+          log('gpu', 'createShader 返回空（' + nm + '）· 不再调用 shaderSource(null)', 'err');
+          glDown('createShader 失败(' + nm + ')');
+          return null;
+        }
+        g.shaderSource(s, src);
+        g.compileShader(s);
+        if (!g.getShaderParameter(s, g.COMPILE_STATUS)) {
+          log('gpu', 'shader 编译失败: ' + g.getShaderInfoLog(s), 'err');
+          g.deleteShader(s);
           return null;
         }
         return s;
@@ -294,9 +325,11 @@
           });
         } catch (e) { c = null; }
         if (!c) {
-          if (!glFailLogged) { glFailLogged = true; log('gpu', 'WebGL2 不可用', 'err'); }
-          glInfo.textContent = 'WebGL2 不可用';
-          setStatus('gpu', 'fail', 'WebGL2 不可用');
+          if (!glFailLogged) {
+            glFailLogged = true;
+            log('gpu', 'WebGL2 不可用 · 仅 VSYNC 测帧 / 彩条 / 遥测', 'warn');
+          }
+          glInfo.textContent = 'WebGL2 不可用 · VSYNC / 彩条 / 遥测照常';
           return false;
         }
         gl2 = c;
@@ -338,14 +371,16 @@
 
         var ps = shader(gl2.VERTEX_SHADER, vsSrc);
         var fss = shader(gl2.FRAGMENT_SHADER, fsSrc);
-        if (!ps || !fss) return false;
+        if (!ps || !fss) { glDown('shader 编译失败'); return false; }
 
         prog = gl2.createProgram();
+        if (!prog) { glDown('createProgram 返回空'); return false; }
         gl2.attachShader(prog, ps);
         gl2.attachShader(prog, fss);
         gl2.linkProgram(prog);
         if (!gl2.getProgramParameter(prog, gl2.LINK_STATUS)) {
           log('gpu', 'program link 失败: ' + gl2.getProgramInfoLog(prog), 'err');
+          glDown('program link 失败');
           return false;
         }
         gl2.deleteShader(ps);
@@ -406,6 +441,7 @@
       }
 
       function renderGL(t) {
+        if (!gl2 || !prog || (typeof gl2.isContextLost === 'function' && gl2.isContextLost())) return;
         var dpr = Math.min(2, window.devicePixelRatio || 1);
         var w = Math.round(glcv.clientWidth * dpr);
         var h = Math.round(glcv.clientHeight * dpr);
@@ -427,7 +463,7 @@
       }
 
       function verify() {
-        if (!initGL()) return;
+        if (!initGL() || !gl2 || !prog) return;
         var px = new Uint8Array(4);
         var checks = [
           { name: 'R', col: [255, 0, 0], ok: function (p) { return p[0] > 200 && p[1] < 60 && p[2] < 60; } },
@@ -526,7 +562,9 @@
           ivs.push(dt);
           if (ivs.length > 180) ivs.shift();
         }
-        if (gl2) renderGL(t);
+        if (gl2) {
+          try { renderGL(t); } catch (e) { glDown('render 异常 ' + (e && e.message || e)); }
+        }
         // 文本数值与柱状图统一 250ms 刷新：显著减少 DOM 写入/重排，测量更贴近真实硬件
         if (t - lastTick >= 250) {
           lastTick = t;
@@ -655,17 +693,23 @@
         setTxt(graphHint, '帧间隔波形 · 默认 60Hz 目标 16.7ms');
       }
 
-      function onTele(t) {
-        if (!t || t.connected === false || !t.gpu) { teleReset(); return; }
-        var g = t.gpu, d = t.disp || {};
+      /* 本机 GPU 遥测：HwStore 脏检查派发（无变化不回调、页面不可见时无采集） */
+      function onGpuHw(g) {
+        if (!g) {
+          setTxt(kvFreq.v, '--');
+          setTxt(kvFreq.s, '离线');
+          setTxt(kvFence.v, '--');
+          setTxt(kvFence.s, '离线');
+          fencesPrev = null; fenceT = 0; fenceRate = 0; fenceBase = null;
+          return;
+        }
         var now = performance.now();
-
-        /* 本机节点：gpu.active=1 → ON；缺项优雅显示 -- */
         var mhz = num(g.mhz);
         var gOn = g.active === 1 || g.active === true;
         setTxt(kvFreq.v, mhz > 0 ? mhz + ' MHz' : '--');
         setTxt(kvFreq.s, (g.active == null ? '--' : (gOn ? 'ON' : 'OFF')) +
           ' · err:' + (g.errs == null ? '--' : num(g.errs)));
+        if (g.model) kvFreq.v.title = String(g.model);
 
         var f = (typeof g.fences === 'number' && isFinite(g.fences)) ? g.fences : null;
         if (f != null) {
@@ -679,11 +723,12 @@
           setTxt(kvFence.s, 'Σ +' + Math.max(0, f - fenceBase));
         } else {
           setTxt(kvFence.v, '--');
-          setTxt(kvFence.s, '--');
+          setTxt(kvFence.s, '需开启 gpu 详尽掩码');
         }
+      }
 
-        // DPU 实况 → 目标线 / 着色阈值动态校准
-        var hz = num(d.hz);
+      function onDispHw(d) {
+        var hz = d ? num(d.hz) : 0;
         if (hz > 0) {
           dispHz = hz;
           targetMs = 1000 / hz;
@@ -691,6 +736,13 @@
           setTxt(kvDpu.v, hz + ' Hz');
           setTxt(kvDpu.s, targetMs.toFixed(1) + ' ms 目标');
           setTxt(graphHint, '帧间隔波形 · 目标 ' + targetMs.toFixed(1) + 'ms (' + hz + 'Hz)');
+        } else {
+          dpuLive = false;
+          dispHz = 60;
+          targetMs = 1000 / 60;
+          setTxt(kvDpu.v, '60 Hz');
+          setTxt(kvDpu.s, '默认参考');
+          setTxt(graphHint, '帧间隔波形 · 默认 60Hz 目标 16.7ms');
         }
       }
 
@@ -721,8 +773,11 @@
         marked = false;
         initGL();
         if (!capsOff) capsOff = watchCaps(applyCaps);
-        if (!teleOff && window.DaguLab && typeof window.DaguLab.onTelemetry === 'function') {
-          try { teleOff = window.DaguLab.onTelemetry(onTele); } catch (e) { teleOff = null; }
+        if (!teleOff && window.DaguLab && typeof window.DaguLab.onHw === 'function') {
+          try { teleOff = window.DaguLab.onHw('disp', onDispHw); } catch (e) { teleOff = null; }
+        }
+        if (!hwOff && window.DaguLab && typeof window.DaguLab.onHw === 'function') {
+          try { hwOff = window.DaguLab.onHw('gpu', onGpuHw); } catch (e) { hwOff = null; }
         }
         setStatus('gpu', 'running', '测量中…');
         log('gpu', '开始 VSYNC / rAF 帧率采集', 'info');
@@ -731,6 +786,7 @@
       self._stop = function () {
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
         if (teleOff) { try { teleOff(); } catch (e) { /* 忽略 */ } teleOff = null; }
+        if (hwOff) { try { hwOff(); } catch (e) { /* 忽略 */ } hwOff = null; }
         if (capsOff) { try { capsOff(); } catch (e) { /* 忽略 */ } capsOff = null; }
         teleReset();
         lastT = 0;
@@ -1028,8 +1084,11 @@
       function startRec() {
         if (rec || micOnly) return;
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          note('不支持麦克风采集');
-          log('audio', '无 getUserMedia', 'err');
+          var noMic = (!window.isSecureContext)
+            ? '明文 HTTP 禁用麦克风，请用 https:// 访问'
+            : '不支持麦克风采集';
+          note(noMic);
+          log('audio', '无 getUserMedia · ' + noMic, 'err');
           return;
         }
         note('请求麦克风…');
@@ -1096,7 +1155,9 @@
           setStatus('audio', 'running', '录音中');
           recTimer = setTimeout(function () { if (rec) stopRec(); }, 5000);
         }).catch(function (err) {
-          var hint = (!window.isSecureContext) ? '需 HTTPS 或 localhost' : ((err && err.name) || '权限被拒');
+          var hint = (!window.isSecureContext)
+            ? '明文 HTTP 禁用麦克风，请用 https:// 访问（' + ((err && err.name) || '权限被拒') + '）'
+            : ((err && err.name) || '权限被拒');
           note('麦克风不可用 · ' + hint);
           log('audio', '麦克风失败 · ' + hint, 'err');
           setStatus('audio', 'fail', '麦克风不可用');
@@ -1457,8 +1518,51 @@
       var oa = 0, ob = 0, og = 0, orientSeen = false;
       var cnt = 0, hz = 0, hzT = 0, noData = 0, got = false;
       var hudDirty = false, lastHud = 0, lastChart = 0, capsOff = null, capsLogged = false;
+      var hwOff = null, hwSig = '', hwLive = false, detailOn = false;
 
       var root = el('div', 'hw');
+
+      /* ---- 本机硬件传感器（HWMonitor 节点，DaguLab.onHw('sensor') 脏检查派发）---- */
+      add(root, el('div', 'hw-title', '本机硬件传感器（HWMonitor）'));
+      var hwGrid = el('div', 'hw-metric');
+      function hkv(label) {
+        var k = el('div', 'hw-kv');
+        add(k, el('b', null, label));
+        var v = el('span', null, '—');
+        add(k, v);
+        add(hwGrid, k);
+        return v;
+      }
+      var vHwLid = hkv('霍尔盖子 lid'), vHwTab = hkv('平板态 tablet');
+      var vHwOrient = hkv('姿态 orient'), vHwRep = hkv('报告数 reports');
+      add(root, hwGrid);
+      var hwRow = el('div', 'hw-row');
+      var detailBtn = el('button', 'hw-btn', '开启姿态节点 (DETAIL)');
+      var hwHint = el('span', 'hw-hint', '等待本机节点 …');
+      add(hwRow, detailBtn, hwHint);
+      add(root, hwRow);
+
+      function syncDetailBtn() {
+        detailBtn.textContent = detailOn ? '关闭姿态节点 (回 BASIC)' : '开启姿态节点 (DETAIL)';
+      }
+      detailBtn.onclick = function () {
+        if (!window.DaguLab || typeof window.DaguLab.agentFetch !== 'function') return;
+        var nextMask = detailOn ? 1 : 3;
+        detailBtn.disabled = true;
+        window.DaguLab.agentFetch('/api/mask', {
+          method: 'POST', timeout: 4000,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ group: 'sensor', mask: nextMask })
+        }).then(function () {
+          detailOn = (nextMask & 2) !== 0;
+          syncDetailBtn();
+          if (typeof window.DaguLab.reconnectTelemetry === 'function') window.DaguLab.reconnectTelemetry();
+          log('sensors', 'sensor 掩码已设为 0x' + nextMask.toString(16), 'info');
+        }, function (err) {
+          log('sensors', '切换 sensor 掩码失败 · ' + ((err && err.message) || err), 'err');
+        }).then(function () { detailBtn.disabled = false; });
+      };
+      add(root, el('div', 'hw-title', '浏览器运动 API 对照'));
 
       var grid = el('div', 'hw-metric');
       function kv(label) {
@@ -1490,6 +1594,42 @@
       add(box, root);
 
       function note(msg) { noteEl.textContent = msg || ''; }
+
+      /* 有本机节点数据 → 面板/状态直接正常，不再依赖浏览器 devicemotion 是否授权 */
+      function onSensorHw(s) {
+        if (!s) {
+          hwLive = false;
+          setTxt(vHwLid, '—');
+          setTxt(vHwTab, '—');
+          setTxt(vHwOrient, '—');
+          setTxt(vHwRep, '—');
+          hwHint.textContent = '本机节点离线 · 仅浏览器运动 API 可用';
+          return;
+        }
+        var hall = s.hall || {};
+        var motion = s.motion || {};
+        setTxt(vHwLid, hall.lid == null ? '—' : hall.lid + (hall.lid === 1 ? ' (合)' : ' (开)'));
+        setTxt(vHwTab, hall.tablet == null ? '—' : hall.tablet + (hall.tablet === 1 ? ' (平板)' : ' (笔电)'));
+        setTxt(vHwOrient, motion.orient == null ? '—' : String(motion.orient));
+        setTxt(vHwRep, motion.reports == null ? '—' : String(motion.reports));
+        var hasMotion = motion.orient != null || motion.reports != null;
+        if (hasMotion !== detailOn) { detailOn = hasMotion; syncDetailBtn(); }
+        hwLive = hall.lid != null || hall.tablet != null || hasMotion;
+        hwHint.textContent = hwLive
+          ? (hasMotion
+              ? 'HWMonitor 霍尔 + 拟合姿态实时在线'
+              : 'HWMonitor 霍尔在线 · 点左侧按钮可开启姿态/报告数 (DETAIL)')
+          : '本机节点暂无 sensor.* · 请检查 sensor 组掩码';
+        var sig = [hall.lid, hall.tablet, motion.orient, motion.reports].join('|');
+        if (sig === hwSig) return;
+        hwSig = sig;
+        if (hwLive && !running) {
+          var st = 'HWMonitor lid ' + (hall.lid == null ? '--' : hall.lid) +
+            ' · tab ' + (hall.tablet == null ? '--' : hall.tablet) +
+            (motion.orient != null ? ' · ' + motion.orient : '');
+          setStatus('sensors', 'pass', st);
+        }
+      }
 
       function screenAngle() {
         try {
@@ -1617,7 +1757,9 @@
         if (running) return;
         note('');
         if (typeof window.DeviceMotionEvent === 'undefined') {
-          note('不支持运动传感器');
+          note((!window.isSecureContext)
+            ? '浏览器无运动传感器接口；若为 Safari，请改用 https:// 访问再试'
+            : '不支持运动传感器');
           log('sensors', '浏览器无 DeviceMotionEvent', 'err');
           setStatus('sensors', 'fail', '不支持');
           return;
@@ -1637,8 +1779,11 @@
 
         p.then(function (perm) {
           if (perm !== 'granted') {
-            note('未授权 · ' + perm);
-            log('sensors', '运动权限失败 · ' + perm, 'err');
+            var denyHint = (!window.isSecureContext)
+              ? '当前为明文 HTTP，Safari 会拒绝传感器授权，请改用 https:// 访问'
+              : '未授权 · ' + perm;
+            note(denyHint);
+            log('sensors', '运动权限失败 · ' + denyHint, 'err');
             setStatus('sensors', 'fail', '未授权');
             return;
           }
@@ -1666,13 +1811,26 @@
           log('sensors', '监听 devicemotion / deviceorientation', 'info');
           noData = setTimeout(function () {
             if (!got && running) {
-              note('未收到数据 · 设备可能无传感器');
-              log('sensors', '未收到运动数据', 'warn');
-              setStatus('sensors', 'fail', '无数据');
+              if (hwLive) {
+                note('浏览器未收到物理 IMU 事件（dagu 暂无 SLPI IMU；上方本机 HWMonitor 节点在线）');
+                log('sensors', '浏览器未收到物理 IMU 事件（本机 HWMonitor 正常）', 'warn');
+                var hs = window.DaguLab && window.DaguLab.getHwDomain ? window.DaguLab.getHwDomain('sensor') : null;
+                var h2 = hs && hs.hall ? hs.hall : {};
+                var m2 = hs && hs.motion ? hs.motion : {};
+                setStatus('sensors', 'pass', 'HWMonitor lid ' + (h2.lid == null ? '--' : h2.lid) +
+                  ' · tab ' + (h2.tablet == null ? '--' : h2.tablet) +
+                  (m2.orient != null ? ' · ' + m2.orient : ''));
+              } else {
+                note('未收到数据 · 设备可能无传感器');
+                log('sensors', '未收到运动数据', 'warn');
+                setStatus('sensors', 'fail', '无数据');
+              }
             }
           }, 4000);
         }).catch(function (err) {
-          note('授权异常 · ' + ((err && err.message) || err));
+          note((!window.isSecureContext)
+            ? '当前为明文 HTTP，Safari 会拒绝传感器授权，请改用 https:// 访问'
+            : '授权异常 · ' + ((err && err.message) || err));
           log('sensors', '授权异常 · ' + ((err && err.message) || err), 'err');
           setStatus('sensors', 'fail', '授权失败');
         });
@@ -1706,10 +1864,15 @@
       self._start = function () {
         setTxt(vScr, screenAngle() + '°');
         if (!capsOff) capsOff = watchCaps(applyCaps);
+        if (!hwOff && window.DaguLab && typeof window.DaguLab.onHw === 'function') {
+          try { hwOff = window.DaguLab.onHw('sensor', onSensorHw); } catch (e) { hwOff = null; }
+        }
         log('sensors', '就绪 · 可开启传感器', 'info');
       };
       self._stop = function () {
         stop();
+        if (hwOff) { try { hwOff(); } catch (e) { /* 忽略 */ } hwOff = null; }
+        hwSig = '';
         if (capsOff) { try { capsOff(); } catch (e) { /* 忽略 */ } capsOff = null; }
       };
     },
@@ -1892,10 +2055,11 @@
           .then(function () {
             var sec = Math.max(0.001, (performance.now() - t0) / 1000);
             downRate = (bytes / 1048576) / sec;
+            var downMbps = (bytes * 8 / sec) / 1e6;
             vDMB.textContent = downRate.toFixed(2);
-            vDMb.textContent = (downRate * 8).toFixed(1);
+            vDMb.textContent = downMbps.toFixed(1);
             var msg = '下行 ' + mb + 'MB · ' + downRate.toFixed(2) + ' MB/s · ' +
-              (downRate * 8).toFixed(1) + ' Mbps · ' + sec.toFixed(2) + 's';
+              downMbps.toFixed(1) + ' Mbps · ' + sec.toFixed(2) + 's';
             note(msg);
             log('wifi', msg, 'pass');
             setStatus('wifi', 'pass', '↓' + downRate.toFixed(2) + ' MB/s · ' +
@@ -1930,11 +2094,13 @@
           return r.json().then(function (js) {
             var bytes = (js && typeof js.bytes === 'number') ? js.bytes : body.byteLength;
             var ms = (js && typeof js.ms === 'number' && js.ms > 5) ? js.ms : localMs;
-            upRate = (bytes / 1048576) / (ms / 1000);
+            var upSec = Math.max(0.001, ms / 1000);
+            upRate = (bytes / 1048576) / upSec;
+            var upMbps = (bytes * 8 / upSec) / 1e6;
             vUMB.textContent = upRate.toFixed(2);
-            vUMb.textContent = (upRate * 8).toFixed(1);
+            vUMb.textContent = upMbps.toFixed(1);
             var msg = '上行 ' + mb + 'MB · ' + upRate.toFixed(2) + ' MB/s · ' +
-              (upRate * 8).toFixed(1) + ' Mbps · ' + (ms / 1000).toFixed(2) + 's';
+              upMbps.toFixed(1) + ' Mbps · ' + upSec.toFixed(2) + 's';
             note(msg);
             log('wifi', msg, 'pass');
             setStatus('wifi', 'pass', '↑' + upRate.toFixed(2) + ' MB/s · ' +

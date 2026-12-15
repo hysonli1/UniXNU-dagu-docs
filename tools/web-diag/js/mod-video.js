@@ -500,7 +500,8 @@
     var ID = 'decode';
     var S = {
       list: [], ordered: [], cur: -1, curUrl: '', timer: 0, t0: 0, first: null,
-      lastFrames: -1, lastAt: 0, fps: 0, passed: false, loading: false, rvfc: 0,
+      fps: 0, passed: false, loading: false, rvfc: 0, rvfcGen: 0, rvfcMode: false,
+      rvfcPresented: 0, lastPresented: 0, fpsWin: [], lastFrameAt: 0,
       st: {}, dots: {}, groups: [], vpuLast: 0, vpuPeak: 0, kdec: null, decBase: null,
       blobTried: false, blobUrl: '', fetchCtrl: null
     };
@@ -556,8 +557,11 @@
       root.querySelector('[data-a="stop"]').addEventListener('click', function () { stopAll(false); });
 
       var v = D.video;
-      v.addEventListener('play', function () { D.btnPlay.textContent = '暂停'; startTimer(); });
-      v.addEventListener('pause', function () { D.btnPlay.textContent = '播放'; });
+      v.addEventListener('play', function () { D.btnPlay.textContent = '暂停'; seedFps(); startTimer(); });
+      v.addEventListener('pause', function () { D.btnPlay.textContent = '播放'; resetFps(); });
+      /* 暂停/拖动/结束都会在帧计数上留空档，必须清窗口，否则跨空档会算出离谱峰值 */
+      v.addEventListener('seeking', resetFps);
+      v.addEventListener('seeked', resetFps);
       v.addEventListener('loadedmetadata', function () {
         setM(M, '分辨率', v.videoWidth + '×' + v.videoHeight);
         setM(M, '时长', '0:00 / ' + fmtTime(v.duration));
@@ -566,6 +570,7 @@
         if (S.first === null && S.t0) noteFirst(performance.now() - S.t0);
       });
       v.addEventListener('ended', function () {
+        resetFps();
         stopTimer();
         logg(ID, '播放结束' + (S.vpuPeak ? ' · VPU 峰' + S.vpuPeak + 'MHz' : ''), 'info');
       });
@@ -732,6 +737,75 @@
       return S.vpuLast ? ' · vpu=' + S.vpuLast + 'MHz' : '';
     }
 
+    /* ---------------- 实时 fps：1s 滑动窗口（rVFC 与 quality 双路径同源） ----------------
+       窗口点 { t: ms, f: 累计上屏帧数 }。保留紧邻 t-1000 边界外的 1 个锚点，
+       让计算跨度稳定接近 1s；WebKit 批量上报时不会把 dt 压短而虚高。 */
+    function resetFps() {
+      S.fpsWin = [];
+      S.lastFrameAt = 0;
+      S.fps = 0;
+    }
+
+    function pushFpsSample(t, frames) {
+      t = Number(t);
+      frames = Number(frames);
+      if (!isFinite(t) || !isFinite(frames) || frames < 0) return;
+      var win = S.fpsWin;
+      var last = win.length ? win[win.length - 1] : null;
+      if (last && frames < last.f) { win.length = 0; last = null; }   /* 切流/循环重置：先清空 */
+      if (last && frames === last.f) return;   /* 0 增量绝不覆写锚点时间戳 */
+      win.push({ t: t, f: frames });
+      S.lastFrameAt = t;
+      while (win.length > 2 && t - win[1].t >= 1000) win.shift();
+    }
+
+    function computeFps(now) {
+      var v = D.video;
+      if (!v || v.paused || v.ended) return null;
+      var win = S.fpsWin;
+      if (win.length < 2) return null;
+      if (now - S.lastFrameAt > 1200) return 0;    /* 1.2s 无新上屏帧：判定停帧/卡死 */
+      var first = win[0], last = win[win.length - 1];
+      var dt = (last.t - first.t) / 1000;
+      return dt >= 0.25 ? (last.f - first.f) / dt : null;
+    }
+
+    /* 播放起点落 0 锚点：WebKit 批量上报时（先 0 帧、后一次性补报）才有完整 1s 跨度 */
+    function seedFps() {
+      var v = D.video;
+      if (!v || v.paused || v.ended || S.fpsWin.length) return;
+      pushFpsSample(performance.now(), S.lastPresented || 0);
+    }
+
+    /* 主路径：requestVideoFrameCallback 持续链式挂载，每真实上屏一帧给精确帧号 */
+    function cancelRvfc(v) {
+      S.rvfcGen++;
+      if (S.rvfc && v && typeof v.cancelVideoFrameCallback === 'function') {
+        try { v.cancelVideoFrameCallback(S.rvfc); } catch (e) { /* 忽略 */ }
+      }
+      S.rvfc = 0;
+    }
+
+    function armRvfc(v) {
+      if (!v || typeof v.requestVideoFrameCallback !== 'function') return;
+      cancelRvfc(v);
+      var gen = ++S.rvfcGen;
+      function onFrame(now, meta) {
+        if (gen !== S.rvfcGen) return;
+        if (S.first === null && S.t0) noteFirst(performance.now() - S.t0);
+        if (!v.paused && !v.ended) {
+          var pf = (meta && typeof meta.presentedFrames === 'number')
+            ? meta.presentedFrames : (S.rvfcPresented + 1);
+          S.rvfcMode = true;
+          S.rvfcPresented = Math.max(S.rvfcPresented, pf);
+          S.lastPresented = pf;
+          pushFpsSample(now, pf);
+        }
+        if (gen === S.rvfcGen && !v.ended) S.rvfc = v.requestVideoFrameCallback(onFrame);
+      }
+      S.rvfc = v.requestVideoFrameCallback(onFrame);
+    }
+
     function noteFirst(ms) {
       if (S.first !== null) return;
       S.first = ms;
@@ -784,9 +858,13 @@
           S.blobUrl = URL.createObjectURL(blob);
           var v = D.video;
           try { v.pause(); } catch (e) { /* 忽略 */ }
+          cancelRvfc(v);
+          S.rvfcMode = false; S.rvfcPresented = 0; S.lastPresented = 0;
+          resetFps();
           v.src = S.blobUrl;
           v.load();
           S.t0 = performance.now();
+          armRvfc(v);
           var pr = v.play();
           if (pr && pr.catch) pr.catch(function () { /* 自动播放受限时用户可手动点 */ });
           if (D.hint) D.hint.textContent = '缓存流 · ' + fmtBytes(blob.size);
@@ -811,10 +889,11 @@
       var src = o.src, tag = o.tag;
       var v = D.video, p = parseSrc(src.name);
       S.cur = i; S.curUrl = src.url; S.curTag = tag;
-      S.first = null; S.passed = false; S.lastFrames = -1; S.fps = 0;
+      S.first = null; S.passed = false; S.fps = 0;
+      S.rvfcMode = false; S.rvfcPresented = 0; S.lastPresented = 0;
+      resetFps();
       S.vpuPeak = 0; S.decBase = S.kdec;
-      if (S.rvfc && v.cancelVideoFrameCallback) { try { v.cancelVideoFrameCallback(S.rvfc); } catch (e) {} }
-      S.rvfc = 0;
+      cancelRvfc(v);
       markActive(src.url);
       setState(src.url, 'run');
       KEYS.forEach(function (k) { setM(M, k, '—'); });
@@ -827,12 +906,7 @@
       v.src = src.url;
       v.load();
       S.t0 = performance.now();
-      if (v.requestVideoFrameCallback) {
-        S.rvfc = v.requestVideoFrameCallback(function () {
-          S.rvfc = 0;
-          if (S.first === null) noteFirst(performance.now() - S.t0);
-        });
-      }
+      armRvfc(v);
       var pr = v.play();
       if (pr && pr.catch) {
         pr.catch(function (e) {
@@ -860,11 +934,11 @@
       var total = q ? q.totalVideoFrames : 0;
       var dropped = q ? q.droppedVideoFrames : 0;
       var now = performance.now();
-      if (S.lastFrames >= 0 && total > S.lastFrames && !v.paused) {
-        var dt = (now - S.lastAt) / 1000;
-        if (dt > 0) S.fps = (total - S.lastFrames) / dt;
-      }
-      S.lastFrames = total; S.lastAt = now;
+      var presented = Math.max(0, total - dropped);   /* total 含掉帧！上屏帧 = total - dropped */
+      if (!S.rvfcMode) S.lastPresented = presented;
+      if (!S.rvfcMode && !v.paused && !v.ended && q) pushFpsSample(now, presented);
+      var curFps = computeFps(now);
+      S.fps = curFps != null ? curFps : 0;
 
       var dur = isFinite(v.duration) ? v.duration : NaN;
       var rate = total > 0 ? (dropped / total) * 100 : 0;
@@ -874,10 +948,12 @@
       setM(M, '掉帧', dropped || '0', dropped > 0 ? 'warn' : 'ok');
       setM(M, '掉帧率', total > 0 ? rate.toFixed(1) + '%' : '—',
         total > 0 ? (rate > 10 ? 'bad' : (rate > 0 ? 'warn' : 'ok')) : '');
-      setM(M, '实时 fps', v.paused ? '—' : (S.fps ? S.fps.toFixed(1) : '—'));
+      setM(M, '实时 fps', curFps == null ? '—' : curFps.toFixed(1),
+        curFps == null ? '' : (curFps === 0 ? 'warn' : 'ok'));
       if (S.first !== null) setM(M, '首帧', Math.round(S.first) + 'ms', 'ok');
 
-      if (!S.passed && total >= 15 && !v.paused) {
+      var shown = S.rvfcMode ? Math.max(presented, S.rvfcPresented) : presented;
+      if (!S.passed && shown >= 15 && !v.paused) {
         S.passed = true;
         var res = v.videoWidth ? (v.videoWidth + '×' + v.videoHeight) : '已播';
         var vn = vpuNote();
@@ -894,11 +970,12 @@
       stopTimer();
       if (v) {
         try { v.pause(); } catch (e) {}
-        try { if (S.rvfc && v.cancelVideoFrameCallback) v.cancelVideoFrameCallback(S.rvfc); } catch (e) {}
-        S.rvfc = 0;
+        cancelRvfc(v);
         try { v.removeAttribute('src'); v.load(); } catch (e) {}
       }
-      S.cur = -1; S.curUrl = ''; S.passed = false; S.first = null; S.lastFrames = -1; S.fps = 0;
+      S.cur = -1; S.curUrl = ''; S.passed = false; S.first = null;
+      S.rvfcMode = false; S.rvfcPresented = 0; S.lastPresented = 0;
+      resetFps();
       S.decBase = null;
       markActive('');
       KEYS.forEach(function (k) { setM(M, k, '—'); });
@@ -923,9 +1000,10 @@
         stopTimer();
         if (D.video) {
           try { D.video.pause(); } catch (e) {}
-          try { if (S.rvfc && D.video.cancelVideoFrameCallback) D.video.cancelVideoFrameCallback(S.rvfc); } catch (e) {}
-          S.rvfc = 0;
+          cancelRvfc(D.video);
         }
+        S.rvfcMode = false; S.rvfcPresented = 0; S.lastPresented = 0;
+        resetFps();
         if (D.vpu) D.vpu.stop();
       }
     };
