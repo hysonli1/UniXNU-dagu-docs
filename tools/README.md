@@ -75,7 +75,7 @@ log.off → [stats.on 200] → trace.clear → trace.on → 等待 --duration �
 - **事件 phase**：`X` = 有耗时的 span（`ticks` 是**起点**，`durUs` 是长度）、`i` = 瞬时标记；旧 `B`/`E`（`ticks` 是终点）仍兼容。
 - **`--dump-only`**：`log.off → stats.off → trace.off → trace.status → 分页 dump → log.on`，**不发 `trace.clear` / `trace.on`**，用于读设备上已冻结的 ring；产物与常规采集一致（含 `--sql-summary`）。出错时同样保证 `log.on` 恢复。
 
-事件名解析优先读 `package/common/DebugUtil/TraceEvents.def`（枚举符号经 `DebugTags.def` 翻译），
+事件名解析优先读 `package/Common/DebugUtil/TraceEvents.def`（枚举符号经 `DebugTags.def` 翻译），
 文件缺失时用内置同源映射表兜底；`--self-test` 会比对两者是否一致，防止漂移。
 
 ### 1.6 `forensics/dagu-cdc.py` —— 诊断 + PC 符号化（零依赖）

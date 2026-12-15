@@ -188,7 +188,7 @@ python3 _work/tools/forensics/dagu-cdc.py sym 0xfffffff00c… --kernel out/dagu/
 
 ## 11. 代码现状清单（设备仓 `HEAD` = `971ea47`，Phase 2 全部未提交）
 
-`git status`：**29 个已改 + 1 个新增**（`?? package/common/DebugUtil/TraceEvents.def`）。**`v113`/`v114`/`v115`/`v115b`/`v116` 全部叠在 `971ea47`（GAP-22 Phase 1）之上的工作区里，一次都没提交。**
+`git status`：**29 个已改 + 1 个新增**（`?? package/Common/DebugUtil/TraceEvents.def`）。**`v113`/`v114`/`v115`/`v115b`/`v116` 全部叠在 `971ea47`（GAP-22 Phase 1）之上的工作区里，一次都没提交。**
 
 ```text
 cp/       A650Cp.cpp A650Cp.h A650Ring.cpp A650Submit.cpp

@@ -223,7 +223,7 @@ if (gMode >= 11 && irq && publish()) { ... }                          // :1426  
 
 ### 3.3 **ISR 里不打日志**（这条是新结论，参考实现和 UFS 都这么干）
 
-- **code_fact**：`LOG_S_*` 最终落到 `kprintf`（`package/common/DebugUtil/DebugUtil.h:79-88` 的
+- **code_fact**：`LOG_S_*` 最终落到 `kprintf`（`package/Common/DebugUtil/DebugUtil.h:79-88` 的
   `LOG_AT_` 宏 → `kprintf`）。`kprintf` 在 `pexpert/arm/pe_kprintf.c:111-127` 里
   **关中断 + 自旋抢 `kprintf_lock`**：
   ```

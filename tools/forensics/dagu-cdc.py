@@ -145,7 +145,7 @@ def repo_root():
 
 
 def default_tags():
-    return Tags(repo_root() / "package/common/DebugUtil/DebugTags.def")
+    return Tags(repo_root() / "package/Common/DebugUtil/DebugTags.def")
 
 
 def loglevel_command(tags, module, level, subs):
@@ -270,7 +270,7 @@ def open_port(args):
 # fps: `STATS v=1` -> real panel FPS / submit rate
 # ---------------------------------------------------------------------------
 # Field provenance and UNITS, verified against the producers (do not re-guess):
-#   up_ms      mach_absolute_time -> ms, monotonic (HWMonitor ABI, package/common/hwmonitor).
+#   up_ms      mach_absolute_time -> ms, monotonic (HWMonitor ABI, package/Common/hwmonitor).
 #   disp_ret   display retirement count (UINT64, monotonic). One bump == one frame the
 #              display really retired to the panel. NOT disp_cp/disp_tx (CPU copies -- 0
 #              on the zero-copy scanout path) and NOT disp_vs (delivered vsync events).
@@ -282,7 +282,7 @@ def open_port(args):
 #              (19200000 Hz, 1 tick = 52.0833 ns). It is NOT a
 #              percentage, NOT nanoseconds and NOT GPU core cycles, so
 #              `d(gpu_busy) / (d(up_s) * 19.2e6)` is the only correct conversion -- the
-#              same arithmetic package/common/hwmonitor/hud/DaguHud.cpp uses for its busy bar.
+#              same arithmetic package/Common/hwmonitor/hud/DaguHud.cpp uses for its busy bar.
 #   disp_hz    nominal vsync rate (120 on dagu); gpu_mhz is the requested OPP.
 #   mem_free   a FREE PAGE COUNT, not bytes: multiply by mem_pg (page size on the same
 #              line, 4096 on dagu) before scaling to MiB.
@@ -728,7 +728,7 @@ def cmd_loglevel(args):
     tags = default_tags()
     if not tags.modules:
         sys.exit("[cdc] cannot read %s" % (repo_root() /
-                                          "package/common/DebugUtil/DebugTags.def"))
+                                          "package/Common/DebugUtil/DebugTags.def"))
     try:
         command = loglevel_command(tags, args.module, args.level, args.subs)
     except KeyError as exc:

@@ -253,5 +253,5 @@ QUPv3 wrap0 的 8 个 SE 按 `0x980000 + 0x4000 × n` 排布（S0=SE0…S7=SE7�
 ## 5. XNU 侧落点（不新增事实，仅指路）
 
 - 分区读取：`package/NativeUfs-dagu`（`native_ufs_part_find` / `native_ufs_part_read`，按 4096 B 扇区）→ 新增 FAT32 只读层（§1.2）→ ADSP 段装载器（§1.3）。
-- 总线/引脚：复用 `package/common/qcom/Sm8250Qcom.h` 与 `package/Backlight/GeniI2c.h` 的 GCC/TLMM/GENI 原语（与 M1 同一套，`p0-facts` §1.1），**不要**为 Audio 另写一份地址运算。
+- 总线/引脚：复用 `package/_Qcom/Sm8250Qcom.h` 与 `package/Backlight/GeniI2c.h` 的 GCC/TLMM/GENI 原语（与 M1 同一套，`p0-facts` §1.1），**不要**为 Audio 另写一份地址运算。
 - 子系统：PAS(1) → GLINK(`apr_audio_svc`) → Q6AFE（§3.2 常量表）；RPMh 用 **TCS 1**（§3.3）。

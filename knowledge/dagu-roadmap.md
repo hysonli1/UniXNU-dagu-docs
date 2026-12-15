@@ -12,7 +12,7 @@
 | 模块 | 代码 / 资产位置 | 硬件与通路事实 | 当前状态 |
 |---|---|---|---|
 | **Boot & 双系统** | `../uefi-dagu/Platforms/Xiaomi/daguPkg/`、`board.toml` | Mu-Silicium UEFI + DarwinBoot，`unixnu` 分区 48 GiB（LBA `0x113AF00..0x1D3AEFF`），与 Android 双系统共存 | ✅ 稳定可用 |
-| **UFS 存储与持久日志** | `package/NativeUfs-dagu/`、`package/common/bootlog/BootLog.cpp` | APFS 根卷/Data 卷持久化（`data-persist=2`），`unixnu` 末 32 MiB 为 BootLog 持久窗口 | ✅ 稳定可用 |
+| **UFS 存储与持久日志** | `package/NativeUfs-dagu/`、`package/Common/bootlog/BootLog.cpp` | APFS 根卷/Data 卷持久化（`data-persist=2`），`unixnu` 末 32 MiB 为 BootLog 持久窗口 | ✅ 稳定可用 |
 | **Display 显示输出** | `package/Display/DaguDisplayGlue.cpp` + `GopFramebuffer` + `package/NativeUfs-dagu/`（显示侧 stage 1） | 1600×2560 BGRA8888（**L81A 面板硬件原生 120 Hz，`v55b` 起已启用 `vsync=120`**），`0x9c000000` GOP 扫描输出，`gop-dst-wc=1`，`display-scale=2`，`artwork-display-gamut=sRGB`；**DPU 零拷贝直扫**（`dpu-scanout=2`；双 VIG 各 `800×2560` 共享 `0x9c000000`，`VIG1.SRC_XY.x=0x320`、`stride=0x1900`、`CTL0_FLUSH=0x1018`，DPU SID `0x0820` 走 ABL 预建的掩码 `0x402` SMR / `apps_smmu` bank 4）；**原厂 VSYNC 已真实绑定**（`_native_legacy_vsync_notify = 0xfffffff005796720`、`_native_legacy_set_refresh_properties = 0xfffffff00579ebb8`）；**刷新属性门控由 M4-A1 修正**（`patches/dagu-display-vsync60.patch`，102 行），**`INTF1`/`INTF2`（`0x6a800`/`0x6b000`）只读时序回读由 M4-A3 加入**（`patches/dagu-display-scanout-kona.patch`，76 行） | ✅ 基础出帧稳定；**M4-A2（`v52`）✅ 零拷贝直扫**：单帧 CPU 拷贝 `0 µs`、`backboardd` 空闲 CPU `1.46%`；**M4-A3（`v55b`）✅ 120 Hz 已验收**：`disp_hz=120`、硬扫 120 Hz（`INTF1 per=0x11dd92=427×2742`）、`log.screen=0` |
 | **Touch 触控** | `package/Touch/`（`Hx83121` + `GeniSpi` + `DaguHidInput`） | Himax HX83121A @ QUPv3 SE4 SPI（`0x990000`），IRQ TLMM 39 / RST TLMM 100 | ✅ 桌面触控可用 |
 | **Backlight 背光** | `package/Backlight/`（`DualKtz8866` + `GeniI2c`） | 双路 Kinetic KTZ8866 @ QUP wrap1 SE1/SE3 I2C `0x11`，共享 HWEN TLMM 139（0–2047） | ✅ 亮度控制可用 |
@@ -21,9 +21,9 @@
 | **USB Phase 1（CDC 控制台）** | `package/UsbDagu/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道（`legacy` 身份保留，可随时回退） |
 | **USB Phase 2（原生 usbmux 设备链路，M3）** | `package/UsbDagu/`（`dagu-usb-id=apple`；`DaguUsbMux`/`DaguUsbHostMarker`）、`scripts/dagu/dagu-lockdown-pairtrust.py`、`patches/xnu/*` | 同一 DWC3 控制器上 3 接口 IAD 复合：CDC 控制 0 + CDC 数据 1 + vendor 2（`0x05AC/0x8600`）；vendor bulk 对（dep6/dep7）运 `AppleUSBDeviceMux` 帧，proto 6 真 TCP 段桥接到内核 socket `127.0.0.1:62078` → lockdownd；补丁 `ask_user_to_trust` + `/usr/libexec` union-mount + TC `constraintCategory=7`；**TCP `seq`/`ack` 为 32 位 RFC 793**（mux v2 帧头 `txSeq`/`rxSeq` 仍 16 位） | ✅ **L1 达成并收口（2026-12-09，`v50` 真机）**：识别/配对/`syslog live`/`afc`（256 KiB / 1 MiB 逐字节一致）/`crash ls`（407 条）全通，host 单测 2,230 checks；主机 `idevice*` 因 `PairRecordPath` 不兼容不可用（改用 `pymobiledevice3`） |
 | **Adreno 650 GPU / Metal** | `package/Adreno650/`（详情见 [`PLAN.md`](../../package/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端；**`A650BoArena` `other_busy=1` 并发缺陷已根治**（`Entry::pending_iova` + 跨连接重叠检查 + `ReentrantSmmu` 回归锁单测）；**中断为真 GIC SPI 300 / INTID 332**（`armcpu_spi_attach` + ISR `0x201` 读 / `0x37` 应答 + fence `thread_block` 真睡眠，`dagu-gpu-irq=0` 可回退轮询）；**`dagu-gpu-async=1` 异步提交**（入环即返、显示端 `FenceProgress()`、cache/BO-drain 护栏） | ✅ **A6 达成**（`fl55` 全彩桌面）；`v12g`/`v12h` 长跑 `other_busy=1`/`map refused` 归零；**GPU M6 真中断 ✅ `v56b`（`fde98c4`）**：`gpu_fence == count == wakes` 1:1:1（峰值 `805/805/805`）、`sleeps=1982`、`errs=0 hangs=0`；**M5-1 异步 `Submit` ✅ `v58`（`3cde262`）**：`gpu_fence == count == wakes == iss == ret`（`314/427/594`）、阻塞等待 `76` vs 同步 `766`（约 10×↓）、零撕裂零故障 |
-| **可观测性与基础闭环（M0）** | `package/common/DebugUtil/`、`package/Monitor/`、`package/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
+| **可观测性与基础闭环（M0）** | `package/Common/DebugUtil/`、`package/Monitor/`、`package/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
 | **Sensors Hub P0（M1）** | `package/Sensors/`（`hub/` + `dagu/` + `qcom/`，`scripts/dagu/dagu-sensors.py` → `libDaguSensors.a`） | `dagu-sensors=15`：霍尔 GPIO 110/121（NORTH，`pull=3`）→ `IOPMrootDomain` Clamshell + `DaguBacklight`；双 TI BQ27Z561（SE0 `0x980000` / SE13 `0xa94000`，1S2P 合成）→ PM8150B SID 2 `qpnp-smb5` → `IOPMPowerSource`；**合成 Motion HID** 3 台独立 `IOHIDDevice`（`SPU`/`Built-In`/Report ID 5 `0xff0c`） | ✅ **P0-1/P0-2/P0-3（v11b）+ P0-4 `p`/`ud` 旋转（v12h）已实机验收**；90°/270° 横屏 2026-12-10 定因（用户态 Metal rotation 拒绝）→ 延后专题 |
-| **充电提流（M5）** | `package/Power/charging/`（`DaguCharging.{h,cpp}` + `DaguChargingCore.h` 决策引擎）、`package/common/qcom/DaguSpmiV5.h`（SPMI PMIC arbiter v5，全树唯一一份）、`scripts/dagu/dagu-charging.py` → `libDaguCharging.a`、`chg.*` 控制台 | PM8150B **SMB5**：AP EE0 拥有 CHGR/DCDC/USBIN/TYPEC 四外设（`own=0/0/0/0`）；**只写** `0x1340` USBIN_CMD_IL / `0x1342` ICL_OVERRIDE / `0x1370` ICL_CFG / `0x1061` FCC_CFG（50 mA/LSB）；**绝不写** FV `0x1070` / ITerm `0x1067`/`0x1068` / Ship `0x1240`；ICL/FCC 双轨 **3000 mA 硬夹**；因 `jeita=0x00` 自带 **SW JEITA**（1 s 巡检，`≥42°C` 降流 `≤1000 mA`、`≥48°C` 停充、恢复窗 `3..45°C` 迟滞） | ✅ **Step 1/2 已真机验收（`v59`/`v60`，2026-12-10）**：`icl 500→2500/2500/2500/2500 mA`、`fcc 2000→2500 mA`、`ovr 0x00→0x01`、电池 `+596 mA`（掉电）→ **`−1305 mA`（净充入）**、`26.6°C`/`zone=normal`、`w=5 r=0 e=0`；host 329+4669+93 checks |
+| **充电提流（M5）** | `package/Power/charging/`（`DaguCharging.{h,cpp}` + `DaguChargingCore.h` 决策引擎）、`package/_Qcom/DaguSpmiV5.h`（SPMI PMIC arbiter v5，全树唯一一份）、`scripts/dagu/dagu-charging.py` → `libDaguCharging.a`、`chg.*` 控制台 | PM8150B **SMB5**：AP EE0 拥有 CHGR/DCDC/USBIN/TYPEC 四外设（`own=0/0/0/0`）；**只写** `0x1340` USBIN_CMD_IL / `0x1342` ICL_OVERRIDE / `0x1370` ICL_CFG / `0x1061` FCC_CFG（50 mA/LSB）；**绝不写** FV `0x1070` / ITerm `0x1067`/`0x1068` / Ship `0x1240`；ICL/FCC 双轨 **3000 mA 硬夹**；因 `jeita=0x00` 自带 **SW JEITA**（1 s 巡检，`≥42°C` 降流 `≤1000 mA`、`≥48°C` 停充、恢复窗 `3..45°C` 迟滞） | ✅ **Step 1/2 已真机验收（`v59`/`v60`，2026-12-10）**：`icl 500→2500/2500/2500/2500 mA`、`fcc 2000→2500 mA`、`ovr 0x00→0x01`、电池 `+596 mA`（掉电）→ **`−1305 mA`（净充入）**、`26.6°C`/`zone=normal`、`w=5 r=0 e=0`；host 329+4669+93 checks |
 | **Bluetooth Phase A/B/C-1（M5）** | `package/Bluetooth/`（`DaguBtProbe.{h,cpp}`、`DaguBtCore.h`、`DaguBtPhaseB.h`、`DaguBtTransportCore.h`、`DaguBtSkCore.h`、`DaguBtSkywalk.cpp`、`DaguBtIrqTransport.cpp`、`tests/`）、`scripts/dagu/dagu-bluetooth.py` → `libDaguBluetooth.a`、`bt.*` 控制台 | QCA6390 BT 走 **GENI UART SE6**（`0x998000`；GIC **SPI 607 / INTID 639**；GPIO **16–19**（`qup6`）、reset GPIO **21**、sw-ctrl GPIO **124**；RCG `0x17730`）；Phase A = 投 QUPv3 wrap0 + SE6 时钟 → 115200 8N1 → `HCI_Reset`；Phase B = 3.2 Mbit/s + 777 片 TLV + 24 片 NVM → BT 5.2 + 3 秒扫描；**Phase C-1 = SE6 真中断 + 原生 QCA IBS（`0xFD`/`0xFC`/`0xFE` 吸收）+ `kern_control`/Skywalk kpipe/`kern.qbt_*` 三件套** | ✅ **Phase A `v66`、Phase B `v68`、Phase C-1 `v73`+`v75` 全部真机验收**：`outcome=ok stage=9/17`、BT 5.2、扫描 4 台真实 BLE；C-1 `irq spi=607 intid=639 count=6 wakes=2 rx_bytes=28 rx_frames=2 poll_fallback=0 ok=1`、`bt.sk` `state=running boot=0 baud=3200000 fw=htbtfw20.tlv@3` 零 panic，host **1,742 checks**；**下一阶段 C-2** = `BlueTool`/`QcaBTType0` union-mount + TrustCache（[`modules/bluetooth/phase-c2-plan.md`](../modules/bluetooth/phase-c2-plan.md)） |
 | **Wi-Fi Phase A/B/C-1（M5）** | `package/Wifi/`（`DaguWifiPhaseA/B/C.{h,cpp}`、`DaguWifiCore.h`、`DaguWifiBoard.h`、`DaguWifiPhaseC.h`、`DaguWifiFirmware.h`、`tests/`） → `libDaguWifi.a`、`wifi.*` 控制台 | Wi-Fi 走 **PCIe0 + `cnss-qca6390`**（EP `17cb:1101`）：Phase A = WLAN_EN/PERST# + `pcie_0_gdsc`/十条 GCC 分支 + 99 步 QMP PHY + LTSSM→L0（12 ms）；Phase B = 私有 stage-1 **CB 72**（CB 73 留给 UFS 共享 bypass）+ PARF 256 槽清零 + 32-bit IOVA `0xA0000000`（`T0SZ=32`）+ arena 尾部 MSI sink `0xA07FF000` + MHI/BHI 首读；Phase C-1 = `BUS_MASTER` + BHI SBL 512 KiB + MHI 上下文 + BHIe 9 段 `amss20.bin` → **AMSS Mission Mode** | ✅ **Phase A `v62`、Phase B `v69`、Phase C-1 `v77` 全部真机验收**：`stg=9 err=0`、`bstg=10 berr=0`、`v77` `cstg=10 cerr=0 cfail=0x000 bhi_st=0x80005eed bhie_st=0x80005eee ee=2 gfsr=0 ms=345`（345 ms / 9 段 4,352,144 B）；四份固件 `present=0xF`，host **1,797 checks**；**下一阶段 C-2** = MHI QMI 通道 20/21 下发 `regdb`/BDF/`m3`（[`modules/wifi/status.md`](../modules/wifi/status.md) §5） |
 
@@ -73,7 +73,7 @@ flowchart LR
 **目标**：让后续每个硬件模块的 bring-up 与性能调优都具备「低噪声可热控日志 + 实时量化指标 + 稳定一键重启」，避免靠猜和反复进 TWRP。
 
 - **子模块拆分**：
-  1. **`DebugUtil v2`**（`package/common/DebugUtil/`）：在现有按 Tag/Level 过滤基础上，升级为两级掩码（编译期裁剪 + 运行期按模块/子域动态掩码）、轻量 Trace 计时点、与 `pe_kprintf` 联动抑制刷屏，并接入 USB CDC 热控命令（运行期开关日志与 Trace）。
+  1. **`DebugUtil v2`**（`package/Common/DebugUtil/`）：在现有按 Tag/Level 过滤基础上，升级为两级掩码（编译期裁剪 + 运行期按模块/子域动态掩码）、轻量 Trace 计时点、与 `pe_kprintf` 联动抑制刷屏，并接入 USB CDC 热控命令（运行期开关日志与 Trace）。
   2. **实时监控体系**：
      - **Step 1（内核只读出口 + USB/Mac 仪表盘）— ✅ 已落地**：`package/Monitor/DaguMonitor.{h,cpp}` 暴露 160 B 稳定 ABI 的 `DaguMonitorSnapshot`（Uptime / EPSS 3 簇 CPU 频率 / VM 内存页 / 背光 / GPU OPP·fence·busy ticks / Display copy·transfer·retire·vsync 与 copy 耗时），Display 与 A650 侧为只读统计 getter（弱符号调用，子系统未就绪不崩）；USB CDC 提供 `stats` / `stats.on [ms]` / `stats.off` 周期流；Mac 侧零依赖 Python 仪表盘 `_work/tools/monitor/dagu-monitor.py`（终端 TUI、`--web` SSE 曲线、`--csv` 落盘、`--mock` 离线冒烟）。
      - **Step 2（`DaguHud` 板载悬浮窗）— ✅ 已落地**：`package/Monitor/DaguHud.{h,cpp}`（Kernel GOP Scanout Overlay，零外部 SDK / 零 TrustCache / `Keep Data` 直用）直接消费已冻结的 160 B `DaguMonitorSnapshot`，纯整数 5×7×3 位图渲染 FPS / Copy ms / GPU MHz·busy% / CPU 3 簇 / Free MEM / 背光，支持 `dagu-hud=1` 及 USB `hud.on/off/pos/status` 瞬时刷新。
@@ -88,7 +88,7 @@ flowchart LR
 **✅ 已完成**
 1. **全机硬件模块点亮大纲已落盘**：即本文（`knowledge/dagu-roadmap.md`）+ [`bringup-playbook.md`](bringup-playbook.md)。
 2. **监控基础设施 Step 1**：已通过归档编译 / 符号 / 烟雾测试（见上 §M0-2 Step 1）。
-3. **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**（详见 [`../../package/common/README.md`](../../package/common/README.md)）：
+3. **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**（详见 [`../../package/Common/README.md`](../../package/Common/README.md)）：
    - 4 文件结构：`DebugTags.def`（模块/子模块唯一真源）、`DebugUtil.h`、`DebugUtil.cpp`、`DebugConsole.cpp`；
    - **5 行 `eff[MODULE_MAX][LVL_COUNT]` 默认全 0**（全静默，不存在“全局默认级别”），每模块 64 子模块强类型绑定，子模块枚举**去 `SUB_` 前缀**；
    - 删 `LOG_BOOT` / `LOG_FATAL` / 旧版 `LOG_S_*`，只留无条件 `LOG_ALWAYS`；
@@ -99,8 +99,8 @@ flowchart LR
    - 通过 `Adreno650/tests/run-host-tests.sh`（含 `TestDebugUtilV2` 掩码契约用例）与单 TU `-Werror` 验证。
 
 **✅ 2026-12-07 全部收尾项已落地并通过 v10 真机验收**
-- 全仓 **7 个包** `package/common/types.h` 规范化重构已合入（commit `6971fea` / `1d21cff` / `1f90ba6`），v9 真机全链路已验收通过；
-- **`DebugTrace` 16 KiB 无锁计时环**：`package/common/DebugUtil/DebugTrace.{h,cpp}` + `DebugConsole.cpp`（`trace.on/off/clear/status/dump/help`），已埋点 Display copy/vsync 与 GPU `SubmitIbs`，28 条单测全绿；
+- 全仓 **7 个包** `package/Common/types.h` 规范化重构已合入（commit `6971fea` / `1d21cff` / `1f90ba6`），v9 真机全链路已验收通过；
+- **`DebugTrace` 16 KiB 无锁计时环**：`package/Common/DebugUtil/DebugTrace.{h,cpp}` + `DebugConsole.cpp`（`trace.on/off/clear/status/dump/help`），已埋点 Display copy/vsync 与 GPU `SubmitIbs`，28 条单测全绿；
 - **监控 Step 2 `DaguHud` 板载悬浮窗**：`package/Monitor/DaguHud.{h,cpp}`（消费冻结 160 B `DaguMonitorSnapshot`、整数定点 5×7×3 渲染、4 锚点边界裁剪、`hud.on/off/pos/status` 瞬时绘制），`hud_host_test.cpp` 全绿；
 - **`PE_halt_restart` 平台重启/关机闭环**：`package/Power/{DaguPowerDispatch.h,PlatformPower.cpp}`（PSCI 1.1 `SYSTEM_OFF`/`SYSTEM_RESET` + 无阻塞 `dagu_usb_quiesce_for_reset`），`power_host_test.cpp` 全 12 个 `kPE*` 单测全绿。
 
@@ -268,7 +268,7 @@ flowchart LR
   4. **~~Nanosic NS803 磁吸键盘盖~~ 跳过（无实物，2026-12-10 用户拍板）**：S0 已定（GENI I2C **SE2** `0x988000`、地址 **`0x4c`**，无固件依赖，复用 `GeniI2c` + `DaguHidInput`），但本机没有该配件实体 ⇒ 不再投入；硬件事实保留在 [`hardware.md`](hardware.md) §M5 外设，日后拿到实物可直接按 S0 结论立项。
   5. **AW8697 线性马达（S0 结论：本机不存在，移除）**：厂商 `dagu-sm8250.dtsi` 对该节点显式 `status = "disabled"`，本机无该芯片（无 I2C 应答/无振动反馈）⇒ 从 M5 清单移除，不再做探针。
   6. **相机 / 视频硬件编解码（远期低优先）**：`venus@aab0000` / `vidc@aa00000`、`CAMERA_ICP.elf` 等多媒体子系统，待前面全部模块稳定后再评估投入产出比。
-> **已确认的大件目录规范（2026-12-10）**：`package/Power/{platform,charging}`（`charging` 已落地；`platform` 与 **`package/Performance/epss`** 是待迁目标——`PlatformPower.cpp` / `DaguEpss*` 目前仍在 `package/Power/` 根，迁移按纯重构做，不改行为）、`package/Bluetooth/`、`package/Wifi/`、`package/common/qcom/DaguSpmiV5.h`（SPMI arbiter v5 等跨模块公共总线沉淀在 `package/common/qcom/`，禁止各模块自带副本）；`package/Sensors/` 后续按器件分目录（`hall/imu/fuel/pmic/hub`）。
+> **已确认的大件目录规范（2026-12-10）**：`package/Power/{platform,charging}`（`charging` 已落地；`platform` 与 **`package/Performance/epss`** 是待迁目标——`PlatformPower.cpp` / `DaguEpss*` 目前仍在 `package/Power/` 根，迁移按纯重构做，不改行为）、`package/Bluetooth/`、`package/Wifi/`、`package/_Qcom/DaguSpmiV5.h`（SPMI arbiter v5 等跨模块公共总线沉淀在 `package/_Qcom/`，禁止各模块自带副本）；`package/Sensors/` 后续按器件分目录（`hall/imu/fuel/pmic/hub`）。
 > **M5 S0 取证（2026-12-10）**：键盘盖 / 蓝牙 / Wi-Fi / 马达四项已按厂商 `dagu-sm8250.dtsi` + 本仓 `dts/dagu.dts` + 平板 `/vendor/firmware_mnt/image/` 固件清单核对完毕（硬件事实见 [`hardware.md`](hardware.md) §M5 外设）；结论：**QCA6390 BT → QCA6390 Wi-Fi 先行（两端现均已到 Phase C-1 并真机验收，下一阶段 C-2）、NS803 无实物跳过、AW8697 移除**；高风险 QCA6390（Wi-Fi 固件/BDF、BT 固件提取）在 Phase B 前必须先做最小止损探针，不通即停手复盘。
 - **前置依赖与验收里程碑**：
   - 依赖：M0–M4 基础稳固；**M5 S0 硬件取证已完成（2026-12-10）**，每个子项按 S0 结论立项。
@@ -290,7 +290,7 @@ flowchart LR
 
 > **效力**：M0 之后（≥ M1）每个新点亮的模块，**开工前就要按这张表设计、合入前必须两条全过**；不满足即不合入、不推进阶段。细则与代码级写法定在 [`bringup-playbook.md`](bringup-playbook.md) §3（硬门禁 1/2），决策记录见 `decisions.md` D-019。
 
-### 5.1 硬门禁 1：类型规范（`package/common/types.h`）
+### 5.1 硬门禁 1：类型规范（`package/Common/types.h`）
 
 - 统一 `#include "types.h"`，不直接 `#include <cstdint>`；
 - 用 `UINT8/16/32/64`、`INT8..64`、`UINTN`/`INTN`、`CHAR8`、`VOID`、`BOOL`、`BYTES`/`OFFSET`/`ADDRESS`/`UINTPTR`、`NANOS/MICROS/MILLIS/FREQ_HZ`、`BIT/BIT64`/`MASK/MASK64`/`ARRAY_SIZE`/`AlignUp/AlignDown`/`KiB/MiB/GiB`；
@@ -298,10 +298,10 @@ flowchart LR
 - 例外仅限：IOKit 虚函数覆盖签名、`extern "C"` 的 XNU 签名（ABI 必须与内核头一致），且必须就近注释原因；
 - 纯 `.c` 头文件必须加 `#ifdef __cplusplus extern "C"` 保护。
 
-### 5.2 硬门禁 2：日志规范（链接 `package/common/DebugUtil` v2）
+### 5.2 硬门禁 2：日志规范（链接 `package/Common/DebugUtil` v2）
 
-- 构建脚本带 `-I package/common` 并链接 `libDaguCommon.a`（内核已统一带一份 `DebugUtil.o + DebugConsole.o`，新模块只声明依赖）；
-- 在 `package/common/DebugUtil/DebugTags.def` 注册 `MODULE_TAG` 与 `MODULE_SUB`（**去 `SUB_` 前缀**，位号 0..63）；
+- 构建脚本带 `-I package/Common` 并链接 `libDaguCommon.a`（内核已统一带一份 `DebugUtil.o + DebugConsole.o`，新模块只声明依赖）；
+- 在 `package/Common/DebugUtil/DebugTags.def` 注册 `MODULE_TAG` 与 `MODULE_SUB`（**去 `SUB_` 前缀**，位号 0..63）；
 - 模块初始化入口自配默认掩码并调 `DebugUtil::ApplyBootArgs(TAG_*, MASK_ALL)`；共享 `TAG_CORE`/`TAG_DISPLAY` 等时用按位 OR `GetMask | DEBUGUTIL_SUB_BIT(...)` 防互踩；
 - 全程用强类型宏 `LOG_VERBOSE`/`LOG_DEBUG`/`LOG_INFO`/`LOG_WARN`/`LOG_ERROR`/`LOG_ALWAYS(TAG_*, SUB_*, ...)`；**禁止裸 `kprintf` 与旧版 `LOG_S_*`**；
 - 严格遵守日志瘦身分级：`INFO` 极简仅留 1–3 条核心里程碑，初始化细节放 `DEBUG`，高频/每帧/每包放 `VERBOSE`，删冗余噪音，错误与告警保 `ERROR`/`WARN`。

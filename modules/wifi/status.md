@@ -106,7 +106,7 @@
 | `BUS_MASTER` | **只有 Phase C-1 置位**；Phase A/B 从不置位；`gfsr != 0` 时拒绝置位 |
 | 级联 | `wifi.phasec` 需要 Phase B 的 `berr=0`，必要时自己先跑 A 与一份干净的 B；任一失败只报"卡在哪一级"，不重试 |
 | 失败姿态 | 任何失败都把端点打回 reset 并 unmap 全部窗口——坏模块占不住总线；启动路径永不阻塞、永不 panic |
-| 依赖方向 | 只链接 `package/common/DebugUtil`（v2）；入口是纯 C（`dagu_wifi_phase_a_init` / `dagu_wifi_handle_command`），控制台由 `package/UsbDagu` **弱导入** ⇒ 没有本 archive 时命令自然落空 |
+| 依赖方向 | 只链接 `package/Common/DebugUtil`（v2）；入口是纯 C（`dagu_wifi_phase_a_init` / `dagu_wifi_handle_command`），控制台由 `package/UsbDagu` **弱导入** ⇒ 没有本 archive 时命令自然落空 |
 
 ---
 

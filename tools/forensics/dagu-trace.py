@@ -84,7 +84,7 @@ from pathlib import Path
 
 TOOL_VERSION = "1.0"
 
-# Trace ring geometry (package/common/DebugUtil/DebugTrace.h: kTraceCapacity = 512).
+# Trace ring geometry (package/Common/DebugUtil/DebugTrace.h: kTraceCapacity = 512).
 PAGE_MAX = 160
 MAX_PAGES = 64
 
@@ -113,7 +113,7 @@ SUB_RE = re.compile(
     r'MODULE_SUB\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*"([^"]*)"\s*,\s*(\d+)\s*\)'
 )
 
-# Built-in fallback, byte-identical in intent to package/common/DebugUtil/TraceEvents.def.
+# Built-in fallback, byte-identical in intent to package/Common/DebugUtil/TraceEvents.def.
 # A TraceEvents.def on disk always wins (it is the single source of truth).
 DEFAULT_TRACE_EVENTS = {
     "GPU.client": {
@@ -1334,8 +1334,8 @@ def produce(pages, stats_lines, meta, out_dir, ticks_hz, tag):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    tags_path = repo_root() / "package/common/DebugUtil/DebugTags.def"
-    events_def = repo_root() / "package/common/DebugUtil/TraceEvents.def"
+    tags_path = repo_root() / "package/Common/DebugUtil/DebugTags.def"
+    events_def = repo_root() / "package/Common/DebugUtil/TraceEvents.def"
     tags = parse_debug_tags(tags_path) if tags_path.is_file() else {}
     table = load_trace_events(events_def, tags)
     if not table:

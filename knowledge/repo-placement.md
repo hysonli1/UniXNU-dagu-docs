@@ -25,11 +25,11 @@
 | 板级内核/驱动构建与门禁脚本 | `scripts/`（含 `check-device.sh` 离线全仓门禁与根 3 个入口）+ `scripts/dagu/`（`dagu-common.py`/`dagu-qcom.py`/`check-modules.py` 等设备专属脚本）；`dual_sys/` 已迁 `_work/tools/dual_sys/` |
 | **UFS 驱动（vendored）** | `package/NativeUfs-dagu/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，改动记录在 `scripts/dagu/dagu-ufs-native.py`） |
 | GPU（A650）驱动/诊断 | `package/Adreno650/`（分层实现 + `kernel/` 唯一入口；架构见 `package/Adreno650/ARCHITECTURE.md`）；进度见 `package/Adreno650/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
-| **Layer 0 通用底座**（`libDaguCommon.a`） | `package/common/`（`types.h`、`mmio/`、`DebugUtil/`+`DaguCmdRegistry`、`monitor/`、`bootlog/`、`fs/`、`init/DaguInitTable`、`gate/macho_gate.py`） |
-| **Layer 1 SM8250 SoC 底座**（`libDaguQcom.a`） | `package/qcom/`（`rpmh/`、`spmi/`、`clk/`、`pinctrl/`、`geni/`、`scm/`、`ipc/`、`smmu/`，单一硬件主权） |
-| **Layer 2 板级真源与编排** | `package/board/dagu/`（5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit.{h,cpp}` + `DaguBoardCmds.{h,cpp}`） |
+| **Layer 0 通用底座**（`libDaguCommon.a`） | `package/Common/`（`types.h`、`mmio/`、`DebugUtil/`+`DaguCmdRegistry`、`monitor/`、`bootlog/`、`fs/`、`init/DaguInitTable`、`gate/macho_gate.py`） |
+| **Layer 1 SM8250 SoC 底座**（`libDaguQcom.a`） | `package/_Qcom/`（`rpmh/`、`spmi/`、`clk/`、`pinctrl/`、`geni/`、`scm/`、`ipc/`、`smmu/`，单一硬件主权） |
+| **Layer 2 板级真源与编排** | `package/Board/dagu/`（5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit.{h,cpp}` + `DaguBoardCmds.{h,cpp}`） |
 | 显示 glue（纯显示呈现） | `package/Display/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py`（12 路非显示启动钩子已迁 `DaguBoardInit`） |
-| 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`（`DaguLogDxe` 与 `Include/DaguLogBuffer.h`，2026-12-06 从 `package/DaguPkg/` 迁入）、`package/common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
+| 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`（`DaguLogDxe` 与 `Include/DaguLogBuffer.h`，2026-12-06 从 `package/DaguPkg/` 迁入）、`package/Common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
 | 双系统分区工具 | `_work/tools/dual_sys/` |
 | 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
 | 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/modules/gpu/`（GPU 硬件事实与取证）、`_work/tools/`（工具） |

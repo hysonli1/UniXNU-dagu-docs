@@ -2,7 +2,7 @@
 
 > **定位**：本仓「从零把一个设备子系统点亮」的标准流程骨架。只回答**顺序、交付物、门禁**；具体寄存器序列、寄存器取值、镜像哈希一律指向各模块的唯一事实源，本文不复述。
 > **适用**：`package/` 下任何新模块（Backlight / Touch / Buttons / UsbDagu / Monitor / Adreno650 均已按此闭环跑过一遍）。
-> **两条硬门禁（2026-12-07 起，用户硬性要求）**：新模块点亮必须同时满足 §3 的「类型规范（`package/common/types.h`）」与「日志规范（链接 `package/common/DebugUtil` v2）」；详见 `decisions.md` D-019，阶段门禁同步写入 `dagu-roadmap.md` §5。
+> **两条硬门禁（2026-12-07 起，用户硬性要求）**：新模块点亮必须同时满足 §3 的「类型规范（`package/Common/types.h`）」与「日志规范（链接 `package/Common/DebugUtil` v2）」；详见 `decisions.md` D-019，阶段门禁同步写入 `dagu-roadmap.md` §5。
 > **证据级别**：沿用 `work-rules.md` §2 四档 —— `已实测` / `已读取` / `待验证` / `已排除`。
 > **维护**：living 文档。先定总纲与每章门禁，后续逐章填充细节。更新：2026-12-07（M0 落地 DebugUtil v2 + 监控 Step 1 后，把编码/日志规范升为硬门禁）。
 
@@ -53,15 +53,15 @@
 
 ## 3. 编码规范与主机单测
 
-1. **类型与头文件（硬门禁 1 — `package/common/types.h`）**：新模块一律 `#include "types.h"`，用项目标准类型，不再手写裸类型：
+1. **类型与头文件（硬门禁 1 — `package/Common/types.h`）**：新模块一律 `#include "types.h"`，用项目标准类型，不再手写裸类型：
    - 宽度 `UINT8/16/32/64`、`INT8..64`；指针宽度 `UINTN`/`INTN`；`CHAR8`、`VOID`、`BOOL`（C 侧展开 `_Bool`）；
    - 尺寸/地址 `BYTES`/`OFFSET`/`ADDRESS`/`UINTPTR`；时间 `NANOS/MICROS/MILLIS/FREQ_HZ`；位与换算 `BIT/BIT64`、`MASK/MASK64`、`ARRAY_SIZE`、`AlignUp/AlignDown`、`KiB/MiB/GiB`；
    - **不手写裸 `uint*_t` / `int*_t` / `size_t`**（`size_t` 语义写 `UINTN`，`uintptr_t` 只出现在 `ADDRESS`/`UINTPTR` 实现里）；
    - 唯一例外且必须就近注释原因：IOKit 虚函数覆盖签名、`extern "C"` 的 XNU 签名（ABI 必须与内核头一致）；
    - 纯 `.c` 头文件自带 `#ifdef __cplusplus extern "C" { #endif` 保护；与 EDK2 共存用 `SYS_HAVE_EFI_BASE_TYPES`。
-2. **日志规范（硬门禁 2 — 链接 `package/common/DebugUtil` v2）**：
-   - 构建脚本必须带 `-I package/common`（及模块自身目录）并链接 `libDaguCommon.a`；内核已由 `scripts/dagu/dagu-common.py` 编入一份 `DebugUtil.o + DebugConsole.o`，A650 载体展开全部成员，新模块只声明依赖，**不要再复制一份实现**；
-   - 先改 `package/common/DebugUtil/DebugTags.def`：新增 `MODULE_TAG(枚举, 日志打印名, bootarg/USB 短名)` 与 `MODULE_SUB(子模块枚举, 打印名, 位号 0..63)`，**子模块枚举一律去 `SUB_` 前缀**，位号每模块独立从 0 起；枚举、名称表、boot-arg 拼接、USB `log.list/log.status/log.level` 全部自动展开，不要在别处硬编码模块名/位号；
+2. **日志规范（硬门禁 2 — 链接 `package/Common/DebugUtil` v2）**：
+   - 构建脚本必须带 `-I package/Common`（及模块自身目录）并链接 `libDaguCommon.a`；内核已由 `scripts/dagu/dagu-common.py` 编入一份 `DebugUtil.o + DebugConsole.o`，A650 载体展开全部成员，新模块只声明依赖，**不要再复制一份实现**；
+   - 先改 `package/Common/DebugUtil/DebugTags.def`：新增 `MODULE_TAG(枚举, 日志打印名, bootarg/USB 短名)` 与 `MODULE_SUB(子模块枚举, 打印名, 位号 0..63)`，**子模块枚举一律去 `SUB_` 前缀**，位号每模块独立从 0 起；枚举、名称表、boot-arg 拼接、USB `log.list/log.status/log.level` 全部自动展开，不要在别处硬编码模块名/位号；
    - 模块初始化入口自配默认掩码并让 boot-arg 覆盖：`DebugUtil::SetMasks(TAG_X, MASK_I|MASK_W|MASK_E, MASK_SUB_ALL)` → `DebugUtil::ApplyBootArgs(TAG_X, MASK_ALL)`（检测 `dagu-log-<短名>-{v,d,i,w,e}`，值为该级别的 64-bit 子模块掩码）；共享 `TAG_CORE`/`TAG_DISPLAY` 等已有模块时用按位 OR 叠加 `GetMask | DEBUGUTIL_SUB_BIT(...)`，**禁止整表覆写**（会互踩其它子模块默认值）；
    - 只用强类型宏 `LOG_VERBOSE` / `LOG_DEBUG` / `LOG_INFO` / `LOG_WARN` / `LOG_ERROR` / `LOG_ALWAYS`，强制携带 `(TAG_*, SUB_*, fmt, ...)`，子模块归属编译期校验；**禁止裸 `kprintf`，禁止旧版 `LOG_S_*` / `LOG_BOOT` / `LOG_FATAL`**（旧宏已删，现只留无条件 `LOG_ALWAYS`）；
    - **日志瘦身分级（强制）**：`INFO` 极简——每模块只留 1–3 条核心里程碑（点亮/进入桌面/服务发布）；初始化与寄存器细节进 `DEBUG`；高频/每帧/每包路径进 `VERBOSE`（Release 下 `DAGU_COMPILE_LOG_V/D`=0，连格式串一起消失）；删冗余重复噪声；错误与告警必须保留 `ERROR`/`WARN`；

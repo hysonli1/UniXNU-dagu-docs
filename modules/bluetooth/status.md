@@ -114,7 +114,7 @@ SoC 固定角色序为 `CTS(16) RTS(17) TX(18) RX(19)`，探针为每个角色�
 | 阶段 | `stage` 1..9 = Phase A（9 = `HCI_Reset` 应答已解析），10..17 = Phase B（`firmware`/`switch`/`verify`/`tlv`/`nvm`/`reset`/`version`/`scan`，见 §8.3）；失败时它就是"卡在哪" |
 | outcome | Phase A 12 档：`idle` / `ok` / `no-window` / `clk-fail` / `no-fw` / `tx-fail` / `rx-timeout` / `bad-event` / `status-nonzero` / `busy` / `rom-alive` / `no-power`；`bt.phaseb` 另有 15 档 `DaguBtPhaseBOutcome`（`idle`/`ok`/`no-firmware`/`no-phase-a`/`clk-fail`/`tx-fail`/`rx-timeout`/`bad-event`/`status-nonzero`/`baud-fell-back`/`tlv-fail`/`nvm-fail`/`fw-not-live`/`scan-fail`/`busy`），语义见 §8.3 |
 | 控制台 | `bt.status`（Phase B/C-1 各自的小结行 + 模式/复位开关/outcome/stage/环形缓冲计数）、`bt.probe`（惰性初始化后整序列重跑）、`bt.probe loopback`（SE 内部 5 字节回环，不需要模组/轨/脚位——"UART 一个字节都没出来"时先跑它）、`bt.phaseb [slow]`（Phase B 全套：3.2 Mbit/s 切速 → TLV/NVM 下载 → 版本复核 → 3 秒被动扫描；`slow` = 始终留在 115200 的止损路径）、`bt.irqtest [slow]`（Phase C-1：把 SE6 的 SPI 607 接成真中断、跑两次 HCI 往返；`slow` = 先把链路放回 115200）、`bt.sk [status\|start\|stop]`（Phase C-1：起停 `com.apple.uart.sk.bluetooth` 的 Skywalk 传输；裸 `bt.sk` 只读、不启动）、`bt.trace`（H4 环 raw dump）、`bt.help` |
-| 依赖方向 | 只链接 `package/common/DebugUtil`（v2，`TAG_BLUETOOTH/BT_CORE`）；两个入口是纯 C（`dagu_bt_probe_init` / `dagu_bt_handle_command`），控制台由 `package/UsbDagu` **弱导入** ⇒ 没有本 archive 时命令自然落空 |
+| 依赖方向 | 只链接 `package/Common/DebugUtil`（v2，`TAG_BLUETOOTH/BT_CORE`）；两个入口是纯 C（`dagu_bt_probe_init` / `dagu_bt_handle_command`），控制台由 `package/UsbDagu` **弱导入** ⇒ 没有本 archive 时命令自然落空 |
 | 失败姿态 | 每次轮询有界、永不 panic、永不阻塞启动；`no-fw` 单独成一档，因为"SE 里是 I2C 固件"和"控制器不应答"是两种完全不同的病 |
 
 ---

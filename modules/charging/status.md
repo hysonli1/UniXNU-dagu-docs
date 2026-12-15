@@ -1,9 +1,9 @@
 # `dagu` 充电子系统状态（PM8150B SMB5 安全提流 + 软件 JEITA）
 
 > 状态：**M5 充电 Step 1（`v59` 只读摸底）+ Step 2（`v60` 提流）均已真机验收（2026-12-10）**——Mac USB-C 口从「广告 3.0 A、实跑 500 mA」提到 `icl=2500/2500/2500/2500 mA` + `fcc=2500 mA`，电池由**持续掉电**翻转为**净充入 `−1305 mA`**。
-> **唯一事实源**：代码 `package/Power/charging/`（`DaguCharging.{h,cpp}` 内核半 + `DaguChargingCore.h` 纯决策引擎）、公共层 `package/common/qcom/DaguSpmiV5.h`（SPMI PMIC arbiter v5：窗口布局 / 命令编码 / ownership 解码 / 轮询 / 写闸门，全树唯一一份）、构建 `scripts/dagu/dagu-charging.py`（`board.toml` archives → `libDaguCharging.a`）、控制台 `chg.*`。本文只记录**策略与红线、验收证据、后续优化**，不重复寄存器细节与代码注释。
+> **唯一事实源**：代码 `package/Power/charging/`（`DaguCharging.{h,cpp}` 内核半 + `DaguChargingCore.h` 纯决策引擎）、公共层 `package/_Qcom/DaguSpmiV5.h`（SPMI PMIC arbiter v5：窗口布局 / 命令编码 / ownership 解码 / 轮询 / 写闸门，全树唯一一份）、构建 `scripts/dagu/dagu-charging.py`（`board.toml` archives → `libDaguCharging.a`）、控制台 `chg.*`。本文只记录**策略与红线、验收证据、后续优化**，不重复寄存器细节与代码注释。
 > 证据级别沿用 `work-rules.md` §2 四档：`已实测` / `已读取` / `待验证` / `已排除`。所有地址/哈希/计数于 2026-12-10 重新核实。
-> **提交状态**：代码仍在设备仓工作区（`?? package/Power/charging/`、`?? package/common/qcom/DaguSpmiV5.h`），尚未 commit。
+> **提交状态**：代码仍在设备仓工作区（`?? package/Power/charging/`、`?? package/_Qcom/DaguSpmiV5.h`），尚未 commit。
 
 ---
 
@@ -29,7 +29,7 @@ Step 1 由 `package/Sensors/qcom/DaguPmicPower` 的 `sensor.status` 只读镜像
 ## 2. Step 2（`v60`）：提流 + 软件 JEITA（已实测）
 
 - 镜像：`gen/img/boot-v60-chg-step2-boost-20261210.img`（`169,926,656 B`，SHA-256 `d2f57004b943f6eab127d7f31c302e9a8af1e1f994cd40046488fe0ec660fc98`）；`v59` 摸底镜像为 `gen/img/boot-v59-chg-step1-readonly-20261210.img`（同尺寸，SHA-256 `1f276fbce7af365ab77e962b5eaadf50a5606d6d127c7234721390e2ea0fd67a`）。
-- 代码面：`package/Power/charging/` + 公共 `package/common/qcom/DaguSpmiV5.h`（arbiter 全树共用一份，`DaguCharging.cpp` 自己不再算地址）；host 三套 **329 + 4669 + 93 checks PASS**（`spmi-v5` 329、`charging core` 4669 含 ASan/UBSan 与假 SPMI 端到端、共享 SPMI 消费方 `sensors_hw_test` 93）。
+- 代码面：`package/Power/charging/` + 公共 `package/_Qcom/DaguSpmiV5.h`（arbiter 全树共用一份，`DaguCharging.cpp` 自己不再算地址）；host 三套 **329 + 4669 + 93 checks PASS**（`spmi-v5` 329、`charging core` 4669 含 ASan/UBSan 与假 SPMI 端到端、共享 SPMI 消费方 `sensors_hw_test` 93）。
 
 真机验收（Mac USB-C，同一台机、同一份 `chg.status` 只读快照）：
 
@@ -83,7 +83,7 @@ Step 1 由 `package/Sensors/qcom/DaguPmicPower` 的 `sensor.status` 只读镜像
 # 决策引擎 + 内核半（-fsyntax-only + 无静态构造函数检查，ASan/UBSan）
 sh package/Power/charging/tests/run-host-tests.sh
 # 公共 arbiter v5
-sh package/common/qcom/tests/run-host-tests.sh
+sh package/_Qcom/{spmi,rpmh}/tests/run-host-tests.sh
 # 共享 SPMI 消费方回归
 sh package/Sensors/tests/run-host-tests.sh
 ```
@@ -91,7 +91,7 @@ sh package/Sensors/tests/run-host-tests.sh
 | 证据 | 位置 |
 |---|---|
 | 策略/白名单/写序的设计理由 | `package/Power/charging/DaguChargingCore.h` 文件头（含 `v59` 原始读数与「50 mA/LSB 不是 25」的证据链） |
-| arbiter v5 事实与写闸门 | `package/common/qcom/DaguSpmiV5.h` |
+| arbiter v5 事实与写闸门 | `package/_Qcom/DaguSpmiV5.h` |
 | 内核半：映射/ownership/一轮 observer pass/`chg.*` | `package/Power/charging/DaguCharging.cpp` |
 | 镜像与哈希 | `gen/img/boot-v59-chg-step1-readonly-20261210.img`、`gen/img/boot-v60-chg-step2-boost-20261210.img` |
 | 路线图归口 | [`../../knowledge/dagu-roadmap.md`](../../knowledge/dagu-roadmap.md) §M5 |

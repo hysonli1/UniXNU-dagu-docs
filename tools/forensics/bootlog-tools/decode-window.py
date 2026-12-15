@@ -5,7 +5,7 @@
     decode-window.py --decode log.bin --out bootlog/        # 与 pull-bootlog.py --decoder 兼容
     decode-window.py log.bin --out bootlog/
 
-设计依据：package/common/bootlog/BootLog.cpp 的 `boot_log_header` v1..v6，
+设计依据：package/Common/bootlog/BootLog.cpp 的 `boot_log_header` v1..v6，
 以及 1 MiB 消息区「每轮从偏移 0 开始、只写 ceil(msg_bytes/4096) 个块」的写入方式
 （BootLog.cpp 的 msgBlocks 循环）。因此磁盘上每个 4 KiB 块都可能来自**不同的一次启动**：
 块 0..k 属本次启动，k+1.. 以后是上几次启动残留的流。本工具按块切代际，
