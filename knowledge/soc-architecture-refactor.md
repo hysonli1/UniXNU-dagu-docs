@@ -9,7 +9,7 @@
 ## §0 元信息、备份基线与已拍板决策
 
 - **最后更新**：2026-12-15
-- **当前一句话状态**：**Wave 0 (`ca7559e`) 与 Wave 1 (`35bd0e8`) 已全部全绿收官**（`libDaguCommon.a` 11 `.o` + `libDaguQcom.a` 8 `.o` 双一等公民独立链接、20/20 host 单测 PASS、真实 `kernel.macho` SHA-256 `971d953d…` 0 错 0 警、全仓 0 强符号重复）；**Wave 2 已启动**（`qcom/scm` + `qcom/ipc` + `common/fs`），完成后将产出**刷机节点 1**镜像。
+- **当前一句话状态**：**Wave 0 (`ca7559e`) / Wave 1 (`35bd0e8`) / Wave 2 (`25a03dc`) 已全部宿主机与内核全绿收官**（`libDaguCommon.a` 12 `.o` + `libDaguQcom.a` 15 `.o` 独立链接、**23/23 host 单测 PASS**、真实 `kernel.macho` SHA-256 `57c932fe…` 0 错 0 警）；**★ 刷机节点 1 镜像已打包归档**至 `gen/img/boot-refactor-w012-20261215-1734.img`（SHA-256 `7cfba4f2…3f7ead`，含完整 v166 addon/trustcache），待真机验收；下一步为 **Wave 3（Apps SMMU + IoSmmuPgtable）** 与 **Wave 4（Board maps + InitTable + CmdRegistry）**。
 - **重构前远端安全备份基线**（2026-12-15 已 push 到 `origin/main`）：
   - 设备仓 `UniXNU-dagu`：`7642fb6`（v166 `dagu-diagd`，`git@github.com:lihaisong1/UniXNU-dagu.git`）
   - 文档仓 `_work`：`d7f1bdf`（`git@github.com:lihaisong1/UniXNU-dagu-docs.git`）
@@ -157,9 +157,9 @@ UniXNU-dagu/package/
 
 | # | 落点 | 实锤问题 | 归属 | 状态 |
 |---|---|---|---|---|
-| D4-1 | `Adreno650/kernel/zap/A650Zap.cpp:83-113`、`Media/Video/core/Iris2Pas.cpp:218-251`、`Media/Audio/dsp/DaguAdspLoad.cpp:201-233`（+ `DaguAudioProbe.cpp:183`） | 3 套 SCM64/PAS 调用封装均**无全局锁**（仅关本核中断，对标 Linux 全局 `qcom_scm_lock`）；注：Power/UsbDagu 的 `smc #0` 属 PSCI 1.1，不并入 SCM | W2-1 | 待销项 |
-| D4-2 | 同上 3 处 | EBUSY(-12) 重试在**关中断状态下执行 `IODelay(30000) × 20` = 最长 600 ms 关中断**（Linux 是线程态 `msleep(30)`） | W2-1 | 待销项 |
-| D4-3 | 同上 3 处 + `Media/Audio/ipc/QcomMdt.c` | ADSP(1)/IRIS2(9)/ZAP(13) 存在 **4 项实测语义分歧**（metadata 组成 / `MEM_SETUP` 长度 / placement base / BSS 清零范围），且 `Iris2Pas` 每段反复 map/unmap 逐字节拷贝、ADSP 缺 `PAS_SHUTDOWN`；统一 `QcomPas` 时必须显式参数化这 4 项策略 | W2-1 | 待销项 |
+| D4-1 | `package/qcom/scm/QcomScm.{h,cpp}` + GPU/Video/Audio 4 处调用点 | 统一收口为唯一 SIP `smc #0` 入口 + 全局 `.bss` 原子锁 `g_scmBusy`（0 静态构造器，200 线程并发实测 `peak==1`）；PSCI 1.1 两处保持独立 | W2-1 | **已销项（`25a03dc`）** |
+| D4-2 | `package/qcom/scm/QcomScm.cpp` | 仅单次 `smc #0` + INTERRUPTED 续调关本核中断，`-12` EBUSY 退避改为**开中断 `sleepMs(30)`（内核 `IOSleep(30)`）× 20**，单测硬断言 `irqOffSleeps==0` | W2-1 | **已销项（`25a03dc`）** |
+| D4-3 | `package/qcom/scm/{QcomMdt,QcomPas}` + ZAP/IRIS2/ADSP | 统一 `QcomMdt`(ELF32+ELF64) + 参数化 `QcomPas`（`kQcomPas{Zap,Venus,Adsp}Policy`；carveout 单次 WC 映射 `memcpy` + AUTH 前必解映射；补齐 `dagu_audio_adsp_shutdown()`；299 checks PASS） | W2-1 | **已销项（`25a03dc`）** |
 
 ### D5 — SPMI Arbiter v5 (`0x0C440000`)：4 套实现并存且共享层无锁
 
@@ -199,8 +199,8 @@ UniXNU-dagu/package/
 
 | # | 落点 | 实锤问题 | 归属 | 状态 |
 |---|---|---|---|---|
-| D9-1 | `Media/Audio/ipc/{QcomSmem,QcomSmp2p,QcomGlink,QcomQmp}.{h,c}` | `Smem`/`Smp2p`/`Qmp` 实测零 Audio 依赖、零 IOKit、零全局，可直接平迁 `qcom/ipc/`；`QcomGlink` 剥离 `apr_audio_svc`/`QcomGlinkApr` 回 `Media/Audio/ipc/DaguQ6Apr` | W2-2 | 待销项 |
-| D9-2 | `Media/Audio/storage/DaguFatFs.{h,c}` | 纯 C 零 Audio 依赖、自带 host 单测，直接平迁 `common/fs/` 并套一层极薄 `DaguFirmware` 读取接口 | W2-2 | 待销项 |
+| D9-1 | `package/qcom/ipc/{QcomSmem,QcomSmp2p,QcomGlink,QcomQmp}.{h,c}` | 全部平迁入 `libDaguQcom.a`（339 checks PASS，零 `apr`/`audio` 命中）；`QcomGlinkApr`/`qcom_glink_open_apr` 已收回 `Media/Audio/ipc/DaguQ6Apr.{h,c}` | W2-2 | **已销项（`25a03dc`）** |
+| D9-2 | `package/common/fs/{DaguFatFs.{h,c},DaguFirmware.h}` | 平迁入 `libDaguCommon.a` 并补 header-only `DaguFirmware.h`（FAT+内存双适配器，199 checks PASS）；`Media/Audio/storage/` 已删除 | W2-2 | **已销项（`25a03dc`）** |
 
 ---
 
@@ -264,8 +264,8 @@ UniXNU-dagu/package/
 | **W1-2** | Wave 1 | 迁 `DaguSpmiV5` 到 `qcom/spmi/`，补 `lock/unlock` 回调、全局共享单例、`ReadBytes` 与 `ReadStable`（吸收 `sheng` `bc_read_stable`）；收编 `Buttons`/`Sensors/DaguPmicPower`/`UsbDagu`/`Power/{charging,rtc}` | `qcom/spmi`(275)+charging(4669)+rtc(90)+sensors(93)+usb(2230) 全绿；`0x0C440000` 零外泄；R6 双闸门通过 | **已完成（`35bd0e8`）** |
 | **W1-3** | Wave 1 | 落 `qcom/clk/`（`QcomClk` + `KonaClkTable`，唯一锁内写 `0x52008` + CBCR/GDSC 轮询）与 `qcom/pinctrl/`（`QcomTlmm`，锁内 RMW）；迁移 6 处 `0x52008` 写者与 TLMM 调用点；**修 `Touch/DaguTouchBoard.h:51` `PULL_UP 2u→3u`** | `qcom/clk`(224)+`qcom/pinctrl`(96)+Wifi/Touch/Sensors/Audio/BT 全绿；R3 `0x52008` 唯一写者验收 | **已完成（`35bd0e8`）** |
 | **W1-4** | Wave 1 | 落 `qcom/geni/`（`QcomGeniSe` 核心 + `QcomGeniI2c` + `QcomGeniI2cBus` + `QcomGeniSpi`）；迁走 `Backlight/GeniI2c.{c,h}` 与 `Touch/GeniSpi.{c,h}`；消灭 `../../../Backlight/` 与 `FOREIGN_PROVIDER`；BT UART 复用 `QcomGeniSe`；补 `Touch` 寄存器级 host 单测（借鉴 `Test/geni-spi.c`）；同步 A7 `dagu-gop-display.py`；Wave 1 真核编链 + commit | 20/20 host PASS（`qcom/geni` 931 + `Touch` 186）；`libDaguQcom.a` 8 `.o` 独立链接；`kernel.macho` `971d953d…` 编链全绿 | **已完成（`35bd0e8`）** |
-| **W2-1** | Wave 2 | 落 `qcom/scm/`（`QcomScm` 全局锁 + 线程态 30ms EBUSY 退避消 600ms 关中断 + `QcomMdt` 32/64 + 参数化 `QcomPas` 4 策略）；统一接管 ADSP (PAS 1) / IRIS2 (PAS 9，改一次 WC 映射 + memcpy) / GPU ZAP (PAS 13) | `qcom/scm` 单测（覆盖 4 策略矩阵 + EBUSY 退避 + 并发锁）+ GPU/Video/Audio 单测全绿；除 PSCI 外全仓 `smc #0` 仅命中 `qcom/scm/` | 进行中 |
-| **W2-2** | Wave 2 | 平迁 `QcomSmem`/`QcomSmp2p`/`QcomGlink`(剥离 `apr_audio_svc` 回 `DaguQ6Apr`)/`QcomQmp` 到 `qcom/ipc/`；平迁 `DaguFatFs` 到 `common/fs/` + 极薄 `DaguFirmware`；Wave 2 真核编链 + commit；**★ 产出刷机节点 1（Wave 0+1+2 合并验证镜像）** | 全仓 `check-device.sh` 全绿 + 真实 `boot.img` 归档至 `gen/img/`；**真机验收 1**：桌面/背光/触控/按键/霍尔/电量 `perr=0`/充电/USB/4 扬声器+麦/BT/Wi-Fi/Video 硬解+硬编全通 | 进行中 |
+| **W2-1** | Wave 2 | 落 `qcom/scm/`（`QcomScm` 全局锁 + 线程态 30ms EBUSY 退避消 600ms 关中断 + `QcomMdt` 32/64 + 参数化 `QcomPas` 4 策略）；统一接管 ADSP (PAS 1) / IRIS2 (PAS 9，改一次 WC 映射 + memcpy) / GPU ZAP (PAS 13) | `qcom/scm`(299)+GPU+Video(1415)+Audio(3305) 全绿；全仓除 PSCI 外 `smc #0` 仅命中 `qcom/scm/QcomScm.cpp:66` | **已完成（`25a03dc`）** |
+| **W2-2** | Wave 2 | 平迁 `QcomSmem`/`QcomSmp2p`/`QcomGlink`(剥离 `apr_audio_svc` 回 `DaguQ6Apr`)/`QcomQmp` 到 `qcom/ipc/`；平迁 `DaguFatFs` 到 `common/fs/` + 极薄 `DaguFirmware`；Wave 2 真核编链 + commit；**★ 产出刷机节点 1（Wave 0+1+2 合并验证镜像）** | `check-device.sh` 23/23 PASS + `kernel.macho`(`57c932fe…`) + `gen/img/boot-refactor-w012-20261215-1734.img`(`7cfba4f2…3f7ead`, `verify-boot-artifacts: OK`)；**待真机验收 1** | **代码与镜像已完成（`25a03dc`，待真机验收 1）** |
 | **W3-1** | Wave 3 | 落 `qcom/smmu/IoSmmuPgtable.{h,cpp}`（纯 4K LPAE 格式库 + `poisoned_` + `AuditPageTable` + 3 个 GPU 扩展 hook）；迁移 `Adreno650` 使用该格式层（保留独立 GPU SMMU `0x03da0000` 多 VM/ASID/2MiB 特性零退化） | `qcom/smmu` 页表+审计+毒化单测 + `Adreno650` 70/70 用例 1,050 断言全绿 | 待开工 |
 | **W3-2** | Wave 3 | 落 `qcom/smmu/QcomAppsSmmu.{h,cpp}` 单例（`Adopt()` 冻结 UEFI MDSS + `(a^b)&~(ma|mb)` 冲突检测 + `AttachBypass` 吸收 `SmmuBypass.h` + `CreateTranslateDomain` 含 `CB_ACTLR` + 局部 TLBI 禁帧级全局失效）；按序迁移 **USB+Audio → UFS → WiFi → Video → DPU（补 `ACTLR=0x103`、删 `l1[0]=self`、改 36-bit `TTBCR2`）**；保留诊断开关；Wave 3 真核编链 + commit | `qcom/smmu` 影子表/冲突/回滚/bypass 共享单测全绿；全仓 `0x15000000` 仅命中 `qcom/smmu/`；真实 `kernel.macho` 通过 | 待开工 |
 | **W4-1** | Wave 4 | 建 `package/board/dagu/` 五张板级硬件真源表（`DaguPinMap.h` / `DaguBusMap.h` / `DaguSmmuMap.h` / `DaguPasMap.h` / `DaguPowerMap.h`），收敛各驱动散落板级硬编码常量 | 全仓编译零重定义告警；单点查核全板引脚/SE/SID/PAS 无冲突 | 待开工 |
@@ -292,3 +292,4 @@ UniXNU-dagu/package/
 | 2026-12-15 | v1.0 | 初始由子代理起草后，**由 Lead 亲自全面重写定稿**：修正 10+ 处事实偏差（D1-4 DPU 偏差方向、Apps SMMU 6 写者排除 GPU、D3-1 真实 6 写者、D4-1 真实 3 处 SCM、D6-2 RST 引脚、D8-3 `dagu_mon_init` 方向、Touch `HX83121A`/SE4、R5 EPSS `core_count==maxCores`、Linux 真实 `kona` 路径），补录用户拍板 **选项 A（2 次刷机节奏）**，并同步标记 `W0-3`（`libDaguA650Gmu.a` 55→36）已落地待 W0-4 联验。 |
 | 2026-12-15 | v1.1 | **Wave 0 全绿收官**（`UniXNU-dagu@ca7559e`）：`W0-1` 门禁三件套（34/34 + 14/14 host PASS）、`W0-2` `DaguMmio`（221 checks + 0 ctor + 真内核头 0 err）、`W0-3` 解放 `libDaguCommon.a` + 清 8 个死 `ArmSmmu4K*.c`（`libDaguA650Gmu.a` 55→36）、`W0-4` 真核 `kernel.macho`（`sha256=12885863…`，0 `ArmSmmu4K` 符号）。同步启动 Wave 1 Batch A 四路子代理。 |
 | 2026-12-15 | v1.2 | **Wave 1 全绿收官**（`UniXNU-dagu@35bd0e8`）：新建一等公民静态库 `libDaguQcom.a`（8 `.o`：`rpmh/spmi/clk/pinctrl/geni`），`libDaguCommon.a` 保持纯 Layer 0（11 `.o`，0 符号重叠）；全仓收编 10+ 外设消费方，删除 `Backlight/GeniI2c`、`Touch/GeniSpi`、`FOREIGN_PROVIDER`，修正 `Touch` `PULL_UP 2u→3u`（D6-2），补齐 `qcom/*` + `Touch` 6 套 host 单测；`check-device.sh` **20/20 PASS**，`check-modules` 3618 强符号 0 重复，真实 `kernel.macho`（`138,055,680 B`，`sha256=971d953d…`）全量导出新层符号且 0 `ArmSmmu4K`。同步启动 Wave 2（`qcom/scm` + `qcom/ipc` + `common/fs`）。 |
+| 2026-12-15 | v1.3 | **Wave 2 全绿收官（`UniXNU-dagu@25a03dc`）+ ★ 刷机节点 1 镜像产出**：新建 `package/qcom/scm/`（全局锁 + 开中断 `30 ms` EBUSY 退避消 600 ms 关中断、`QcomMdt` ELF32+ELF64、4 策略 `QcomPas` 单次 WC 映射 + AUTH 前解映射，299 checks）、`package/qcom/ipc/`（平迁 Smem/Smp2p/剥离 APR 后的 Glink/Qmp，339 checks）、`package/common/fs/`（平迁 `DaguFatFs` + `DaguFirmware.h`，199 checks）；`libDaguCommon.a` 扩至 12 `.o`、`libDaguQcom.a` 扩至 15 `.o`（0 构造器、0 重叠）；GPU ZAP (PAS 13) / Video IRIS2 (PAS 9) / Audio ADSP (PAS 1，补 `dagu_audio_adsp_shutdown`) 全部收编，`libDaguAudio.a` 精简 18→12 `.o`；`check-device.sh` **23/23 PASS**，真实 `kernel.macho`（`138,063,872 B`，`sha256=57c932fe…`）通过；**刷机节点 1 镜像**归档至 `gen/img/boot-refactor-w012-20261215-1734.img`（`169,926,656 B`，`sha256=7cfba4f29e9e6c7fc9bee7f5031a7c3297a624583b4b2d37126b95e3763f7ead`，保留完整 v166 addon/trustcache，`verify-boot-artifacts: OK`）。 |
