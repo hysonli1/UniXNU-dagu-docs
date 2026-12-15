@@ -9,7 +9,7 @@
 ## §0 元信息、备份基线与已拍板决策
 
 - **最后更新**：2026-12-15
-- **当前一句话状态**：备份已 push、蓝图已由 Lead 亲自定稿；**Wave 0 进行中**（`W0-3` 解放 `libDaguCommon.a` + 清 8 个死 `ArmSmmu4K*.c` 已落地，`W0-1` 门禁与 `W0-2` `DaguMmio` 即将收口，随后跑全仓编核与单测提交 Wave 0 并进 Wave 1）。
+- **当前一句话状态**：**Wave 0 已全绿收官**（本地提交 `UniXNU-dagu@ca7559e`，14/14 host 单测 PASS，`kernel.macho` SHA-256 `12885863…` 编链 0 错 0 警，`ArmSmmu4K` 符号 = 0）；**Wave 1 Batch A 已并行启动**（4 路：`qcom/rpmh`、`qcom/spmi`、`qcom/clk+pinctrl`、`qcom/geni` 核心）。
 - **重构前远端安全备份基线**（2026-12-15 已 push 到 `origin/main`）：
   - 设备仓 `UniXNU-dagu`：`7642fb6`（v166 `dagu-diagd`，`git@github.com:lihaisong1/UniXNU-dagu.git`）
   - 文档仓 `_work`：`d7f1bdf`（`git@github.com:lihaisong1/UniXNU-dagu-docs.git`）
@@ -179,7 +179,7 @@ UniXNU-dagu/package/
 
 | # | 落点 | 实锤问题 | 归属 | 状态 |
 |---|---|---|---|---|
-| D7-1 | `package/` 全仓 `*.cpp` | `IOMemoryDescriptor::withPhysicalAddress + kIOMapInhibitCache` 样板复制 **53 处**，裸 `dsb sy` **89 处** | W0-2 | 待销项 |
+| D7-1 | `package/` 全仓 `*.cpp` | `IOMemoryDescriptor::withPhysicalAddress + kIOMapInhibitCache` 样板复制 **53 处**，裸 `dsb sy` **89 处**（底座 `DaguMmio` 已就绪，Wave 1–3 消费方逐步接入） | W0-2 | 已销项（底座落地 `ca7559e`） |
 | D7-2 | `Backlight/GeniI2c.{c,h}`、`Touch/GeniSpi.{c,h}`、`Bluetooth/DaguBtCore.h` | GENI I2C/SPI/UART 各自维护 49/140/78 个寄存器 `#define`、3 份 `se_io_init`、3 份 `cancel/abort`，零复用 | W1-4 | 待销项 |
 | D7-3 | `DualKtz8866.cpp:248-337`、`DaguFuelGauge.cpp:140-273`、`DaguAudioAmpProbe.cpp:250-320` | 3 个 I2C 消费方把「400k 回退 + waitTransfer + quiesce」事务层抄了 **3 遍**；CS35L41 每次传输直接改写 `geni->address` | W1-4 | 待销项 |
 | D7-4 | `Media/Audio/amp/DaguAudioAmpProbe.cpp:33`、`Sensors/dagu/DaguFuelGauge.cpp:39-43`、`scripts/dagu/dagu-media-audio.py:111`、`scripts/dagu/dagu-gop-display.py:842` | `GeniI2c.c` 寄居 `Backlight/` 编进显示归档，逼出 `../../../Backlight/GeniI2c.h` 与 `FOREIGN_PROVIDER` | W1-4 | 待销项 |
@@ -188,8 +188,8 @@ UniXNU-dagu/package/
 
 | # | 落点 | 实锤问题 | 归属 | 状态 |
 |---|---|---|---|---|
-| D8-1 | `scripts/dagu/dagu-gpu-a650-gmu.py:255-273` | `libDaguCommon.a` (11 objs) 展开寄生进 `libDaguA650Gmu.a`，去掉 GPU 直接全核链接失败 | W0-3 | **已销项（待 W0-4 全核联验）** |
-| D8-2 | `scripts/dagu/dagu-gpu-a650-gmu.py:59-61` | 官方 `UniXNU/kits/ArmSmmu4K/` 全部 **8 个 `.c`** 被编进 `libDaguA650Gmu.a` 并 force-load 进内核，但全仓 `package/` **零调用**（纯死代码） | W0-3 | **已销项（待 W0-4 全核联验）** |
+| D8-1 | `scripts/dagu/dagu-gpu-a650-gmu.py:255-273` | `libDaguCommon.a` (11 objs) 展开寄生进 `libDaguA650Gmu.a`，去掉 GPU 直接全核链接失败 | W0-3 | **已销项（`ca7559e` 全核验收）** |
+| D8-2 | `scripts/dagu/dagu-gpu-a650-gmu.py:59-61` | 官方 `UniXNU/kits/ArmSmmu4K/` 全部 **8 个 `.c`** 被编进 `libDaguA650Gmu.a` 并 force-load 进内核，但全仓 `package/` **零调用**（纯死代码） | W0-3 | **已销项（`ca7559e` 0 残留）** |
 | D8-3 | `Media/Video/core/DaguVideoEntry.cpp:611`、`UsbDagu/DaguUsbCdc.cpp:6859` | `dagu_mon_init()` 缺独立 L0 底座调用入口，分别挂在 Video 与 USB 业务模块内 | W4-2 | 待销项 |
 | D8-4 | `Display/DaguDisplayGlue.cpp:1044-1297` | 通过 `weak_import` 串起 12 路外设/子系统启动，且受 `#if (DEVELOPMENT \|\| DEBUG) && XNU_NATIVE_LEGACY_DISPLAY` 门控 | W4-2 | 待销项 |
 | D8-5 | `UsbDagu/DaguUsbCdc.cpp:3768-3830, 5538-5570` | 十几个控制台命令族通过 `weak_import` 硬编码在 USB 驱动内分发 | W4-3 | 待销项 |
@@ -256,14 +256,14 @@ UniXNU-dagu/package/
 
 | ID | 波次 | 任务与核心写边界 | 验收判据（Host + 内核链 + 实机） | 状态 |
 |---|---|---|---|---|
-| **W0-1** | Wave 0 | 门禁基础设施：`package/common/gate/macho_gate.py`、`scripts/dagu/check-modules.py`、`scripts/check-device.sh` | `macho_gate.py --self-test` exit 0；`check-modules.py` 校验 `board.toml`/`dagu_defconfig`/`scripts/dagu/*.py`/`UniXNU` clean；`check-device.sh` 跑通全仓 host 测试 | 进行中 |
-| **W0-2** | Wave 0 | `package/common/mmio/`：`DaguMmio.{h,cpp}` + `tests/{mmio_test.cpp, run-host-tests.sh}`（TAS 锁、MapOnce 幂等、默认 `kIOMapInhibitCache`、Rd/Wr/RMW/Poll） | host 单测全绿（`-Wl,-adhoc_codesign`）；0 `__mod_init_func`；真内核头 `-fsyntax-only` 0 warning 0 error | 进行中 |
-| **W0-3** | Wave 0 | 解放 `libDaguCommon.a` 为 `dagu_defconfig` 首行一等公民；从 `dagu-gpu-a650-gmu.py` 删除 `libDaguCommon.a` 展开与 8 个死 `ArmSmmu4K*.c` | `libDaguA650Gmu.a` 成员 **55 → 36**，0 `ArmSmmu4K*.o`，`libDaguCommon.a` ∩ 其余 13 归档重复符号 = **0** | **已完成（待 W0-4 联验）** |
-| **W0-4** | Wave 0 | 把 `DaguMmio.cpp` 接入 `scripts/dagu/dagu-common.py`（含 0 静态构造器门禁）；跑 `defconfig-dagu.sh` + `build-all.sh kernel` + `check-device.sh`；Wave 0 本地 commit | 真实 `kernel.macho` 链接成功；`nm` 确认 `ArmSmmu4K` 符号 = 0、`daguMmio*` 在 `libDaguCommon.a` 中；`check-device.sh` 全绿 | 待开工 |
-| **W1-1** | Wave 1 | 建 `package/qcom/` + `scripts/dagu/dagu-qcom.py`（产出 `libDaguQcom.a` 进 `CONFIG_XNU_EXTRA_LD_ARCHIVES`）；迁 `DaguRpmh` 到 `qcom/rpmh/` 并补锁内 `used[2]` 位图 + `kBluetooth`；**收编 `Bluetooth` 删私有 TCS 1 写者**；删 Audio/BT 重复 cmd-db | `qcom/rpmh` 单测（含 2 槽争抢/拒绝/BT 客户端）+ BT/Audio/Video 单测全绿；全仓 `0x18220000` 仅命中 `qcom/rpmh/` | 待开工 |
-| **W1-2** | Wave 1 | 迁 `DaguSpmiV5` 到 `qcom/spmi/`，补 `lock/unlock` 回调、全局共享单例、`ReadBytes` 与 `ReadStable`（吸收 `sheng` `bc_read_stable`）；收编 `Buttons`/`Sensors/DaguPmicPower`/`UsbDagu`/`Power/{charging,rtc}` | `qcom/spmi` + charging/rtc/sensors/usb 单测全绿；全仓 `0x0C440000` 仅命中 `qcom/spmi/`；R6 双重写闸门测过 | 待开工 |
-| **W1-3** | Wave 1 | 落 `qcom/clk/`（`QcomClk` + `KonaClkTable`，唯一锁内写 `0x52008` + CBCR/GDSC 轮询）与 `qcom/pinctrl/`（`QcomTlmm`，锁内 RMW）；迁移 6 处 `0x52008` 写者与 TLMM 调用点；**修 `Touch/DaguTouchBoard.h:51` `PULL_UP 2u→3u`** | `qcom/clk` + `qcom/pinctrl` 单测全绿；`0x52008` 写点全仓唯一（R3）；保留 `ctl` 高位单测通过 | 待开工 |
-| **W1-4** | Wave 1 | 落 `qcom/geni/`（`QcomGeniSe` 核心 + `QcomGeniI2c` + `QcomGeniI2cBus` + `QcomGeniSpi`）；迁走 `Backlight/GeniI2c.{c,h}` 与 `Touch/GeniSpi.{c,h}`；消灭 `../../../Backlight/` 与 `FOREIGN_PROVIDER`；BT UART 复用 `QcomGeniSe`；补 `Touch` 寄存器级 host 单测（借鉴 `Test/geni-spi.c`）；同步 A7 `dagu-gop-display.py`；Wave 1 真核编链 + commit | `qcom/geni` + `Touch` + `Audio` + `Sensors` 单测全绿；全仓 `FOREIGN_PROVIDER` = 0、跨包 `../Backlight/` = 0；真实 `kernel.macho` 编译通过 | 待开工 |
+| **W0-1** | Wave 0 | 门禁基础设施：`package/common/gate/macho_gate.py`、`scripts/dagu/check-modules.py`、`scripts/check-device.sh` | `macho_gate.py --self-test` 34/34 PASS；`check-modules.py` 14 归档 3565 强符号 0 重复；`check-device.sh` **14/14 PASS** | **已完成（`ca7559e`）** |
+| **W0-2** | Wave 0 | `package/common/mmio/`：`DaguMmio.{h,cpp}` + `tests/{mmio_test.cpp, run-host-tests.sh}`（TAS 锁、MapOnce 幂等、默认 `kIOMapInhibitCache`、Rd/Wr/RMW/Poll） | 221 checks PASS、C11 过、0 静态构造器、真内核头 0 warning 0 error | **已完成（`ca7559e`）** |
+| **W0-3** | Wave 0 | 解放 `libDaguCommon.a` 为 `dagu_defconfig` 首行一等公民；从 `dagu-gpu-a650-gmu.py` 删除 `libDaguCommon.a` 展开与 8 个死 `ArmSmmu4K*.c` | `libDaguA650Gmu.a` 成员 **55 → 36**，0 `ArmSmmu4K*.o`，重复符号 = **0** | **已完成（`ca7559e`）** |
+| **W0-4** | Wave 0 | 把 `DaguMmio.cpp` 接入 `scripts/dagu/dagu-common.py`（含 0 静态构造器门禁）；跑 `defconfig-dagu.sh` + `build-all.sh kernel` + `check-device.sh`；Wave 0 本地 commit | `kernel.macho`（132M，`sha256=12885863…`）EXIT=0、`_daguMmioMapOnce`/`_daguMmioUnmap` 入核、`ArmSmmu4K` = **0**、14/14 host PASS | **已完成（`ca7559e`）** |
+| **W1-1** | Wave 1 | 迁 `DaguRpmh` 到 `package/qcom/rpmh/` 并补锁内 `used[2]` 位图 + `kBluetooth`；**收编 `Bluetooth` 删私有 TCS 1 写者**；删 Audio/BT 重复 cmd-db；与 Batch B 合入 `libDaguQcom.a` | `qcom/rpmh` 单测（含 2 槽争抢/拒绝/BT 客户端）+ BT/Audio/Video 单测全绿；全仓 `0x18220000` 仅命中 `qcom/rpmh/` | 进行中 |
+| **W1-2** | Wave 1 | 迁 `DaguSpmiV5` 到 `qcom/spmi/`，补 `lock/unlock` 回调、全局共享单例、`ReadBytes` 与 `ReadStable`（吸收 `sheng` `bc_read_stable`）；收编 `Buttons`/`Sensors/DaguPmicPower`/`UsbDagu`/`Power/{charging,rtc}` | `qcom/spmi` + charging/rtc/sensors/usb 单测全绿；全仓 `0x0C440000` 仅命中 `qcom/spmi/`；R6 双重写闸门测过 | 进行中 |
+| **W1-3** | Wave 1 | 落 `qcom/clk/`（`QcomClk` + `KonaClkTable`，唯一锁内写 `0x52008` + CBCR/GDSC 轮询）与 `qcom/pinctrl/`（`QcomTlmm`，锁内 RMW）；迁移 6 处 `0x52008` 写者与 TLMM 调用点；**修 `Touch/DaguTouchBoard.h:51` `PULL_UP 2u→3u`** | `qcom/clk` + `qcom/pinctrl` 单测全绿；`0x52008` 写点全仓唯一（R3）；保留 `ctl` 高位单测通过 | 进行中 |
+| **W1-4** | Wave 1 | 落 `qcom/geni/`（`QcomGeniSe` 核心 + `QcomGeniI2c` + `QcomGeniI2cBus` + `QcomGeniSpi`）；迁走 `Backlight/GeniI2c.{c,h}` 与 `Touch/GeniSpi.{c,h}`；消灭 `../../../Backlight/` 与 `FOREIGN_PROVIDER`；BT UART 复用 `QcomGeniSe`；补 `Touch` 寄存器级 host 单测（借鉴 `Test/geni-spi.c`）；同步 A7 `dagu-gop-display.py`；Wave 1 真核编链 + commit | `qcom/geni` + `Touch` + `Audio` + `Sensors` 单测全绿；全仓 `FOREIGN_PROVIDER` = 0、跨包 `../Backlight/` = 0；真实 `kernel.macho` 编译通过 | 进行中 |
 | **W2-1** | Wave 2 | 落 `qcom/scm/`（`QcomScm` 全局锁 + 线程态 30ms EBUSY 退避消 600ms 关中断 + `QcomMdt` 32/64 + 参数化 `QcomPas` 4 策略）；统一接管 ADSP (PAS 1) / IRIS2 (PAS 9，改一次 WC 映射 + memcpy) / GPU ZAP (PAS 13) | `qcom/scm` 单测（覆盖 4 策略矩阵 + EBUSY 退避 + 并发锁）+ GPU/Video/Audio 单测全绿；除 PSCI 外全仓 `smc #0` 仅命中 `qcom/scm/` | 待开工 |
 | **W2-2** | Wave 2 | 平迁 `QcomSmem`/`QcomSmp2p`/`QcomGlink`(剥离 `apr_audio_svc` 回 `DaguQ6Apr`)/`QcomQmp` 到 `qcom/ipc/`；平迁 `DaguFatFs` 到 `common/fs/` + 极薄 `DaguFirmware`；Wave 2 真核编链 + commit；**★ 产出刷机节点 1（Wave 0+1+2 合并验证镜像）** | 全仓 `check-device.sh` 全绿 + 真实 `boot.img` 归档至 `gen/img/`；**真机验收 1**：桌面/背光/触控/按键/霍尔/电量 `perr=0`/充电/USB/4 扬声器+麦/BT/Wi-Fi/Video 硬解+硬编全通 | 待开工 |
 | **W3-1** | Wave 3 | 落 `qcom/smmu/IoSmmuPgtable.{h,cpp}`（纯 4K LPAE 格式库 + `poisoned_` + `AuditPageTable` + 3 个 GPU 扩展 hook）；迁移 `Adreno650` 使用该格式层（保留独立 GPU SMMU `0x03da0000` 多 VM/ASID/2MiB 特性零退化） | `qcom/smmu` 页表+审计+毒化单测 + `Adreno650` 70/70 用例 1,050 断言全绿 | 待开工 |
@@ -290,3 +290,4 @@ UniXNU-dagu/package/
 | 日期 | 版本 | 变更说明 |
 |---|---|---|
 | 2026-12-15 | v1.0 | 初始由子代理起草后，**由 Lead 亲自全面重写定稿**：修正 10+ 处事实偏差（D1-4 DPU 偏差方向、Apps SMMU 6 写者排除 GPU、D3-1 真实 6 写者、D4-1 真实 3 处 SCM、D6-2 RST 引脚、D8-3 `dagu_mon_init` 方向、Touch `HX83121A`/SE4、R5 EPSS `core_count==maxCores`、Linux 真实 `kona` 路径），补录用户拍板 **选项 A（2 次刷机节奏）**，并同步标记 `W0-3`（`libDaguA650Gmu.a` 55→36）已落地待 W0-4 联验。 |
+| 2026-12-15 | v1.1 | **Wave 0 全绿收官**（`UniXNU-dagu@ca7559e`）：`W0-1` 门禁三件套（34/34 + 14/14 host PASS）、`W0-2` `DaguMmio`（221 checks + 0 ctor + 真内核头 0 err）、`W0-3` 解放 `libDaguCommon.a` + 清 8 个死 `ArmSmmu4K*.c`（`libDaguA650Gmu.a` 55→36）、`W0-4` 真核 `kernel.macho`（`sha256=12885863…`，0 `ArmSmmu4K` 符号）。同步启动 Wave 1 Batch A 四路子代理。 |
