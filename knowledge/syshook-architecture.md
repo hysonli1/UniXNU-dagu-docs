@@ -1,6 +1,6 @@
 # SysHook 架构设计规格：系统服务 Hook 解耦与跨 OS 扩展方案
 
-- **状态**：Approved v1.1（已按用户指示统一落点 `package/_SysHook/`，开始分阶段实施）
+- **状态**：Phase 1–2 已落地并真机验收通过（`UniXNU-dagu @ 712bdce` → `72b02b3`；`boot-syshook-20261216-0606.img` & `boot-mk-build-20261216-1721.img` 实测 `mode=manifest records=6 failed=0`），待执行 Phase 3 预算回收
 - **日期**：2026-12-16
 - **落点**：`_work/knowledge/syshook-architecture.md`
 - **适用范围**：`UniXNU-dagu`（SM8250-AC）内核 Hook 底座 + 用户态 Hook 声明式编排，面向 iPadOS 17 / iOS 17–18 / iPadOS 26–27 / macOS 复用同一套硬件驱动
@@ -11,7 +11,7 @@
 ## §0 目标、核心边界与非目标
 
 ### 0.1 设计目标
-1. **硬件驱动与系统 Hook 解耦**：`package/_Qcom/*`、`package/Common/*`、`package/Performance/*`、`package/Power/*`、`package/Sensors/*`、`package/Adreno650/*`、`package/Media/*`、`package/Wifi/*`、`package/Bluetooth/*` 等硬件驱动不再硬编码 OS 进程名或依赖 XNU 挂载全局变量。
+1. **硬件驱动与系统 Hook 解耦**：`package/_Qcom/*`、`package/Common/*`、`package/Performance/*`、`package/Power/*`、`package/Sensors/*`、`package/Adreno650/*`、`package/Audio/*`、`package/Video/*`、`package/Wifi/*`、`package/Bluetooth/*` 等硬件驱动不再硬编码 OS 进程名或依赖 XNU 挂载全局变量。
 2. **XNU 补丁收口**：将 `bsd/kern/kern_exec.c` 中不断叠加的 4 条 `dagu-*-mount.patch` 收敛为 **1 条固定薄钩子**；以后在同 OS 下新增用户态服务 Hook，**无需修改 XNU 源码、无需重编内核**。
 3. **用户态编排声明化与可复现**：终结当前 9 步串行套娃构建链、手工拼 `GPU_EXTRA_CDHASH`/`GPU_TC_CATEGORY` 和 `launchd.plist` 双 owner 竞争，实现按 OS Profile 隔离的声明式单趟编排。
 4. **严格遵守仓库铁律**：**零修改 `../UniXNU/`**（官方框架只读），全部能力落在 `UniXNU-dagu/` 侧并通过现行 `build-boot.sh` 接口无缝交付。
@@ -123,7 +123,7 @@ iPadOS / iOS / macOS 的系统卷为只读加密 SSV，且运行期受 **AMFI �
 ## §3 内核侧规格：`package/_SysHook/`（`libDaguSysHook.a`）
 
 ### 3.1 目录落点与归档边界
-- **不并入 `libDaguCommon.a`**，独立成 `package/_SysHook/` → `scripts/dagu/dagu-syshook.py` → `build/dagu-syshook/libDaguSysHook.a`，在 `configs/dagu_defconfig` 的 `CONFIG_XNU_EXTRA_LD_ARCHIVES` 追加一条 `-Wl,-force_load,{tree}/build/dagu-syshook/libDaguSysHook.a`（并登记到 `board.toml` 紧随 `dagu-common.py` 之后）。
+- **不并入 `libDaguCommon.a`**，独立成 `package/_SysHook/` → `package/_SysHook/build.mk`（2026-12-16 `72b02b3` 已从早期 `dagu-syshook.py` 迁入 GNU Make `scripts/dagu/dagu.mk`）→ `build/dagu/libDaguSysHook.a`，在 `configs/dagu_defconfig` 的 `CONFIG_XNU_EXTRA_LD_ARCHIVES` 独立 `-Wl,-force_load`。
   - 理由：保持 Layer 0 `libDaguCommon.a` 的“无 OS 策略通用底座”纯度，避免污染 `dagu-common.py` 的强符号互斥门禁。
 - **构建门禁（与 `dagu-common.py` / `dagu-epss.py` 同规格）**：
   1. 仅 `#include "types.h"` 与 `package/Common/hwmonitor/HWMonitor.h`，**零 XNU 私有头文件**；
@@ -431,23 +431,19 @@ ProgramArguments = ["/usr/libexec/dagu-diagd"]
 
 坚持**每阶段独立可编译、独立过全仓门禁、真机等价可回滚**，绝不一次性大爆炸改动：
 
-### Phase 1：内核 `package/_SysHook/` 落地（零用户态改动，真机行为 100% 等价）
-- [ ] 新建 `package/_SysHook/`（`SysHook.h`、`SysHookManifest.h`、`SysHookMount.cpp`、`SysHookConsole.cpp`、`SysHookProfileIpados17.cpp`、`tests/test_syshook.cpp`、`tests/run-host-tests.sh`）
-- [ ] 新建 `scripts/dagu/dagu-syshook.py`（`-iquote` + `assert_types_h_is_ours` + `macho_gate` 0 静态构造器 + 强符号检查），接入 `board.toml` 与 `configs/dagu_defconfig`
-- [ ] 将 4 条 `patches/xnu/dagu-{audio,lockdown-pairtrust,bt,wifi}-addon-mount.patch` 合并替换为 1 条 `patches/xnu/dagu-syshook-mount.patch`（`patches/xnu/series` 同步）
-- [ ] 迁移 4 处 `NativeSandboxGrantProcess`（`DaguBacklight.cpp`、`DaguAudioService.cpp`、`AGXAccelerator.cpp`、`A650Publish.cpp`）及 `DaguAudioCommands.cpp`（改调 `dagu_syshook_get_mount_status("audio.hal", ...)`），并登记 `syshook.*` 命令族进 `DaguBoardCmds`
-- [ ] **Phase 1 验收门禁**：
-  - `bash scripts/check-device.sh` 全绿（含新 `package/_SysHook/tests` 套件：manifest 合法/恶意用例、16 字符白名单守卫、`HWMonitor` 节点发布）
-  - 沿用现有 `addon.bin`（此时无 `hooks.manifest`，命中内置表）编内核刷真机：验证 6 个挂载全部 `stage=5 status=0`、GPU/背光/音频/蓝牙/Wi-Fi/`lockdownd`/`dagu-diagd` 与现镜像逐项等价，`web-diag` 节点面板可见 `hook.*` 节点
+### Phase 1：内核 `package/_SysHook/` 落地（✅ 已完成并真机验收，`712bdce` → `72b02b3`）
+- [x] 新建 `package/_SysHook/`（`SysHook.h`、`SysHookManifest.h`、`SysHookMount.cpp`、`SysHookConsole.cpp`、`SysHookProfileIpados17.cpp`、`tests/test_syshook.cpp`、`tests/run-host-tests.sh`，372 checks PASS）
+- [x] 构建接入 `configs/dagu_defconfig`（初始经 `dagu-syshook.py`，`72b02b3` 已统一迁入 `package/_SysHook/build.mk` + `scripts/dagu/dagu.mk`，0 静态构造器 + 强符号门禁全绿）
+- [x] 将 4 条 `patches/xnu/dagu-{audio,lockdown-pairtrust,bt,wifi}-addon-mount.patch` 合并替换为 1 条 `patches/xnu/dagu-syshook-mount.patch`（`patches/xnu/series` 同步）
+- [x] 迁移 4 处 `NativeSandboxGrantProcess`（`DaguBacklight.cpp`、`DaguAudioService.cpp`、`AGXAccelerator.cpp`、`A650Publish.cpp`）及 `DaguAudioCommands.cpp`（改调 `dagu_syshook_get_mount_status("audio.hal", ...)`），并登记 `syshook.*` 命令族进 `DaguBoardCmds`
+- [x] **Phase 1 验收门禁**：`check-device.sh` 全绿、真机 6 个挂载全 `stage=5 status=0`、`hook.*` 14 个节点在 `HWMonitor` 在线
 
-### Phase 2：构建期 `package/_SysHook/hooks/<os-profile>/` + `compose-hooks.py` 落地
-- [ ] 建立 `package/_SysHook/hooks/ipados-17.7.11-21H461/`（`profile.toml` + 7 个单元 `.toml`）及 `board.toml` `[os_overrides."ipados-17.7.11-21H461".hooks]`
-- [ ] 实现 `scripts/dagu/compose-hooks.py`（收编 GPU 基座与 `audio/` 手工缺口、单趟 `launchd.plist` 合并+签名、产出 `hooks.manifest` + 全量预校验 `addon.bin` + `hooks-trust.json`）
-- [ ] 加固 `scripts/dagu/build-dagu-owner-trust.py`（修重复检测/全 40-hex 精确 category 匹配/支持 `--manifest`，输出路径迁离 `$UNIXNU/build/` 至 `$ROOT/build/hooks/owner-trust.bundle`）
-- [ ] 更新 `_work/tools/build/build-boot.sh` 支持一键读取 `build/hooks/hooks-build.env`（不再手抄 `GPU_EXTRA_CDHASH` / `GPU_TC_CATEGORY`）
-- [ ] **Phase 2 验收门禁**：
-  - 对比 `compose-hooks.py` 产出的 `xpc/launchd.plist(.sig)`、`owner-trust.bundle`（逐条目 CDHash 与 category）、`addon.bin`（全部 28 条内容逐字节哈希）与现行黄金基线完全一致（仅多 1 条合法 `hooks.manifest`）
-  - 真机刷机验证内核走 **`hooks.manifest` 运行时路径**（非兜底内置表），且日志打印 `syshook: manifest v1 loaded (6 mounts)`、`stage=5` 全绿
+### Phase 2：构建期 `package/_SysHook/hooks/<os-profile>/` + `compose-hooks.py` 落地（✅ 已完成并真机验收，`712bdce` / `_work@8fd4fd4`）
+- [x] 建立 `package/_SysHook/hooks/ipados-17.7.11-21H461/`（`profile.toml` + 7 个单元 `.toml`）
+- [x] 实现 `scripts/dagu/compose-hooks.py`（单趟 `launchd.plist(.sig)` + `hooks.manifest` + 全量预校验 29 项 `addon.bin` + `hooks-trust.json` + `hooks-build.env`）
+- [x] 加固 `scripts/dagu/build-dagu-owner-trust.py`（支持 `--manifest`，输出迁至 `$ROOT/build/hooks/owner-trust.bundle`，不再写 `$UNIXNU/build/`）
+- [x] 更新 `_work/tools/build/build-boot.sh` 支持 `HOOKS_ENV=build/hooks/hooks-build.env` 一键打包
+- [x] **Phase 2 验收门禁**：28 条黄金哈希与 `owner-trust.bundle`（11 条 CDHash/category）逐字节吻合；`boot-syshook-20261216-0606.img` 与 `boot-mk-build-20261216-1721.img` 真机均实测 `mode=manifest records=6 failed=0`（全部 `stage=5 status=0`）
 
 ### Phase 3：清理退场与预算回收
 - [ ] 将 `hooks.manifest` 内 `audio/bt/wifi` 的 `boot_arg` 切为 `"-"`，从 `board.toml` 清理冗余 `audio-addon=1 bt-addon=1 wifi-addon=1`，实测 `kernel_args` 回收 ~40 B

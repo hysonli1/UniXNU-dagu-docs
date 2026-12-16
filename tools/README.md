@@ -1,6 +1,6 @@
 # `_work/tools` —— 客制化构建封装与工具
 
-> 设备仓 `scripts/` 只保留 15 个被 `board.toml`/`configs`/bootstrap 直接引用、必须随代码提交的构建脚本。
+> 设备仓 `scripts/` 与 `scripts/dagu/`（2026-12-16 已迁入 GNU Make `dagu.mk` + 19 `package/*/build.mk`，详见 `knowledge/scripts-catalog.md`）存放随代码提交的构建/打包/门禁脚本。
 > 人用的封装、取证、设备操作工具放这里（`_work` 独立仓），入口统一是 `tools/build/build-all.sh`。
 
 ## 1. 工具清单与用法
@@ -10,7 +10,7 @@
 | 脚本 | 用途 | 用法示例 |
 |---|---|---|
 | `build-all.sh` | **总入口**：按改动选择目标/预设，末尾自动 verify | `build-all.sh plan`；`build-all.sh boot`；`build-all.sh kernel-boot`；`build-all.sh image`；`build-all.sh userdata`；也可 `build-all.sh kernel payload verify` |
-| `build-boot.sh` | kernel→可刷 boot.img：注入 owner trust cache、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `build-boot.sh`（全套）/ `--skip-payload`（只重打 boot）；`EXTRA_KERNEL_ARGS="data-reset=1" build-boot.sh` 做一次性首装镜像 |
+| `build-boot.sh` | kernel→可刷 boot.img：按 `HOOKS_ENV` 自动生成 `build/hooks/owner-trust.bundle` 并注入 `--gpu-addon`、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `HOOKS_ENV=build/hooks/hooks-build.env bash _work/tools/build/build-boot.sh`（推荐一行流）；`EXTRA_KERNEL_ARGS="data-reset=1"` 做一次性首装镜像 |
 | `build-userdata.sh` | 从 IPSW 产 `userdata-root.img` + `.sparse.img` | `IPSW=<ipsw> build-userdata.sh [--dry-run]` |
 | `defconfig-dagu.sh` | 唯一受支持的 `.config` 刷新入口（改 defconfig/fragments 后必须跑） | `defconfig-dagu.sh` |
 | `config-freshness.py` | 守卫：`.config` 输入变了就拒绝编译（由 defconfig/build-all 调用） | 一般不用手动跑 |

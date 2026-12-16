@@ -1,38 +1,69 @@
-# `scripts/` 目录手册（2026-12-06 重校后的现状）
+# `scripts/` 目录手册（2026-12-16 GNU Make `dagu.mk` 重构后现状）
 
-> 这份文件替代原来的「脚本散在目录里、靠注释互相解释」。**`scripts/` 本身不能整体删除**：其中 15 个文件被 `board.toml`/`configs`/`unixnu.local.toml` 直接引用或按名加载（见 §1），删掉会让构建配置悬空。
-> 用途：知道某个脚本该不该跑、被谁调用、要什么输入。完整构建流程见 `knowledge/build-chain-2026-11-30.md`；组合选择见 `tools/README.md`。
+> 这份文件替代原来的「脚本散在目录里、靠注释互相解释」。2026-12-16（`UniXNU-dagu@72b02b3`）已删除 17 个重复的每模块 Python 构建脚本，统一收敛为 **GNU Make `dagu.mk` + 19 个 `package/*/build.mk`** 体系。
+> 用途：知道某个脚本该不该跑、被谁调用、要什么输入。组合选择见 `tools/README.md`。
 
-## 0. 位置（2026-11-30 迁移、2026-12-06 重校）
+## 0. 位置总览（2026-12-16 现行）
 
-| 位置 | 内容 |
+| 位置 | 数量与内容 |
 |---|---|
-| 设备仓 `scripts/`（根 3 个，随代码提交） | `build-arm-driver.py`（同名覆盖官方）、`build-owner-systemos-policy.py`、`package.sh` |
-| 设备仓 `scripts/dagu/`（12 个设备专属，`dagu-<module>.py` 命名） | `dagu-ufs-native.py`、`dagu-common.py`、`dagu-gpu-kernel.py`、`dagu-gpu-a650-gmu.py`、`dagu-gpu-accelerator.py`、`dagu-gpu-metal-bridge-variant.py`、`dagu-gpu-metal-plugin-variant.py`、`dagu-power-platform.py`、`dagu-gop-display.py`、`build-dagu-owner-trust.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py` |
-| `_work/tools/build/` | `build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`make-sparse.py`、`verify-boot-artifacts.py` |
-| `_work/tools/dual_sys/` | 双系统分区/恢复工具 |
+| 设备仓 `scripts/`（根 4 个，随代码提交） | `build-arm-driver.py`（同名覆盖官方）、`build-owner-systemos-policy.py`、`package.sh`、`check-device.sh`（一键离线全仓门禁：31/31 host + 符号/脚本校验） |
+| 设备仓 `scripts/dagu/`（21 文件：19 `.py` + 2 `.mk`） | 按职责分 5 类（详见 §1）：① 内核统一 Make 层（4）；② 含特异流程的内核脚本（4）；③ 用户态/插件/外部库构建器（8）；④ Boot/Payload/SysHook 打包链（4）；⑤ 离线检查器（1） |
+| 设备仓 `package/*/build.mk`（19 个） | 严格「1 个一级目录 = 1 个 `.a`」，由 `scripts/dagu/dagu.mk` 显式 `include`（注释即禁用） |
+| `_work/tools/build/` | `build-all.sh`、`build-boot.sh`（支持 `HOOKS_ENV=build/hooks/hooks-build.env`）、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`make-sparse.py`、`verify-boot-artifacts.py` |
+| `_work/tools/{forensics,monitor,diag,web-diag,dual_sys}/` | 性能取证（`dagu-trace.py`/`dagu-cdc.py`）、串口监控、设置体检、Web 测试台与双系统工具 |
 
-本目录下文按「用途」列脚本，位置以上表为准；`tree/scripts` 递归复制设备仓 `scripts/`（含 `dagu/` 子目录）的 15 个 + 官方脚本（`__pycache__`/`*.pyc` 不入库）。**引用写法有两套**：`board.toml [kernel] archives` 里的 dagu 条目写 `dagu/<name>.py`（解析到 `tree/scripts/<entry>`）；`[firmware] preflight` 与 `[payload] skip_setup_tool` 写 `scripts/dagu/<name>.py`（相对树根）。
+## 1. 设备仓 `scripts/` 与 `scripts/dagu/` 完整清单
 
-## 0. 实测状态（2026-11-30）
-
-整条链在本机实跑到 firmware 成功；§1 的脚本全部实际执行过，调用点与产物见 `build-chain-2026-11-30.md` §5。
-
-## 1. 构建链必需（被配置直接引用，不要删/改名）
+### 1.1 根目录脚本（4 个）
 
 | 文件 | 作用 | 被谁引用 |
 |---|---|---|
-| `build-arm-driver.py` | **同名覆盖**官方脚本：prepend iOS `TargetConditionals.h`，拿 190 槽 ABI（`-DNATIVE_VERIFIED_BLOCK=1` 变体） | `board.toml [kernel] archives` |
-| `dagu/dagu-ufs-native.py` | 编译 vendored UFS 驱动（`package/NativeUfs-dagu`）+ IOBlockStorageDevice + BootLog → `libShengUfs.a`；**构建时自动应用 190 槽修正** | `archives` |
-| `dagu/dagu-gpu-a650-gmu.py` | 编译 A650 GMU kit / 诊断探针（`package/A650`）→ `libShengUfs.a` | `archives` |
-| `dagu/dagu-power-platform.py` | PMGR shim（`CONFIG_XNU_SHENG_PMGR=1` 时必需）→ `libShengPlatformPower.a` | `archives` |
-| `dagu/dagu-gop-display.py` | 显示 archive：`GopFramebuffer` 是 embedded 组件，必须由本脚本产出 late.a + `build-report.json`；同时应用两个显示补丁（`BOARD_PATCHES`） | `archives` + `[kernel.embedded_components]` |
-| `dagu/prepare-dagu-firmware.py` | 固件构建 preflight：把 `Binaries/pipa` 拷成 `Binaries/dagu`（已知偏差） | `board.toml [firmware] preflight` |
-| `dagu/seed-data-dagu-prefs.py` | `--skip-setup` 的板级 wrapper：跑官方 skip-setup 工具后追加一个偏好（`--no-auto-dim` 相关） | `board.toml [payload] skip_setup_tool` |
-| `package.sh` | 官方打包入口（`unixnu release` 的板级壳），读 `[package] unixnu` | `board.toml [package]` |
-| 其余组件构建器（`dagu/dagu-common.py`、`dagu/dagu-gpu-kernel.py`、`dagu/dagu-gpu-accelerator.py`、`dagu/dagu-gpu-metal-bridge-variant.py`、`dagu/build-dagu-owner-trust.py`、`dagu/dagu-gpu-metal-plugin-variant.py` 等） | GPU / accelerator / bridge / plugin 变体的 archive 构建器；完整的 12 个 `scripts/dagu/` 清单见 §0 表 | `board.toml [kernel] archives` / 对应组件 recipe |
+| `build-arm-driver.py` | **同名覆盖**官方脚本：prepend iOS `TargetConditionals.h` 拿 190 槽 ABI | `board.toml [kernel]` / 官方驱动构建 |
+| `build-owner-systemos-policy.py` | 签名/校验 SystemOS 虚拟介质（覆盖 kit 版本，别删） | bootstrap / payload |
+| `package.sh` | 官方打包入口（`unixnu release` 的板级壳） | `board.toml [package]` |
+| `check-device.sh` | 一键全仓离线门禁：`macho_gate` 自测 + `dagu-cc` 自测 + `check-modules.py` + 31/31 host 单测 | 人工 / 提交前必跑 |
 
-> `build-owner-systemos-policy.py` 也在 §0 的 15 个里；bootstrap 步骤会从 `tree/scripts` 里跑到它（设备脚本覆盖 kit 版本）；签名/校验 SystemOS 虚拟介质，别删。
+### 1.2 内核模块统一 Make 构建层（4 个，新体系核心）
+
+| 文件 | 作用 | 被谁引用 |
+|---|---|---|
+| `dagu/dagu-make.py` | 薄入口：供 `board.toml [kernel] archives` 一行调用 `make -f dagu.mk all` | `board.toml [kernel] archives` |
+| `dagu/dagu.mk` | 总控 Makefile：显式 `include` 19 个 `package/*/build.mk`、按 `DEPS` 自动补编依赖 `.a`、`-j` 并行 | `dagu-make.py` |
+| `dagu/module.mk` | 单模块规则模板（`.c/.cpp/.S` 经 `dagu-cc.py` 编译 + `.d` 增量依赖 + `ar` + `macho_gate` 门禁） | 各 `package/*/build.mk` |
+| `dagu/dagu-cc.py` | 薄助手：改写 XNU `.cpo.json` 调 clang、固件/ABI 生成、调 `macho_gate.py` 4 类门禁、幂等应用 `patches/scripts/dagu-ufs-archive-path.patch` | `module.mk` / `check-device.sh` |
+
+### 1.3 4 个含特异流程的内核模块脚本（由各自 `build.mk` 调用）
+
+| 文件 | 作用 |
+|---|---|
+| `dagu/dagu-gop-display.py` | 审计 21H461 `kernel.macho` 358+207 槽 vtable、生成 `IOHIDDevice.h` 与 233 条 `.set` 绑定、给上游 `GopFramebuffer` 打板级补丁（`package/Display/build.mk`） |
+| `dagu/dagu-media-video.py` | 解析 Venus PAS 9 多分片固件生成 `.incbin` 汇编表并合并 `services/` 产出单 `libDaguVideo.a`（`package/Video/build.mk`） |
+| `dagu/dagu-wifi.py` | 打包 4 份 QCA6390 固件并用 `libtool -static` 合并外部 `libDaguAth11kWifi.a`（`package/Wifi/build.mk`） |
+| `dagu/dagu-ufs-native.py` | 编译 `package/NativeUfs` + `IOBlockStorageDevice` 基类 → `libNativeUfs.a`（配合 `CONFIG_XNU_NATIVE_UFS_ARCHIVE` 与 `patches/scripts/dagu-ufs-archive-path.patch`，`package/NativeUfs/build.mk`） |
+
+### 1.4 用户态二进制 / 驱动插件 / 外部库构建器（8 个，按需运行）
+
+| 文件 | 作用 |
+|---|---|
+| `dagu/build-dagu-ath11k-wifi.py` | 交叉编译 freestanding `libDaguAth11kWifi.a`（供 `dagu-wifi.py` 合并） |
+| `dagu/build-dagu-media-audio-hal.py` | 编译并签名 CoreAudio 用户态插件 `DaguAudio.driver`（源码在 `package/Audio/hal/`） |
+| `dagu/dagu-gpu-metal-bridge-variant.py` | 编译 GPU 用户态 Metal→Vulkan 桥接库 `libadreno_metal_bridge.a` |
+| `dagu/dagu-gpu-metal-plugin-variant.py` | 编译并签名 GPU 用户态 Metal 插件 `AGXMetal13_3.bundle` |
+| `dagu/dagu-bt-userland.py` | 修补、签名并打包蓝牙用户态 `BlueTool` / `bluetoothd` 覆盖层 |
+| `dagu/dagu-wifi-userland.py` | 编译签名 `unixnu-wpa_supplicant`、打包 Wi-Fi 覆盖层与壁纸叠加 |
+| `dagu/dagu-lockdown-pairtrust.py` | 二进制修补 `lockdownd`（USB 配对信任 + `create_cesm_context` 4B 跳过补丁）并签名 |
+| `dagu/dagu-diag-userland.py` | 编译签名板载诊断守护进程 `dagu-diagd`（`package/Common/hwmonitor/diagd/`） |
+
+### 1.5 Boot 镜像 / SysHook / 门禁脚本（5 个）
+
+| 文件 | 作用 | 被谁引用 |
+|---|---|---|
+| `dagu/compose-hooks.py` | SysHook 单趟编排器：读 `package/_SysHook/hooks/<profile>/*.toml`，产出 `addon.bin` + `hooks.manifest` + `launchd.plist(.sig)` + `hooks-trust.json` + `hooks-build.env` | 手工 / 用户态更新后 |
+| `dagu/build-dagu-owner-trust.py` | 生成含 `category=7`（daemon）的自定义 AMFI TrustCache（`--manifest` 输出至 `build/hooks/owner-trust.bundle`） | `build-boot.sh` |
+| `dagu/seed-data-dagu-prefs.py` | `--skip-setup` 板级 wrapper，注入 `CAEnableDeepFramebuffer=False` 等首选项 | `board.toml [payload] skip_setup_tool` |
+| `dagu/prepare-dagu-firmware.py` | 固件构建 preflight 依赖检查 | `board.toml [firmware] preflight` |
+| `dagu/check-modules.py` | 检查 `board.toml`、`dagu.mk` 19/19 `build.mk`、脚本语法、`force_load` 0 重复强符号、`../UniXNU/` 零改动 | `scripts/check-device.sh` |
 
 ## 2. 构建辅助入口（人工跑，或 §1/§2 互相调用）
 
