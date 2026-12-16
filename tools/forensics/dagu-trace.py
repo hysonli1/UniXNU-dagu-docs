@@ -1334,8 +1334,8 @@ def produce(pages, stats_lines, meta, out_dir, ticks_hz, tag):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    tags_path = repo_root() / "package/Common/DebugUtil/DebugTags.def"
-    events_def = repo_root() / "package/Common/DebugUtil/TraceEvents.def"
+    tags_path = repo_root() / "package/core/Common/debug/DebugTags.def"
+    events_def = repo_root() / "package/core/Common/debug/TraceEvents.def"
     tags = parse_debug_tags(tags_path) if tags_path.is_file() else {}
     table = load_trace_events(events_def, tags)
     if not table:

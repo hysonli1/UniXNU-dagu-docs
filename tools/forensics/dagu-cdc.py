@@ -145,7 +145,7 @@ def repo_root():
 
 
 def default_tags():
-    return Tags(repo_root() / "package/Common/DebugUtil/DebugTags.def")
+    return Tags(repo_root() / "package/core/Common/debug/DebugTags.def")
 
 
 def loglevel_command(tags, module, level, subs):
@@ -728,7 +728,7 @@ def cmd_loglevel(args):
     tags = default_tags()
     if not tags.modules:
         sys.exit("[cdc] cannot read %s" % (repo_root() /
-                                          "package/Common/DebugUtil/DebugTags.def"))
+                                          "package/core/Common/debug/DebugTags.def"))
     try:
         command = loglevel_command(tags, args.module, args.level, args.subs)
     except KeyError as exc:

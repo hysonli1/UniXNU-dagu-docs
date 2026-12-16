@@ -96,12 +96,12 @@ build_firmware() {
     echo "== firmware: $UEFI_ROOT/Build/daguPkg/${TARGET}_CLANGPDB/FV/SILICIUM_UEFI.fd =="
 }
 
-# ④ SysHook 编排：把 package/_SysHook/hooks/<os-profile>/*.toml 一次性编成三个交付件
+# ④ SysHook 编排：把 package/core/SysHook/hooks/<os-profile>/*.toml 一次性编成三个交付件
 #   build/hooks/<profile>-addon.bin   NGPUADD2 addon（所有单元 + hooks.manifest）
 #   build/hooks/hooks-trust.json      owner trust 清单（cdhash + constraintCategory）
 #   build/hooks/hooks-build.env       GPU_ADDON / HOOKS_TRUST_MANIFEST / OWNER_TRUST_BUNDLE
 # 默认全量链不含本步：build-boot.sh 会自动读上一次留下的 hooks-build.env，所以只改内核/固件时
-# 不必重编 hooks。改了 package/_SysHook/hooks/ 或 launchd delta 才显式跑
+# 不必重编 hooks。改了 package/core/SysHook/hooks/ 或 launchd delta 才显式跑
 #   build-all.sh hooks payload bootimg     （= 预设 hooks-boot）
 build_hooks() {
     echo "== ④ hooks（SysHook compose-hooks.py）=="
@@ -218,7 +218,7 @@ usage() {
   verify     只校验已有产物（trust cache / [ui] / 哈希）
 预设:
   boot        payload + bootimg + verify          （改 board.toml ADT/kernel_args/资产）
-  hooks-boot  hooks + payload + bootimg + verify   （改 package/_SysHook/hooks/、launchd delta）
+  hooks-boot  hooks + payload + bootimg + verify   （改 package/core/SysHook/hooks/、launchd delta）
   kernel-boot kernel + payload + bootimg + verify  （改内核/驱动/补丁）
   uefi-boot   package + firmware + bootimg + verify（改 uefi-dagu 固件）
   image/all   kernel + package + firmware + payload + bootimg + verify
@@ -240,7 +240,7 @@ plan() {
 -----------------------------------------------+--------------------------------
 package/、patches/xnu/、configs/、scripts/     →  kernel-boot
   （内核/驱动/补丁/defconfig/archive 脚本）
-package/_SysHook/hooks/、launchd delta          →  hooks-boot
+package/core/SysHook/hooks/、launchd delta      →  hooks-boot
   （SysHook 单元 → compose-hooks.py 重编 addon + 信任清单）
 board.toml 的 ADT / kernel_args / [payload]     →  boot
 Data seed / trust bundle / [ui]/skip-setup      →  boot
