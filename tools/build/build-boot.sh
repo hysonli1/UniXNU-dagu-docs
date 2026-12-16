@@ -220,19 +220,49 @@ if [ "$skip_payload" -eq 0 ]; then
         echo "== payload carries GPU addon: $GPU_ADDON =="
     fi
     echo "== payload (owner trust cache: $(basename "$BUNDLE")) =="
-    # unixnu.local.toml carries data_ramdisk (whatever seed it currently names); an explicit
-    # --data-ramdisk would override it. Pass that flag only for an explicit DATA_SEED, and
-    # validate whichever seed actually takes effect (explicit > config > 37g fallback file).
-    data_seed="${DATA_SEED:-$(cfg_data_ramdisk)}"
-    [ -n "$data_seed" ] || data_seed=".cache/firmware/data-21H461-37g.dbr"
-    case "$data_seed" in
-        /*) ;;
-        *) data_seed="$ROOT/$data_seed" ;;
-    esac
-    [ -f "$data_seed" ] || { echo "missing Data seed: $data_seed" >&2; exit 1; }
-    echo "== data seed: $data_seed =="
+    # Two payload shapes, chosen by the kernel configuration that was actually built:
+    #
+    #   legacy three-container (CONFIG_XNU_DAGU_SINGLE_APFS unset/n): the Data store is the RAM
+    #     seed (data-21H461*.dbr) the kernel mounts through NativeRamBlock, so the seed is required
+    #     and validated here exactly as before.
+    #
+    #   single 47 GiB APFS container (CONFIG_XNU_DAGU_SINGLE_APFS=y): /private/var is a real APFS
+    #     volume of the disk package/UfsDisk publishes, so the payload must NOT carry a
+    #     PackedRAMDisk. A RAM disk would claim disk0 and mount over the container's own Data
+    #     volume, which is the failure this whole mode exists to remove. Nothing is passed to
+    #     `unixnu build payload` in that case, and unixnu.local.toml no longer names a seed.
+    #     An explicit DATA_SEED still wins: it is an operator decision, and the legacy shape
+    #     validates it below.
+    single_apfs=0
+    if grep -qE '^CONFIG_XNU_DAGU_SINGLE_APFS=y$' "$DEVICE_DIR/.config" 2>/dev/null; then
+        single_apfs=1
+    fi
+    data_seed=""
+    if [ "$single_apfs" -eq 1 ] && [ -z "${DATA_SEED:-}" ] && [ -z "$(cfg_data_ramdisk)" ]; then
+        echo "== data seed: none (single-APFS whole-disk mode) =="
+    else
+        # unixnu.local.toml carries data_ramdisk (whatever seed it currently names); an explicit
+        # --data-ramdisk would override it. Pass that flag only for an explicit DATA_SEED, and
+        # validate whichever seed actually takes effect (explicit > config > 37g fallback file).
+        data_seed="${DATA_SEED:-$(cfg_data_ramdisk)}"
+        [ -n "$data_seed" ] || data_seed=".cache/firmware/data-21H461-37g.dbr"
+        case "$data_seed" in
+            /*) ;;
+            *) data_seed="$ROOT/$data_seed" ;;
+        esac
+        [ -f "$data_seed" ] || { echo "missing Data seed: $data_seed" >&2; exit 1; }
+        echo "== data seed: $data_seed =="
+    fi
     payload_cmd=(python3 ./unixnu build payload -D "$ROOT" --config "$ROOT/unixnu.local.toml" --out "$OUT"
-                 --unique-chip-id "$UNIQUE_CHIP_ID" --owner-trust-cache "$BUNDLE" --skip-setup)
+                 --unique-chip-id "$UNIQUE_CHIP_ID" --owner-trust-cache "$BUNDLE")
+    # --skip-setup writes the "Setup is done" preferences INTO the Data seed, so unixnu refuses it
+    # without --data-ramdisk ("--skip-setup edits the Data seed"). A seed-less single-container
+    # payload has nothing to edit: build-single-apfs-image.py seeds those preferences into the APFS
+    # Data volume itself (seed-data-dagu-prefs.py --no-auto-dim). The flag stays for the legacy
+    # shape, where the seed is the only place they can live.
+    if [ "${single_apfs:-0}" -eq 0 ] || [ -n "${data_seed:-}" ]; then
+        payload_cmd+=(--skip-setup)
+    fi
     if [ -n "${DATA_SEED:-}" ]; then
         payload_cmd+=(--data-ramdisk "$DATA_SEED")
     fi
