@@ -9,14 +9,15 @@
 
 | 脚本 | 用途 | 用法示例 |
 |---|---|---|
-| `build-all.sh` | **总入口**：按改动选择目标/预设，末尾自动 verify | `build-all.sh plan`；`build-all.sh boot`；`build-all.sh kernel-boot`；`build-all.sh image`；`build-all.sh userdata`；也可 `build-all.sh kernel payload verify` |
-| `build-boot.sh` | kernel→可刷 boot.img：按 `HOOKS_ENV` 自动生成 `build/hooks/owner-trust.bundle` 并注入 `--gpu-addon`、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `HOOKS_ENV=build/hooks/hooks-build.env bash _work/tools/build/build-boot.sh`（推荐一行流）；`EXTRA_KERNEL_ARGS="data-reset=1"` 做一次性首装镜像 |
-| `build-userdata.sh` | 从 IPSW 产 `userdata-root.img` + `.sparse.img` | `IPSW=<ipsw> build-userdata.sh [--dry-run]` |
+| `build-all.sh` | **总入口**：按改动选择目标/预设，末尾自动 verify；含 `hooks` 步骤（SysHook 编排）与 `--dry-run` | `build-all.sh plan`；`build-all.sh boot`；`build-all.sh hooks-boot`；`build-all.sh kernel-boot`；`build-all.sh image`；首次树 `build-all.sh hooks all`；`build-all.sh --dry-run` 只打印每步命令 |
+| `build-boot.sh` | kernel→可刷 boot.img：**自动加载** `build/hooks/hooks-build.env`（`NO_HOOKS=1` 关）并据此生成 `build/hooks/owner-trust.bundle`、注入 `--gpu-addon`、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `bash _work/tools/build/build-boot.sh`（默认就用上次 compose 的 hooks）；`NO_HOOKS=1 bash …` 出裸 payload；`EXTRA_KERNEL_ARGS="data-reset=1"` 一次性首装镜像；`--help` 看全部开关 |
 | `defconfig-dagu.sh` | 唯一受支持的 `.config` 刷新入口（改 defconfig/fragments 后必须跑） | `defconfig-dagu.sh` |
 | `config-freshness.py` | 守卫：`.config` 输入变了就拒绝编译（由 defconfig/build-all 调用） | 一般不用手动跑 |
 | `inject-menu-ui.py` | 往 payload 的 `unixnu.toml` 写 `[ui]`（裸 `unixnu build payload` 不写） | 由 `build-boot.sh` 调用 |
-| `make-sparse.py` | raw→Android sparse v2（fastboot 只能流式刷 sparse） | 由 `build-userdata.sh` 调用 |
 | `verify-boot-artifacts.py` | 打包门禁：trust cache、`[ui]=4`、kernel/payload/boot 哈希 | 由 build-all/build-boot 末尾调用 |
+
+> SysHook 编排器本身在设备仓 `scripts/dagu/compose-hooks.py`（`build-all.sh hooks` 只是薄封装）：把 `package/_SysHook/hooks/<os-profile>/*.toml` 一次编成 `build/hooks/{<profile>-addon.bin, hooks-trust.json, hooks-build.env}`，`build-boot.sh` 自动消费最后那个文件。
+> 2026-12-17 起 `build-userdata.sh` / `make-sparse.py` 已下沉到设备仓 `scripts/dagu/build-single-apfs-image.py`（Wave 2 单 47 GiB APFS 整盘镜像自带 raw + sparse 编码与自检），本目录不再保留；`build-all.sh userdata` 会打印完整替代命令并非 0 退出。
 
 ### 1.2 `forensics/` —— 取证/分析（按需）
 
@@ -116,17 +117,19 @@ python3 _work/tools/forensics/dagu-cdc.py sym 0xfffffff00700e514 0x100004a20
 | 只改 `board.toml` 的 ADT / `kernel_args` / `[payload]` | `boot` | payload 重打（ADT/参数在 payload 里）→ bootimg |
 | Data seed / trust bundle / `[ui]` / skip-setup | `boot` | 同上 |
 | `uefi-dagu/` 固件代码或 FD | `uefi-boot` | package → firmware → bootimg（boot.img 里嵌 FD） |
-| userdata 窗口 / OS profile / IPSW | `userdata` | 需要 `IPSW=…`；产 raw+sparse |
+| `package/_SysHook/hooks/`、launchd delta | `hooks-boot` | compose-hooks.py 重编 addon + 信任清单 → payload → bootimg；默认链不跑 hooks，`build-boot.sh` 自动用上一次的 `hooks-build.env` |
+| 单 47 GiB APFS 整盘镜像（`OS.dmg` / `SystemOS.dmg`） | 不在本脚本 | `sudo python3 scripts/dagu/build-single-apfs-image.py --skip-setup` → `gen/img/unixnu-single-apfs-47g-*.{raw,sparse.img,json}`；刷 `fastboot flash unixnu …sparse.img` |
 | 只想校验已有产物 | `verify` | 不编译 |
-| 全新树 / 不确定 | `all`（或 `full`=all+userdata） | 干净树首次还要两遍 kernel，见 `knowledge/build-chain-2026-11-30.md` §3 |
+| 全新树 / 不确定 | `hooks all` | 干净树首次还要两遍 kernel，见 `knowledge/build-chain-2026-11-30.md` §3 |
 
-单独目标的语义：`kernel`、`package`、`firmware`、`payload`、`bootimg`、`userdata`、`verify`——可以自由组合，例如 `build-all.sh kernel payload verify`。
+单独目标的语义：`kernel`、`package`、`firmware`、`hooks`、`payload`、`bootimg`、`verify`——可以自由组合，例如 `build-all.sh hooks payload verify`。`userdata` 已下线（调用即打印单 47 GiB APFS 镜像的完整命令并以非 0 退出）；`full` 因此等同 `all`。
 
 ## 3. 环境
 
 ```bash
 export CLANG_BIN=/opt/local/libexec/llvm-20/bin     # 固件：clang/lld 同版本
-export IPSW=/Users/lihaisong/Desktop/data/ipsw/iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw  # userdata 用
+# userdata 已下线：单 47 GiB APFS 整盘镜像用 `sudo python3 scripts/dagu/build-single-apfs-image.py --skip-setup`（不再需要 IPSW）
+# payload 的 hooks 来源由 build/hooks/hooks-build.env 自动决定，一般不用手动 export HOOKS_ENV；`NO_HOOKS=1` 可关
 # 网络不稳时只在本进程给 git 挂镜像（不改全局）：
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://ghproxy.net/https://github.com/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/"
 ```
@@ -137,4 +140,5 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://ghproxy.net/https://gith
 
 - 2026-11-30：`forensics/tests/`（旧 Data 卷冒烟测试）删除；`dump-data-store.py`/`rebuild-data-image.py` **保留**，已移到 `forensics/data-store/`，仍是 `modules/display/notes.md` §4 的现役 Data 卷取证路线。
 - 2026-12-06：删除 `forensics/bootlog-tools/hosted/`（默认路径已坏且跟踪了 `last-run.log`）与 `gpu-user/`（陈旧 ABI 二进制/dSYM），需要时查 `_work` 仓 git 历史。
+- 2026-12-17：`build/` 对齐 Wave 2 单 47 GiB APFS 容器 —— `git rm build/build-userdata.sh build/make-sparse.py`（历史在 `_work` git 里），`build-all.sh` 新增 `hooks` 步骤与 `--dry-run`，`build-boot.sh` 自动加载 `build/hooks/hooks-build.env`（`NO_HOOKS=1` 关）。
 - 路径：`build/*.sh` 的 `SCRIPT_DIR` = `_work/tools/build`，设备仓由 `$SCRIPT_DIR/../../..` 推得；同级脚本用 `$SCRIPT_DIR` 互相调用。
