@@ -1,8 +1,8 @@
-# 视频解码（`package/Media/Video/`）—— 硬件与取证底账（living）
+# 视频解码（`package/drivers/Video/`）—— 硬件与取证底账（living）
 
 > **这不是第二份 PLAN / ARCHITECTURE**。
-> 进度与计划只写 [`../../../package/Media/Video/PLAN.md`](../../../package/Media/Video/PLAN.md)，
-> 架构、ABI 契约、数据通路只写 [`../../../package/Media/Video/ARCHITECTURE.md`](../../../package/Media/Video/ARCHITECTURE.md)。
+> 进度与计划只写 [`../../../package/drivers/Video/PLAN.md`](../../../package/drivers/Video/PLAN.md)，
+> 架构、ABI 契约、数据通路只写 [`../../../package/drivers/Video/ARCHITECTURE.md`](../../../package/drivers/Video/ARCHITECTURE.md)。
 > 本文件只放**硬件事实与取证路径**：寄存器号、地址、行号出处、"这个数是从哪儿抄来的"。
 > 判据口径：每条事实必须能指到一个**可复核的源头**（原厂 DT 行号 / 原厂驱动 `file:line` /
 > 本仓 `file:line`）。没有出处的数**不许出现在这里**。
@@ -181,7 +181,7 @@ SHARED_QSIZE = ALIGN(4096 + QUEUE + 4096, 1 MiB)      ← 整体按 1 MiB 对齐
 
 ## 2. 21H461 侧事实（用户态 / kext）
 
-**全部结论已固化在** [`../../../package/Media/Video/include/AppleD5500Abi.h`](../../../package/Media/Video/include/AppleD5500Abi.h)，
+**全部结论已固化在** [`../../../package/drivers/Video/include/AppleD5500Abi.h`](../../../package/drivers/Video/include/AppleD5500Abi.h)，
 本文件只记**出处与复现方法**，不重复结构体定义。
 
 | 事实 | 出处 |
@@ -230,7 +230,7 @@ UserClient 为 `AppleD5500UserClient`。**无 `AppleAVD` / `AppleVXD` / `Paravir
 |---|---|---|
 | `refs/dagu/Xiaomi_Kernel_OpenSource/techpack/video/msm/vidc/` | **全部寄存器偏移、上电顺序、ucregion 布局、PAS 流程的权威出处** | 它是 Linux 驱动，不能直接编；GPL 代码不并入本仓（只抄**事实**） |
 | `refs/other/SM8550_UniXNU-sheng-UniXNU/drivers/QcomIris/` | IOKit 侧的分层套路：`include/ src/ kernel/ tests/` + `tests/kernel-stub/` + `tools/check.sh`；`HFI_PROP_DECODE_ORDER_OUTPUT = 0x0300015b` 的用法 | **SM8550 是 IRIS3，寄存器不同**；而且它走 paravirt |
-| `package/Adreno650/` | PAS/SCM 调用样板（`kernel/zap/A650Zap.cpp`）、`.incbin` 嵌入法、ISR 坑、`tests/run-host-tests.sh` 形态 | 不能共享代码（不同硬件域） |
+| `package/drivers/Adreno650/` | PAS/SCM 调用样板（`kernel/zap/A650Zap.cpp`）、`.incbin` 嵌入法、ISR 坑、`tests/run-host-tests.sh` 形态 | 不能共享代码（不同硬件域） |
 
 ---
 
@@ -250,9 +250,9 @@ UserClient 为 `AppleD5500UserClient`。**无 `AppleAVD` / `AppleVXD` / `Paravir
 
 ## 6. 交叉引用
 
-- 计划 / 里程碑 / 判据 / 风险：[`../../../package/Media/Video/PLAN.md`](../../../package/Media/Video/PLAN.md)
-- 架构 / ABI / 数据通路 / 目录分层：[`../../../package/Media/Video/ARCHITECTURE.md`](../../../package/Media/Video/ARCHITECTURE.md)
-- ABI 头：[`../../../package/Media/Video/include/AppleD5500Abi.h`](../../../package/Media/Video/include/AppleD5500Abi.h)
+- 计划 / 里程碑 / 判据 / 风险：[`../../../package/drivers/Video/PLAN.md`](../../../package/drivers/Video/PLAN.md)
+- 架构 / ABI / 数据通路 / 目录分层：[`../../../package/drivers/Video/ARCHITECTURE.md`](../../../package/drivers/Video/ARCHITECTURE.md)
+- ABI 头：[`../../../package/drivers/Video/include/AppleD5500Abi.h`](../../../package/drivers/Video/include/AppleD5500Abi.h)
 - 设备树：[`../../../dts/dagu.dts`](../../../dts/dagu.dts)（`:54` carveout、`:119` `&{/soc}`、`:131` videocc、`:156` vidc、`:182` venus）
 - 显示侧证据方法：[`../display/notes.md`](../display/notes.md)
 - GPU 同类硬件取证体例：[`../gpu/known-facts.md`](../gpu/known-facts.md)

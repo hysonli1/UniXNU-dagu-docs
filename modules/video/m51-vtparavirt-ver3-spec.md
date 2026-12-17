@@ -459,9 +459,9 @@ IRIS2 编码输入需要 NV12、步长 512（v155 结论）。IOSurface 的 `Byt
 
 | Wave | 交付物（写入范围） | 内容 | 验收 |
 |---|---|---|---|
-| **W1 核心纯逻辑** | `package/Media/Video/core/VtParavirtWire.{h,cpp}`、`VtParavirtCore.{h,cpp}`、`tests/test_vtparavirt_{wire,core}.cpp` | FigAtom 读写、`vtpv` 头、`para` 原子、bplist writer、消息路由表（type→handler，含 `epfr`；`default:` 也必须回 `,err`）、会话表（UUID→session）、能力表构造、AVCC 分帧 + SPS/PPS/VPS 抽取、`Eemt` 分片 | `tests/run-host-tests.sh` 全绿；**零 IOKit 依赖、零静态构造器**（不产生 `__mod_init_func` 槽）；含 `epfr` 首帧回归用例（`test_vtparavirt_core.cpp` §17） |
-| **W2 薄 IOKit 壳** | `package/Media/Video/services/VtParavirtService.cpp`（+ 脚本门禁升级） | `IOService`/`IOUserClient`、selector 0-4、`IOSharedDataQueue`、`registerNotificationPort`、缓冲增长、`IOSurfaceGetID` 反向（ID→surface） | `dagu-media-video-service.py --check-config` 通过；真机 `IOServiceOpen` 成功、selector 0 返回 3 个值 |
-| **W3 编码引擎绑定** | `package/Media/Video/services/VtParavirtEncode.cpp`（或 core 侧 `VtParavirtJob.cpp`） | `+enc/eset/esta/epfr/efrm/ecfr/einv/-enc` → `OpenEncodeSessionOn/ConfigureEncodeOn/PrepareEncodeBuffersOn/Submit*/EncodeFrameOn/Stop/Flush/CloseSessionOn`；IOSurface→NV12→512 步长 repack；AnnexB→AVCC；`Efds` 参数集 | `video.enctest` 在真机出码；码流 `ffprobe` 可解 |
+| **W1 核心纯逻辑** | `package/drivers/Video/core/VtParavirtWire.{h,cpp}`、`VtParavirtCore.{h,cpp}`、`tests/test_vtparavirt_{wire,core}.cpp` | FigAtom 读写、`vtpv` 头、`para` 原子、bplist writer、消息路由表（type→handler，含 `epfr`；`default:` 也必须回 `,err`）、会话表（UUID→session）、能力表构造、AVCC 分帧 + SPS/PPS/VPS 抽取、`Eemt` 分片 | `tests/run-host-tests.sh` 全绿；**零 IOKit 依赖、零静态构造器**（不产生 `__mod_init_func` 槽）；含 `epfr` 首帧回归用例（`test_vtparavirt_core.cpp` §17） |
+| **W2 薄 IOKit 壳** | `package/drivers/Video/services/VtParavirtService.cpp`（+ 脚本门禁升级） | `IOService`/`IOUserClient`、selector 0-4、`IOSharedDataQueue`、`registerNotificationPort`、缓冲增长、`IOSurfaceGetID` 反向（ID→surface） | `dagu-media-video-service.py --check-config` 通过；真机 `IOServiceOpen` 成功、selector 0 返回 3 个值 |
+| **W3 编码引擎绑定** | `package/drivers/Video/services/VtParavirtEncode.cpp`（或 core 侧 `VtParavirtJob.cpp`） | `+enc/eset/esta/epfr/efrm/ecfr/einv/-enc` → `OpenEncodeSessionOn/ConfigureEncodeOn/PrepareEncodeBuffersOn/Submit*/EncodeFrameOn/Stop/Flush/CloseSessionOn`；IOSurface→NV12→512 步长 repack；AnnexB→AVCC；`Efds` 参数集 | `video.enctest` 在真机出码；码流 `ffprobe` 可解 |
 | **W4 OPP/并发/发布** | `core/DaguVideoEntry.{h,cpp}`、`services/VtParavirtService.cpp`（publish 入口） | `AutoOppOnEncodeFrame`、并发上限、boot-arg、`video.enc*` 控制台、发布时机 | 4K 编码 ≥ 30 fps（OPP 生效）、6 槽不互踩 |
 | **W5 真机端到端** | `_work/modules/video/m51-*.md`、验证记录 | §11 场景 + 日志取证 | ReplayKit 录制文件可播放 |
 

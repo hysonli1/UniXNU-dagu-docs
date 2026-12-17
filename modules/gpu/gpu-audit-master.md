@@ -5,7 +5,7 @@
 > 输入：共享上下文 + 10 份模块报告（core-bringup / power-clock / smmu-vm / gmu-hfi / memory-bo / cp-ring /
 > irq-timer / service-abi / platform-io / metal-contract），全部逐字读完，非摘要。
 > **历史材料（2026-12-06 归档说明）**：那 10 份模块报告与共享上下文已在 fl55 后清理（结论已落进代码与
-> `package/Adreno650/ARCHITECTURE.md`），需要原文时查 `_work` 的 git 历史（`chore: pre-cleanup snapshot` 之前的提交）。
+> `package/drivers/Adreno650/ARCHITECTURE.md`），需要原文时查 `_work` 的 git 历史（`chore: pre-cleanup snapshot` 之前的提交）。
 > 背景决定（用户拍板，硬约束）：
 > 1. 允许移植参考实现（tb371fc，MIT）——移植件必须保留 license 头并标注 adapted-from；
 > 2. **先修正/完善大体代码架构，再填充代码实现**（架构是地基）；
@@ -30,11 +30,11 @@
 
 ---
 
-## 1. 目标架构：package/Adreno650 模块骨架
+## 1. 目标架构：package/drivers/Adreno650 模块骨架
 
 ### 1.1 保留 / 拆分 / 新建总表
 
-| 现状（package/Adreno650） | 动作 | 目标骨架 | 移植参考（tb371fc，MIT） |
+| 现状（package/drivers/Adreno650） | 动作 | 目标骨架 | 移植参考（tb371fc，MIT） |
 |---|---|---|---|
 | core/GpuDevice.cpp | **保留**（编排器；fill 期修复双 SMMU Start、失败可见性） | core/GpuDevice.cpp | —（保留自研，删除阶段机双份序列已由 core-bringup 证实） |
 | board/A650KernelIo / A650Io | **保留**（窗口映射与参考逐位一致，platform-io 已证实） | 同左（fill 期补 Read64/Write64、window 校验） | GpuProbe.cpp:123-152（mapWindow/wr 白名单，仅借鉴接口） |

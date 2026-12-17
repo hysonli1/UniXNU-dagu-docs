@@ -1,6 +1,7 @@
-# `package/Sensors/` — 传感器 Hub 架构与工作拆解（设计底账）
+# `package/drivers/Sensors/` — 传感器 Hub 架构与工作拆解（设计底账）
 
 > 状态：**P0-1 / P0-2 / P0-3 ✅ v11b 验收；P0-4 合成 Motion HID ✅ 阶段达成（v12h，2026-12-08：`p` 竖屏 / `ud` 倒立实机旋转流畅，`dagu-sensors=15`，415 s 零报错）**；90°/270° 横屏**已于 2026-12-10 定因**——不是 UI-session stall，而是用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture（`bridge/NativeMetalTexture.rs:73-75`），`backboardd` `[2560×1600]` framebuffer `Failed to allocate` 且未进内核 ⇒ 需用户态旋转渲染目标，用户拍板主线性能优先、横屏专题延后。**S0 精核事实与 ABI 实证冻结在 [`hardware/p0-facts.md`](hardware/p0-facts.md)**（引脚 / PPID / 寄存器 / 1S2P 合成规则 / 21H461 HID ABI），实现与实机实证以那份为准。
+> **2026-12-17 路径同步**：模块已迁入四层布局，目录 `package/Sensors/` → **`package/drivers/Sensors/`**；电量/PMIC/电源上报随供电域拆到 `package/drivers/Power/battery/{fuel,pmic,source}/`（见 §2 迁移说明）。
 > 证据来源：Android 实机导出 `deviceinfo_20261207-12_53_07.txt`、真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`refs/dagu/kernel_devicetree/qcom/dagu-sm8250.dtsi`、21H461 `kernelcache.decompressed`。
 
 ---
@@ -36,37 +37,38 @@
 
 ## 2. Hub 架构与目录组织（采集层与上报层解耦）
 
-只在 `package/` 下新增 **1 个顶层目录 `package/Sensors/`**，不按芯片平铺目录，也不为每颗传感器各写 IOKit 子类：
+在 `package/drivers/` 下保持 **1 个模块目录 `package/drivers/Sensors/`**，不按芯片平铺目录，也不为每颗传感器各写 IOKit 子类：
 
 ```text
-package/Sensors/
+package/drivers/Sensors/
 ├── hub/                          # 唯一 IOKit 上报面（与具体芯片解耦）
 │   ├── DaguSensorHub.{h,cpp}     # ✅ 统一样本接收与分发（struct DaguSample + seqlock 快照）
-│   ├── DaguSensorHid.{h,cpp}     # ✅ P0-4：3 台独立 owned IOHIDDevice（Accel/Gyro/Orientation）
-│   ├── DaguMotionCore.h          # ✅ P0-4：四向重力矢量 + Report ID 5 的 10 字节布局（纯头，host 可测）
-│   ├── DaguLidClamshell.{h,cpp}  # ✅ 霍尔 → IOPMrootDomain 合盖熄屏/开盖亮屏（参考 sheng LidClamshell.h）
-│   ├── DaguPowerSource.cpp       # ✅ 电量/充放电功率/温度 → IOPMPowerSource（参考 sheng ShengBattery.cpp）
-│   └── DaguSensorHubProbe.cpp    # ✅ boot-arg 门控（dagu-sensors=<mask>）+ 单轮询线程
-├── qcom/                         # QCOM 片上 / PMIC 采集（纯 C/C++，无 IOKit）
-│   ├── DaguPmicPower.cpp         # ✅ qpnp-smb5 SPMI 充电状态（PM8150B SID 2）
-│   └── DaguAdcThermal.cpp        # ⏳ P2-1：TSENS + PMIC ADC5 温度采集（供系统监控 App / 热保护）
-├── dagu/                         # dagu 板级外挂采集（纯 C/C++，无 IOKit）
+│   ├── DaguSensorHubProbe.cpp    # ✅ boot-arg 门控（dagu-sensors=<mask>）+ 单轮询线程
+│   └── DaguSensorTypes.h         # ✅ 冻结样本结构（Hall/Fuel/Pmic/Snapshot）
+├── qcom/hall/                    # dagu 板级霍尔/合盖（纯 C/C++，无 IOKit）
 │   ├── DaguHall.cpp              # ✅ TLMM GPIO 110/121 轮询 + 15 ms 去抖
-│   ├── DaguFuelGauge.cpp         # ✅ BQ27Z561 双计 @ I2C 0x55（电量/电压/电流/温度）
-│   └── slpi/                     # 仅当 P1-0 探针验证 SLPI 可起后再建
-│       ├── DaguSlpiLoader.cpp    # PAS 12 固件加载 + SMEM + IPCC
-│       └── DaguSscClient.cpp     # GLINK + QRTR + sns_smgr QMI
+│   └── DaguLidClamshell.{h,cpp}  # ✅ 霍尔 → IOPMrootDomain 合盖熄屏/开盖亮屏（参考 sheng LidClamshell.h）
+├── simulated/motion/             # ✅ P0-4 合成 Motion HID（无需真实 IMU/SLPI）
+│   ├── DaguSensorHid.{h,cpp}     # ✅ 3 台独立 owned IOHIDDevice（Accel/Gyro/Orientation）
+│   └── DaguMotionCore.h          # ✅ 四向重力矢量 + Report ID 5 的 10 字节布局（纯头，host 可测）
 └── tests/                        # ✅ 主机单测：`run-host-tests.sh` + `sensors_hw_test.cpp`（80/80）+ `sensors_hub_test.cpp` + `sensors_motion_test.cpp`（173 CHECK）
 ```
 
-- **构建接入**：统一由 `scripts/dagu/dagu-sensors.py` 打包为 `build/dagu-sensors/libDaguSensors.a`，登记到 `board.toml` `[kernel] archives` 与 `configs/dagu_defconfig` `CONFIG_XNU_EXTRA_LD_ARCHIVES`。
+> **2026-12-17 目录迁移说明**（`package/` 四层重组 + 供电域拆分）：
+> - 电量计 `DaguFuelGauge.{h,cpp}`（原 `Sensors/dagu/`）→ `package/drivers/Power/battery/fuel/`；
+> - PMIC 充电只读采集 `DaguPmicPower.{h,cpp}`（原 `Sensors/qcom/`）→ `package/drivers/Power/battery/pmic/`；
+> - `IOPMPowerSource` 上报 `DaguPowerSource.cpp`（原 `Sensors/hub/`）→ `package/drivers/Power/battery/source/`；
+> - 霍尔 `DaguHall.*` 与 `DaguLidClamshell.*` → `Sensors/qcom/hall/`，合成 Motion → `Sensors/simulated/motion/`。
+> - `Sensors` 模块只保留 Hub + 霍尔/合盖 + 合成 Motion（`DEPS := Display Common Qcom`）；P1 的 SLPI 真实传感器（`slpi/DaguSlpiLoader.cpp`、`DaguSscClient.cpp`）与 P2-1 的 `DaguAdcThermal.cpp`（TSENS + PMIC ADC5）**尚未落地**，立项时仍放 `package/drivers/Sensors/` 下。
+
+- **构建接入**：由 `package/drivers/Sensors/build.mk`（引入 `scripts/dagu/module.mk`）编译为 `libSensors.a`（原 `scripts/dagu/dagu-sensors.py` → `build/dagu-sensors/libDaguSensors.a`，脚本已删除），登记到 `board.toml` `[kernel] archives` 与 `configs/dagu_defconfig` `CONFIG_XNU_EXTRA_LD_ARCHIVES`。
 
 ---
 
 ## 3. 分阶段工作拆解
 
 ### P0 — 零 SLPI 依赖，体验收益最高（P0-1..P0-3 ✅ v11b 已验收，P0-4 阶段达成 v12h）
-1. **P0-1 Hub 骨架 ✅**：`package/Sensors/` 目录、`DaguSensorHub` 窄接口（seqlock 快照 + `sensor.*` 控制台族）、`scripts/dagu/dagu-sensors.py`（打包 `build/dagu-sensors/libDaguSensors.a`，`-force_load` 接入）、主机单测框架（`run-host-tests.sh`）。
+1. **P0-1 Hub 骨架 ✅**：`package/drivers/Sensors/` 目录、`DaguSensorHub` 窄接口（seqlock 快照 + `sensor.*` 控制台族）、`package/drivers/Sensors/build.mk`（打包 `libSensors.a`，`-force_load` 接入；原 `scripts/dagu/dagu-sensors.py` 已删除）、主机单测框架（`run-host-tests.sh`）。
 2. **P0-2 霍尔翻盖 ✅**：`DaguHall`（TLMM GPIO 110/121，3 样本去抖，NORTH tile 上拉 `pull=3`）→ `DaguLidClamshell`（`IOPMrootDomain` Clamshell + `DaguBacklight` 背光联动熄灭）；实机翻盖熄屏/开盖亮屏 OK。
 3. **P0-3 真实电量与充电状态 ✅**：`DaguFuelGauge`（**双** BQ27Z561，master SE13 `i2c@a94000` + slave SE0 `i2c@980000`，均 `0x55`；电压取 MAX、容量相加、电流取负相加）+ `DaguPmicPower`（PM8150B **SID 2** SPMI 只读）→ `IOPMPowerSource`（**核内类，与 stock 头 43/43 方法签名匹配，无需 vtable 补丁**；同时向监控 App 暴露实时电量、电压、电流、功率、电池温度）；实机 `soc=94% 4298mV 1135mA ... 8364mAh/8857mAh cc=390`、`usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0`，状态栏电量与充电图标正常。寄存器与 ABI 规格见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §2–§3。
 4. **P0-4 合成 Motion HID（解锁原生横屏）✅ 阶段达成 / ⏳ 横屏待用户态旋转渲染目标**：`hub/DaguMotionCore.h` + `hub/DaguSensorHid.{h,cpp}`，发布 **3 台独立 `IOHIDDevice`**（Accel / Gyro / Orientation）——`Transport="SPU"`、`Built-In=true`、Accel/Gyro 用 `Unit Exponent -3` 的 int16（mg / mrad）+ 双对 `DeviceUsagePairs`，Orientation 走 **10 字节原生 Report ID 5**（`0xff0c/{0x64..0x6a}`）+ `0xff00/0x23` Physical collection + `0xff15/0x02` 64 bit 字段，由事件驱动发送（不再依赖 `{0x20,0x73}` 的 SafeBoot personality——那个 kext 不在 dagu prelink 根里）。交互：开机默认 `p`，`sensor.orient <p|ll|lr|ud|raw X Y Z>`、`sensor.motion <on|off|ts 0|1|2>`。实机 `p`/`ud` 旋转流畅可交互；`ll`/`lr` 能触发 iPadOS 旋转（`SBRotateScenesWorkspaceTransaction` `0.09 s` 完成），但画面仍竖屏——**2026-12-10 定因为用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture**，非内核、非 UI-session stall，需用户态旋转渲染目标（专题延后）。细节与 ABI 实证见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §4。

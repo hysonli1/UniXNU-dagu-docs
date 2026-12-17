@@ -4,7 +4,7 @@
 > `s2cr=0x348`、`smr=0x80001c01`、`gfsr=0`、PARF 回写 `0x01000100`、BAR0 1 MiB @ `0x61000004`、
 > `reglen=0x100`/`bhioff=0x100`/`bhieoff=0x224`/`ee=0`）已在真机 `v67` 打通。
 > 本文覆盖固件冷启动（C-1）、QMI 握手与三份固件装载（C-2）、CE/HTC/WMI 活跃扫描（C-3），
-> 以及 Phase D 的系统侧接口边界。写入范围：本文 + 后续 `package/Wifi/`（代码）；**不改**
+> 以及 Phase D 的系统侧接口边界。写入范围：本文 + 后续 `package/drivers/Wifi/`（代码）；**不改**
 > `board.toml` / `configs/dagu_defconfig` / `UniXNU/`。
 
 ---
@@ -49,7 +49,7 @@ C-3  CE ring + HTC + WMI READY → scan → 真实 SSID/RSSI                    
 | F12 | MHI 上下文数组布局（128 ch × 44 B、2 个 ER(32/256 元素 ×16 B)、CMD ring 8×16 B）与 CCABAP/ECABAP/CRCBAP 偏移 | `J716fWcnProbe.cpp:1747-1796` | — | ✅ |
 | F13 | QCA6390 芯片内部寄存器要经 BAR0 的 **512 KiB 窗口**访问（`0x310C = 0x40000000|win`，数据落在 `0x80000 + (off & 0x7FFFF)`） | `J716fWcnProbe.cpp:1621-1644` | — | ✅ |
 | F14 | SBL→AMSS 转换时芯片会复位自己的 PCIe core，`cfg[0x10]`/`cfg[0x04]` 会掉 | `J716fWcnProbe.cpp:1962-1972`；Phase B 已写进恢复钩子（`phase-b-design.md` §5） | — | ✅ |
-| F15 | 我们的 4 份固件 | `amss20.bin` 4,352,144 B / `m3.bin` 266,684 B / `bd_l81a.elf` 57,868 B / `regdb.bin` 19,348 B（SHA-256 见 §5.1） | `package/Wifi/firmware/`（gitignored，`proprietary-files.txt` 登记） | ✅ |
+| F15 | 我们的 4 份固件 | `amss20.bin` 4,352,144 B / `m3.bin` 266,684 B / `bd_l81a.elf` 57,868 B / `regdb.bin` 19,348 B（SHA-256 见 §5.1） | `package/drivers/Wifi/firmware/`（gitignored，`proprietary-files.txt` 登记） | ✅ |
 | F16 | 本仓已有"厂商固件 → 内核镜像"的先例：`a650_gmu.bin`/`a650_zap.elf` 以生成式 C 数组编进 archive，并钉 size+sha256 | `scripts/dagu/dagu-gpu-a650-gmu.py:47-50`、`dagu-gpu-kernel.py:141-165` | — | ✅ |
 | F17 | j716f 的 C-3 不是手写 WMI，而是把活设备交给移植后的 Linux ath11k（110 个对象） | `ath11k/sources-ath11k.txt:1-111`；`ath11k/nw_wifi_ath11k.c:1-30`（起 cfg80211/mac80211/ath11k_pci/mhi/qrtr） | — | ✅ |
 | F18 | j716f 通过自己的 `request_firmware` 垫片把 **编进内核的 blob** 当文件供给 ath11k（`amss.bin`/`m3.bin`/`board.bin`/`wlan_mac.bin`） | `J716fWifiStack.cpp:325-357` | 决定了 §3 的载体选择 | ✅ |
@@ -264,7 +264,7 @@ C-3 真正的入口不是"再写几个寄存器"，而是**一条完整的 CE/HT
 
 | 方案 | 做法 | 空间成本 | 构建成本 | 判定 |
 |---|---|---|---|---|
-| **A. `.incbin` 进内核 archive**（F16 的本仓 `a650_*` 先例 + F18 的 j716f blob→文件垫片） | 生成 `firmware.S`：`.section __DATA_CONST,__const` + `.incbin <abs path>` + `_size` 标签；由 `dagu-wifi.py` 编成 `.o` 并入 `libDaguWifi.a` | `kernel.macho` 122.0 MiB → **126.5 MiB**（+4.48 MiB，+3.7%，`build-chain-2026-11-30.md:22`）；`boot.img` 162.1 MiB → **~166.6 MiB**（`:26`） | 一次 `clang -c`，**<1 s**，无文本膨胀 | ✅ **推荐** |
+| **A. `.incbin` 进内核 archive**（F16 的本仓 `a650_*` 先例 + F18 的 j716f blob→文件垫片） | 生成 `firmware.S`：`.section __DATA_CONST,__const` + `.incbin <abs path>` + `_size` 标签；由 `dagu-wifi.py` 编成 `.o` 并入 `libDaguWifi.a` | `kernel.macho` 122.0 MiB → **126.5 MiB**（+4.48 MiB，+3.7%）；`boot.img` 162.1 MiB → **~166.6 MiB**（两处体积基线原载 `_work/knowledge/build-chain-2026-11-30.md:22,26`，该文 2026-12-17 已删除） | 一次 `clang -c`，**<1 s**，无文本膨胀 | ✅ **推荐** |
 | B. 放进 payload FAT 卷 | `payload/Payloads/kernel.macho.wififw` | payload 卷上限 `size_mib=160`（`board.toml:117`），内容检查在 `UniXNU/scripts/unixnu/payload.py:278-281`；抬上限要改 `board.toml` 且 `boot.img` 同样长 4.5 MiB | 需要 `unixnu build payload` 支持新成员 ⇒ **改 `UniXNU/`，违反零修改铁律** | ❌ |
 | C. 放 owner Data 卷（走 addon） | 复用 `gpu-addon` 归档，把固件作为成员落到 `/private/var/ngpu/...` | 内核不长大 | 要改归档打包 + 新增"内核读文件"（`vn_rdwr` + vfs context）+ 时序依赖 Data 挂载晚于 Phase A | ⚠️ 仅作 A 失败时的退路（A 的失败条件只有一条：`boot_a` 装不下 166.6 MiB） |
 
@@ -279,7 +279,7 @@ C-3 真正的入口不是"再写几个寄存器"，而是**一条完整的 CE/HT
         .globl _dagu_wifi_fw_amss
         .p2align 12
 _dagu_wifi_fw_amss:
-        .incbin "/abs/path/package/Wifi/firmware/amss20.bin"
+        .incbin "/abs/path/package/drivers/Wifi/firmware/amss20.bin"
         .globl _dagu_wifi_fw_amss_size
         .p2align 2
 _dagu_wifi_fw_amss_size:
@@ -296,7 +296,7 @@ _dagu_wifi_fw_amss_size:
 - **为什么不用生成式 C 数组**：4.5 MiB 编成 `0x..,` 文本是 ~27 MB 源码，clang 要真解析它；
   `.incbin` 是汇编器直接 `read()`，两者产物的 `__const` 段内容一致，但前者白送 20-30 s 构建时间。
   （本仓 `DaguA650ZapFirmware.cpp` 走 C 数组是因为 13,964 B 太小，两种做法没差别。）
-- 二进制入库：`package/Wifi/firmware/` 已在 `.gitignore:27` 且登记在 `proprietary-files.txt`，
+- 二进制入库：`package/drivers/Wifi/firmware/` 已在 `.gitignore:27` 且登记在 `proprietary-files.txt`，
   `.S` 里的绝对路径由脚本生成 ⇒ **固件字节不进展出树**，符合 AGENTS.md §6。
 
 ### 5.2 空间/构建时间结论
@@ -333,12 +333,12 @@ _dagu_wifi_fw_amss_size:
 
 | 东西 | 落点 | 说明 |
 |---|---|---|
-| C-1/C-2 的常量（BHI/BHIe 偏移、MHICFG、ctx 布局、窗口寄存器、QMI 报文号、BDF type、chunk 6144、MISSION=0） | `package/Wifi/DaguWifiBoard.h`（新 `Phase C` 两节） | 与现有 `MHI/BHI` 节同风格；`DAGU_WIFI_BHIEOFF_QCA6390` 已有，不重复定义 |
-| 决策层（纯函数，host 可测） | `package/Wifi/DaguWifiPhaseC.h` | BHI/BHIe 状态判定、`EE→阶段`映射、BHIe 表构造（`{pa,size}` 数组）、QMI TLV 编解码、REQ_MEM 段表分片、BDF 分块切片（回归到 `regdb` 4 块 / `bd_l81a` 10 块） |
-| 序列层 | `package/Wifi/DaguWifiPhaseC.cpp`（新 TU） | 复用 `DaguWifiHal`（Phase B 已扩 `cleanInv`）；**日志必须走 DebugUtil v2**，禁裸 `kprintf` |
+| C-1/C-2 的常量（BHI/BHIe 偏移、MHICFG、ctx 布局、窗口寄存器、QMI 报文号、BDF type、chunk 6144、MISSION=0） | `package/drivers/Wifi/DaguWifiBoard.h`（新 `Phase C` 两节） | 与现有 `MHI/BHI` 节同风格；`DAGU_WIFI_BHIEOFF_QCA6390` 已有，不重复定义 |
+| 决策层（纯函数，host 可测） | `package/drivers/Wifi/DaguWifiPhaseC.h` | BHI/BHIe 状态判定、`EE→阶段`映射、BHIe 表构造（`{pa,size}` 数组）、QMI TLV 编解码、REQ_MEM 段表分片、BDF 分块切片（回归到 `regdb` 4 块 / `bd_l81a` 10 块） |
+| 序列层 | `package/drivers/Wifi/DaguWifiPhaseC.cpp`（新 TU） | 复用 `DaguWifiHal`（Phase B 已扩 `cleanInv`）；**日志必须走 DebugUtil v2**，禁裸 `kprintf` |
 | 固件载体 | `scripts/dagu/dagu-wifi.py` 增：生成 `build/dagu-wifi/DaguWifiFirmware.S` + 编译 + 归档；`SOURCES` 加 `DaguWifiPhaseC.cpp` | 现有门禁保留：`__mod_init_func`=0、无 `__GLOBAL__sub_I_*`、入口符号 `T`、不 import `_kprintf/_IOLog` |
 | 控制台 | `wifi.phasec help|status|1|2|3`（经 `DaguWifiPhaseA` 的 handler 转发） | `1` = C-1、`2` = C-1+C-2、`3` = C-3；缺省不跑，`dagu-wifi` 缺省 0 |
-| host 单测 | `package/Wifi/tests/wifi_host_tests.cpp` | 见下 |
+| host 单测 | `package/drivers/Wifi/tests/wifi_host_tests.cpp` | 见下 |
 
 单测最小集（每条都对应一次真机失配）：
 1. BHIe 表：4,352,144 B → **9 段**，末段 **157,840 B**；不足 512 KiB 的段补零逻辑。
@@ -411,9 +411,9 @@ C-3 与 D 之间**唯一必须提前确定**的事：MAC 地址来源。j716f �
   `drivers/net/wireless/cnss2/qmi.c:52,61,67,576,619-624,697-800,829-890`；
   `drivers/net/wireless/cnss2/main.c:391-410,449-470`；`drivers/net/wireless/cnss2/main.h:286-289`；
   `drivers/soc/qcom/wlan_firmware_service_v01.h:10-110`；`include/net/cnss2.h:174-183`
-- 本仓既有：`package/Wifi/DaguWifiBoard.h:652-757`、`package/Wifi/DaguWifiPhaseB.h:39-47,76-90`、
-  `package/Wifi/DaguWifiPhaseB.cpp:1074-1110,1689`、`_work/modules/wifi/phase-b-design.md §4.5/§5/§6.2/§8`、
+- 本仓既有：`package/drivers/Wifi/DaguWifiBoard.h:652-757`、`package/drivers/Wifi/DaguWifiPhaseB.h:39-47,76-90`、
+  `package/drivers/Wifi/DaguWifiPhaseB.cpp:1074-1110,1689`、`_work/modules/wifi/phase-b-design.md §4.5/§5/§6.2/§8`、
   `scripts/dagu/dagu-wifi.py:1-60`、`scripts/dagu/dagu-gpu-a650-gmu.py:47-50`、`scripts/dagu/dagu-gpu-kernel.py:141-165`、
-  `board.toml:114-117`、`.gitignore:27`、`_work/knowledge/build-chain-2026-11-30.md:22,26`、
+  `board.toml:114-117`、`.gitignore:27`（原 `_work/knowledge/build-chain-2026-11-30.md` 已于 2026-12-17 删除）、
   `_work/index.md`（M4-C 段：`armcpu_spi_attach`）、`UniXNU/scripts/unixnu/payload.py:92-114,278-281`、
   `scripts/build-j716f-display-keystore.py`（在参考仓）：`:1253-1274,1544-1545`

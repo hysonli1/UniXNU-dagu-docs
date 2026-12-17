@@ -1,8 +1,8 @@
 # 蓝牙 Phase C-2 实施计划：BlueTool / QcaBTType0 union-mount + TrustCache + ADT
 
 > 前置：C-1（`com.apple.uart.sk.bluetooth` kern_control + Skywalk kpipe + `kern.qbt_*` + SPI 607 真中断）
-> 已在 `v75` 验收通过（`package/Bluetooth/DaguBtSkywalk.cpp:776` `ctl_register`、
-> `:805-910` 三条 sysctl、`package/Bluetooth/DaguBtSkCore.h:53` ctl 名）。
+> 已在 `v75` 验收通过（`package/drivers/Bluetooth/DaguBtSkywalk.cpp:776` `ctl_register`、
+> `:805-910` 三条 sysctl、`package/drivers/Bluetooth/DaguBtSkCore.h:53` ctl 名）。
 > C-2 目标：`设置 → 蓝牙` 开关能打开、能扫出 ≥1 台周边设备（**不配对**，配对属 C-3）。
 > 非目标：不写 HCI 之上的 profile、不换 stock `bluetoothd`、不动 `/usr/libexec`、不动 HAL。
 
@@ -29,7 +29,7 @@
 - **不做 ad-hoc 重签**：两个二进制保留 21H461 原始签名与 DER entitlements blob
   （Apple 签名不能用 `codesign --force` 覆盖，`phase-c-design.md:157-166` R2）。
   重签只在 C-3 patch `bluetoothd` 时出现，且必须"原始 entitlements 逐字节相同"
-  （`scripts/dagu/dagu-lockdown-pairtrust.py:26-28` 的 lockdownd 先例）。
+  （`scripts/dagu/userland/dagu-lockdown-pairtrust.py:26-28` 的 lockdownd 先例）。
 - launchd 作业提升由 plist 承担，不由 entitlements：j716f 的
   `ProgramArguments = ["/usr/sbin/BlueTool","-R"]`、`UserName = root`、
   `EnableTransactions = true`
@@ -38,7 +38,7 @@
   **注意**：这些字段写在 launchd.plist **缓存**里（`.../pack-j716f-wifi-overlay.py:25`
   `BLUETOOL_JOB_KEY`、`:303-310` 打进 `xpc/launchd.plist`），不是写
   `/System/Library/LaunchDaemons/*.plist` —— v47 已实测后者开机后无效
-  （`scripts/dagu/dagu-lockdown-pairtrust.py:40-41`）。
+  （`scripts/dagu/userland/dagu-lockdown-pairtrust.py:40-41`）。
 - **C-2 判定动作**：真机先量 `launchctl print system/com.apple.BlueTool`。若 stock 作业已是
   `root` + 开启 transactions，C-2 **不引入** launchd.plist 缓存合并（省掉 stock plist 的
   pinned CDHash `1dceadc2…`、zlib 合并与 `.sig` 重算）；否则把该合并列为 C-2.1 增量，不塞进本阶段。
@@ -49,7 +49,7 @@
   `:46`（`--entry-constraint-category CDHASH:VALUE`）、`:96`
   （表头 `struct.pack('<I16sI', 2, identifier, count)`）。
 - 条目字节形状照 `TrustCacheEntry2_t`：`hashType=2, flags=0, category, 0`；
-  byte 22 即 `constraintCategory`（`scripts/dagu/dagu-lockdown-pairtrust.py:45-48`、
+  byte 22 即 `constraintCategory`（`scripts/dagu/userland/dagu-lockdown-pairtrust.py:45-48`、
   `:529-533` 的自检断言）。
 - **默认 category = 0**（不传 `--entry-constraint-category`）。U1/U2 是 Apple 原件，
   CDHash 本就在 Apple 全局 trustcache 内；只有 AMFI 明确以 launch-constraint 拒绝时，
@@ -114,11 +114,11 @@ MAKEFLAGS='BUILD_DSYM=0' GPU_ADDON=build/dagu-plugin/dagu-bt-addon.bin \
 - j716f 的 `board.toml` **没有任何蓝牙 ADT 节点**，只有一个 boot-arg
   （`refs/other/SM8150_UniXNU-j716f-Denis0x00/board.toml:145` = `"j716f-bt=1"`；
   其 ADT 段仅 `product/defaults/chosen/buttons`，`:176-199`）。
-- dagu 的 SE6/GPIO/SPI 607 全部硬编码在 `package/Bluetooth/`，无 ADT 消费者；
+- dagu 的 SE6/GPIO/SPI 607 全部硬编码在 `package/drivers/Bluetooth/`，无 ADT 消费者；
   给 ADT 造 `uart`/`bt-en`/`interrupts` 节点只会产生"没人读的属性"。
 - 唯一有价值且 j716f 真有的属性：`/chosen/mac-address-bluetooth0`
   （`.../porting.toml:553`，与 `IOService(bluetooth)` 同批）。dagu 侧 C-1 **尚未**导出
-  （`package/Bluetooth/DaguBtSkywalk.cpp` 无 `mac-address` 导出），**C-2 可选项**：
+  （`package/drivers/Bluetooth/DaguBtSkywalk.cpp` 无 `mac-address` 导出），**C-2 可选项**：
   ```toml
   [adt.chosen.string]
   "mac-address-bluetooth0" = "xx:xx:xx:xx:xx:xx"   # 与人 NVM tag 2 读出一致
@@ -135,9 +135,9 @@ MAKEFLAGS='BUILD_DSYM=0' GPU_ADDON=build/dagu-plugin/dagu-bt-addon.bin \
 "gpu-addon=1",    # 已有（board.toml:146）：挂载块位于 gpu-addon 早退之后，必须并存
 ```
 
-- `dagu-bt-sk` 是**既有键**，宏与默认值在 `package/Bluetooth/DaguBtSkCore.h:64-65`
+- `dagu-bt-sk` 是**既有键**，宏与默认值在 `package/drivers/Bluetooth/DaguBtSkCore.h:64-65`
   （`DAGU_BT_SK_BOOTARG` / `..._DEFAULT 0`），消费点
-  `package/Bluetooth/DaguBtSkywalk.cpp:922-933`（`!= 1` 时"无锁、无 oid、无 ctl、无 rail"
+  `package/drivers/Bluetooth/DaguBtSkywalk.cpp:922-933`（`!= 1` 时"无锁、无 oid、无 ctl、无 rail"
   直接返回 false）。C-2 **不改它的语义**，只是首次在 `board.toml` 里把它打开。
 - `bt-addon=1` 是新键，只作用于 §2.1 补丁块，**不新增其他 boot arg**（`kernel_args` 条数会变，
   必须重跑 `unixnu defconfig` 再构建 —— `AGENTS.md` §5 第 4 条）。
@@ -152,7 +152,7 @@ MAKEFLAGS='BUILD_DSYM=0' GPU_ADDON=build/dagu-plugin/dagu-bt-addon.bin \
 | # | 子任务 | 写范围（互斥） | 交付 |
 |---|---|---|---|
 | T1 | 内核挂载补丁 | `patches/xnu/dagu-bt-addon-mount.patch`（新建）、`patches/xnu/series` | 两个 `native_gpu_addon_mount` + 4 个诊断全局；`git apply --check` 按 arch→soc→os→device 全过 |
-| T2 | 用户态取件与打包 | `scripts/dagu/dagu-bt-userland.py`（新建）、`proprietary-files.txt`、`board.toml` | 从 21H461 取 U1/U2 → 校验 sha256 → 打 NGPUADD2（`bt-lib/`、`bt-bin/`）→ 打印两个 CDHash 与 `GPU_EXTRA_CDHASH` 行 |
+| T2 | 用户态取件与打包 | `scripts/dagu/userland/dagu-bt-userland.py`（新建）、`proprietary-files.txt`、`board.toml` | 从 21H461 取 U1/U2 → 校验 sha256 → 打 NGPUADD2（`bt-lib/`、`bt-bin/`）→ 打印两个 CDHash 与 `GPU_EXTRA_CDHASH` 行 |
 | T3 | 验收与证据（依赖 T1、T2） | `_work/modules/bluetooth/phase-c2-acceptance.md`（新建） | 每门一条命令 + 原始输出 + sha256 |
 
 - T1 与 T2 可并行（文件集不相交）；`board.toml` **只归 T2**，T1 不得碰。

@@ -1,17 +1,18 @@
 # 资产：仓库 / 工具 / 外部输入
 
-更新：2026-12-09
-原则：二进制与专有大文件**不进 git**（`AGENTS.md` §2.7）；这里只登记「名字 + 大小 + 路径 +（能算的）sha256」。
+更新：**2026-12-17**
+原则：二进制与专有大文件**不进 git**（`AGENTS.md` §6）；这里只登记「名字 + 大小 + 路径 +（能算的）sha256」。
 
-## 1. 本机三个工作仓库（`/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/`）
+## 1. 本机工作仓库（`/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/`）
 
-| 仓库 | 角色 | HEAD（2026-11-30） | 能否改 |
+| 仓库 | 角色 | 远端 | 能否改 |
 |---|---|---|---|
-| `UniXNU/` | 官方框架：构建系统、组件目录、OS profile、patch series | `4765758`（2026-11-29） | ❌ 零修改（上游 PR 才行） |
-| `UniXNU-dagu/` | dagu 设备仓库：board.toml、defconfig、DTS、补丁、脚本、Power（PMGR shim）、docs | `ac4c9bc`（2026-11-25） | ✅ 主修改区 |
-| `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、DTB | `0e90a69`（2026-11-25） | ✅ 可改 |
+| `UniXNU/` | 官方框架：构建系统、组件目录、OS profile、patch series | `UniXNU/UniXNU` | ❌ 零修改（上游 PR 才行） |
+| `UniXNU-dagu/` | dagu 设备仓库：`board.toml`、defconfig、DTS、18 条补丁、脚本、`package/{core,soc,drivers,_NO_USE}` | `git@github.com:lihaisong1/UniXNU-dagu.git` | ✅ 主修改区 |
+| `UniXNU-dagu/_work/` | 独立文档与工具仓库（全局看板、决策、知识、模块底账、构建/取证/Web 诊断工具） | `UniXNU-dagu-docs` | ✅ 独立提交 |
+| `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、DTB | `lihaisong1/UniXNU-uefi-dagu` | ✅ 可改 |
 
-远端：`UniXNU-dagu` → `git@github.com:lihaisong1/UniXNU-dagu.git`；`uefi-dagu` 见其 `.git/config`（待核对）；`UniXNU` → `UniXNU/UniXNU`。**不 push**（D-006）。
+> 推送原则：未经用户明确许可**不 push**（D-006）。
 
 ## 2. 参考实现（只读，`/Users/lihaisong/Desktop/work/unixnu/refs/`）
 
@@ -31,82 +32,64 @@
 | `other/SM8550_UniXNU-sheng-UniXNU/` | SM8550（GOP/显示/paravirt 参考） | `9a69dc2` |
 | `other/SM8650_UniXNU-shennong-baihem/` | SM8650 参考移植 | `61e46b9` |
 
-## 3. 外部输入（大文件，仓库外，**不入 git**）
+## 3. 外部输入与本机关键资产（仓外，**不入 git**）
 
 | 文件 | 大小 | 路径 | 备注 |
 |---|---|---|---|
-| iPadOS 17.7.11 (21H461) IPSW | 6,835,124,840 B | `/Users/lihaisong/Desktop/data/ipsw/iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw` | 构建时 `unixnu fetch` 按 OS profile 取成员；sha256 待测 |
-| dagu 线刷固件包 | 5,491,129,350 B | `/Users/lihaisong/Desktop/data/miui/dagu_images_OS2.0.10.0.ULZCNXM_20250701.0000.00_14.0_cn_8b79098f43.tgz` | 版本 OS2.0.10.0.ULZCNXM / Android 14 |
-| dagu 固件解包目录 | — | `/Users/lihaisong/Desktop/data/miui/dagu_images_OS2.0.10.0.ULZCNXM_14.0/` | `boot_a/boot_b/vbmeta*/super` 等，取原厂 FDT/镜像 |
-| Magisk patched boot | 134,217,728 B | `/Users/lihaisong/Desktop/data/miui/magisk_patched-31000_uyrtq.img` | 用于 root 读分区/FDT |
-| 旧环境 `inputs/`（stock.fdt、boot_a.img…） | — | **本机缺失** | 旧 Windows/VM 侧资产；重建构建链时按 `storage/notes.md` 清单重新取 |
+| iPadOS 17.7.11 (21H461) IPSW | 6,835,124,840 B | `/Users/lihaisong/Desktop/data/ipsw/iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw` | `unixnu ipsw fetch` 源 |
+| dagu 线刷固件包 | 5,491,129,350 B | `/Users/lihaisong/Desktop/data/miui/dagu_images_OS2.0.10.0.ULZCNXM_20250701.0000.00_14.0_cn_8b79098f43.tgz` | OS2.0.10.0.ULZCNXM / Android 14 |
+| dagu 固件解包目录 | — | `/Users/lihaisong/Desktop/data/miui/dagu_images_OS2.0.10.0.ULZCNXM_14.0/` | 原厂 FDT / `boot_a` / `super` 等 |
+| Magisk patched boot | 134,217,728 B | `/Users/lihaisong/Desktop/data/miui/magisk_patched-31000_uyrtq.img` | Android root 取证 |
+| owner TrustCache 基准 | 62,104 B | `UniXNU-dagu/.cache/firmware/ipsw-21H461-trust.bundle` | Static + System + App TrustCache（`aaf8776b…`） |
+| owner 签名密钥（**不可重建**） | — | `out/.../tree/build/verified-root-host/keys/`（备份在 `../../gen/key/`） | 清理 `out/` 前务必先备份 |
 
-## 3.1 首次安装资产（2026-11-30 本机生成，仓库外、必须保留）
+> 旧三容器资产 `.cache/firmware/data-21H461.dbr` 随 Wave 2 单 47 GiB APFS 容器（`data_ramdisk_sha256=null`）已退役，不再需要随 `boot.img` 打包。
 
-| 文件 | 大小 | sha256 | 说明 |
-|---|---|---|---|
-| `.cache/firmware/data-21H461.dbr` | 1,056,896 B | `7c422c939d0e71beb6178501e582c6e6…`（encoded） | 32 GiB packed DBRDISK1 Data seed；绑定本次安装的 APFS UUID，**换安装即不同** |
-| `.cache/firmware/ipsw-21H461-trust.bundle` | 62,104 B | `aaf8776be018ced81ebfaf915df90f28…` | owner trust cache；StaticTrustCache + Cryptex1,SystemTrustCache + AppTrustCache |
+### 3.1 最新真机黄金镜像与构建产物（2026-12-17）
 
-## 3.2 首次全链安装产物（`out/…/dagu/`，gitignored；2026-11-30 建，**现行值见 §3.3**）
-
-| 产物 | 大小 | sha256（前 16） |
+| 产物 | 大小 | SHA-256 |
 |---|---|---|
-| `kernel/kernel.macho` | 127,963,136 B | `3ecfa1fe40bc3a1c` |
-| `payload/payload.img` | 167,772,160 B | `e7ba37d980b359a5` |
-| `boot/boot.img` | 169,926,656 B | `cf751f80ec2a7254` |
-| `userdata/userdata-root.img` | 9,382,658,048 B | `fd43ee7035ce185c` |
-| `userdata/userdata-root.sparse.img` | 8,811,400,488 B | `80e4010399bce698` |
-| `uefi-dagu/Build/daguPkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd` | 3,145,728 B | `10a2733ec7b859bd` |
+| `../../gen/img/boot-staged-apps-selfheal-20261217-0845.img`（**现行黄金镜像**） | 169,926,656 B | `761b8dff1ca5a5b5334180b5b01e50273eaee35781b481380e9b2eb1316bcbfd` |
+| `out/.../kernel/kernel.macho` | — | `149d16a0e3c9f8b87dcd32875116b56f297208116f857487299402f825bb82af` |
+| `out/.../payload/payload.img`（无 Data seed） | 167,772,160 B | `29ada5cd0555a3b9f524259c40227794f45b3ca7c7aa57ad786dd3c62c63e40a` |
+| `build/hooks/ipados-17.7.11-21H461-addon.bin`（29 项含 `hooks.manifest`） | 25,090,584 B | `b7559317a0b6f6e7ad75de768893ca3f1630a4858cb01c934c77f9ee289491b8` |
+| `build/hooks/owner-trust.bundle`（经 `compose-hooks` + `build-dagu-owner-trust.py`） | — | `bcfceb960b8586d83ec54743e0750fbe71cd7c150b54cac1db38a69e25f15606` |
 
-## 3.3 M3 USB 归档镜像与设备侧产物（2026-12-09，`v50` 现行）
+- `../../gen/`、`UniXNU-dagu/build/`、`UniXNU-dagu/out/` 均不入库；待测/归档镜像**一律**落盘到工作区顶层 `/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/gen/img/`，严禁放进 `UniXNU-dagu/gen/img/`。
+- 单 47 GiB APFS 整盘镜像由 `sudo python3 scripts/dagu/build-single-apfs-image.py --skip-setup` 直接生成到 `../../gen/img/unixnu-single-apfs-47g-*.{raw,sparse.img,json}`。
 
-| 产物 | 大小 | sha256 |
-|---|---|---|
-| `gen/img/boot-v50-usb-tcpseq32-20261209.img`（**M3 收口验收镜像**） | 169,926,656 B | `699b7f7c134cfa9d6ec75c8fcce59ac1999a851ce854dd88b470e13688aaecac` |
-| `out/…/kernel/kernel.macho`（v50） | 129,191,936 B | `30990adb2b568f454b4b7c9b5dd69eb397d305b984c185c29806c0b67c6fdde3` |
-| `out/…/payload/payload.img`（v50） | 167,772,160 B | `03d9428fa868139c7af4a37a23d10d03019d01fca4eebaf751403aa7ea9693c8` |
-| `build/dagu-plugin/dagu-gpu-audio-lockdown-addon.bin`（v49/v50 同 SHA） | 9,683,200 B | `2764e6cc76bdaa91dd02e428c9ca62fc3dd574cd4a868d2514bcd7d23b291d22` |
-| `../UniXNU/build/adreno-metal-plugin/owner-trust.bundle`（v50，双 CDHash） | 62,252 B | `f48e80040b34817ebf8e15fa5362cce06e7f5168d3f627f5d432c7458bf22de1` |
-| addon 内 `lockdown/lockdownd`（补丁件） | 1,823,680 B | CDHash `09ef339b9318174cebe36acfb7afe8ab03e761cc`（page 4096，TC `constraintCategory=7`） |
-| Audio HAL `DaguAudio.driver` | — | CDHash `0f0d74cf204ab23707bb289681111ef372f767c3`（page 4096，v50 已进 owner TC） |
-| `gen/img/boot-v49-usb-cc7-20261209.img`（上一版：L1 首通） | 169,926,656 B | `44499b955d8f80e7dbfe6981891f2c7958f845bdb313f1dad06312ed6ed02e0f` |
+## 4. 自研脚本与工具入口
 
-- **v50 vs v49**：v50 唯一的代码变量是 `package/UsbDagu/` 的 TCP `seq`/`ack` 16→32 位（mux v2 帧头 `txSeq`/`rxSeq` 不变），故 `kernel.macho` 变化而 addon 不变；构建补齐了 Audio HAL CDHash，owner trust bundle 从 `62,228 B`（`02e62b26…`，v49）变为 `62,252 B`（多 24 B，即一条 TC 条目）。
-- v49 与 v48 的关系（历史）：v49 是**单变量实验**——`kernel.macho` 与 addon 逐字节未变，整包只差 TC 条目 `constraintCategory` 的 1 个字节。
-- `gen/`、`build/`、`out/` 均在 `.gitignore` 内，仅存本机。
-- 归档信息以 [`modules/usb/status.md`](modules/usb/status.md) §5 为唯一事实源；重建方式见其 §7.1。
+详细清单见 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md) 与 [`tools/README.md`](tools/README.md)：
 
-## 4. 自研工具（`UniXNU-dagu/scripts/`）
+- **设备仓 `scripts/`**：根 2 个（`build-arm-driver.py`、`check-device.sh`）+ `scripts/dagu/` 16 个（GNU Make 核心 + `macho_gate.py` + 4 个特异内核脚本 + 固件/单容器镜像/SysHook 编排/门禁）+ `scripts/dagu/userland/` 7 个手工用户态/GPU 脚本 + `scripts/dagu/tests/test_single_apfs_builder.py`。
+- **`_work/tools/`**：`build/`（6 个现役构建封装）、`forensics/`（`dagu-trace.py`、`dagu-cdc.py`、`abi-scripts/`、`bootlog-tools/`、`data-store/`、`fdt_inventory.py`）、`dual_sys/`、`monitor/`、`web-diag/`。
 
-位置与用途见 [`tools/README.md`](tools/README.md) 与 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md)。要点：
+## 5. 主机工具链与桌面伴侣工具
 
-- **设备仓共 15 个脚本**：`scripts/` 根 3 个（`build-arm-driver.py`、`build-owner-systemos-policy.py`、`package.sh`）+ `scripts/dagu/` 12 个（`dagu-{ufs-native,common,gpu-kernel,gpu-a650-gmu,gpu-accelerator,gpu-metal-bridge-variant,gpu-metal-plugin-variant,power-platform,gop-display}.py`、`build-dagu-owner-trust.py`、`prepare-dagu-firmware.py`、`seed-data-dagu-prefs.py`）—— **删/改名会让 `board.toml`/`configs` 悬空**。
-- 构建封装与门禁：`_work/tools/build/`（`build-all.sh`、`build-boot.sh`、`build-userdata.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`verify-boot-artifacts.py`、`inject-menu-ui.py`、`make-sparse.py`）。
-- 取证：`_work/tools/forensics/`（`abi-scripts/`、`bootlog-tools/`、`data-store/`（`dump-data-store.py`、`rebuild-data-image.py`，现役）、`fdt_inventory.py`；`tests/` 与 `bootlog-tools/hosted/` 已于 2026-12-06 删除）。
-- 双系统：`_work/tools/dual_sys/`。
-- 2026-11-30 已删除：`dagu_build.py`、`parse_fdt.py`、`audit-storage-interface.py`、`pull-bootlog.ps1`（理由见 catalog §5）。
-## 5. 主机工具链（2026-12-09 起：原生 usbmux）
+### 5.1 原生 `usbmux` / `pymobiledevice3`
 
-- `pymobiledevice3` **11.71.0**（Python **3.12.10**）装在 `/Users/lihaisong/Desktop/work/unixnu/tools/pmd3-venv`，**仓外、无版本控制**：
-
+- `pymobiledevice3` **11.71.0**（Python **3.12.10**）装在 `/Users/lihaisong/Desktop/work/unixnu/tools/pmd3-venv`（仓外）：
   ```sh
   python3 -m venv pmd3-venv && pmd3-venv/bin/pip install -i https://pypi.tuna.tsinghua.edu.cn/simple pymobiledevice3
   ```
+- **两处本地补丁**（当设备 `WiFiAddress` 返回 NULL 时防 `plistlib` 拒绝 `None`）：
+  - `service_connection.py` `build_plist()`：序列化前递归剔除 `None`；
+  - `lockdown.py` `save_pair_record()`：过滤 `None` 后 `plistlib.dumps`。
+- **不可用**：`idevice*`（libimobiledevice 2.1.1 与 Apple usbmuxd `PairRecordPath` 协议不匹配）。验收与用法见 [`modules/usb/status.md`](modules/usb/status.md)。
 
-- **两处本地补丁必须重打**（根因：设备 `WiFiAddress` 返回 NULL，`plistlib` 拒绝序列化 `None`）：
+### 5.2 桌面辅助工具 `DoWork.app`（`~/tools/lhs-tools/`，仓外）
 
-  | 文件 | 位置 | 改法 |
-  |---|---|---|
-  | `lib/python3.12/site-packages/pymobiledevice3/service_connection.py` | `build_plist()`，当前 `:66-78` | 序列化前递归剔除 `None`（`_strip_none()`，丢弃的键打到 stderr） |
-  | 同目录 `lockdown.py` | `save_pair_record()`，当前 `:1183-1184` | `_clean = {k: v for k, v in self.pair_record.items() if v is not None}` 后 `plistlib.dumps(_clean)` |
+- `gui/do_work_v3.py` + `gui/sidecar_menus.json`：侧边栏快捷操作面板（含 `web-diag` 菜单组）。自测须带 `SIDECAR_MENUS=/tmp/...` 避免污染实配置。
+- `usb/safari-bookmark.py`（`com.apple.mobilesync` 写入平板 Safari 书签）、`usb/ipad-wifi.py`（`com.apple.mobile.MCInstall` 下发 Wi-Fi 描述文件，凭据存 `~/.dagu-wifi.json` `0600`）、`usb/web-diag.sh`（一键拉起 `web-diag` 通道）。
 
-- 设备端给出合成 `WiFiAddress` 后两处补丁可删：`pip install --force-reinstall pymobiledevice3` 复原。
-- **不可用**：`idevice*`（libimobiledevice）——Apple usbmuxd 的 `SavePairRecord`/`ReadPairRecord` 要求 `PairRecordPath`，libusbmuxd 2.1.1 只发 `PairRecordID`/`PairRecordData`（主机侧协议不匹配，与设备无关）。
-- 验收与复现命令见 [`modules/usb/status.md`](modules/usb/status.md) §7。
+### 5.3 逆向与编译工具链
+
+- 编译：`CLANG_BIN=/opt/local/libexec/llvm-20/bin`（LLVM 20 `clang`/`lld`/`llvm-objdump`）、Xcode SDK、`openssl3`（`/opt/local/libexec/openssl3`）。
+- 逆向：`/usr/local/bin/{ipsw,jtool2,rizin,rz-bin,rz-asm,cstool,rea}`、`otool`、`nm`、`lldb`。
 
 ## 6. 官方资料
 
-- UniXNU 上游：https://github.com/UniXNU/UniXNU ；文档 https://unixnu.com ；GPU/显示进展在 `UniXNU/LLM-Docs`
-- 本项目：https://github.com/lihaisong1/UniXNU-dagu ；https://github.com/lihaisong1/UniXNU-uefi-dagu
-- 官方 dagu 记录页（**别人的骨架，非本项目**）：`UniXNU/docs/devices/dagu.md`（`wayyoungboy/UniXNU-dagu`，状态 planned、未启动）——可对照取值，但进度以本项目为准。
+- UniXNU 上游：<https://github.com/UniXNU/UniXNU> ｜ 文档 <https://unixnu.com> ｜ 参考文档镜像在 `_work/third-party/LLM-Docs/`
+- 本项目：<https://github.com/lihaisong1/UniXNU-dagu> ｜ <https://github.com/lihaisong1/UniXNU-uefi-dagu> ｜ <https://github.com/lihaisong1/UniXNU-dagu-docs>
+- 官方仓库 `UniXNU/docs/devices/dagu.md` 为其他作者未启动骨架，进度以本项目为准。

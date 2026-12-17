@@ -1,10 +1,10 @@
 # Wi-Fi Phase B 设计：stream `0x1c01` 私有 stage-1 bank · BAR0 · MSI · MHI 首读
 
 > 状态：设计（未上机）。Phase A 已能在 dagu 上把 PCIe0 训到 L0 并读回 `0x110117CB`
-> （`package/Wifi/DaguWifiPhaseA.cpp`，host 374 checks 全绿）。
+> （`package/drivers/Wifi/DaguWifiPhaseA.cpp`，host 374 checks 全绿）。
 > 本文只覆盖 Phase B 的第一步：**让 QCA6390 能安全地开始 DMA**——SMMU 流路由 + BAR0 + MSI + MHI 寄存器首读。
 > 固件下载（BHI SBL / BHIe AMSS）、MHI 通道上下文、QRTR 属 Phase C，不在本文。
-> 写入范围：`package/Wifi/`（代码）与本文（设计）；**不改** `board.toml` / `configs/dagu_defconfig` / 板级 glue。
+> 写入范围：`package/drivers/Wifi/`（代码）与本文（设计）；**不改** `board.toml` / `configs/dagu_defconfig` / 板级 glue。
 
 ---
 
@@ -33,7 +33,7 @@ Phase B 的唯一危险动作是"让 endpoint 成为 bus master"。整机 20 s �
 | F4 | SMMU 未匹配流 → abort → 总线堵死 → 整机重启，同型事故已在 GPU CP 上发生过 | — | `dagu/lesson`：`CP_SQE_CNTL=1` 首次取微码时 SMR 缺 GPU 流 → abort → 挂死 | ✅ |
 | F5 | apps-smmu 能力位（XBL 自打印：`idr0=4C017E57 idr1=6000004A idr2=00005111`，87 SMR / 74 CB） | 见 §2.2 解码 | `.cache/device-dump-20261201` 的 `xbl_a.img` 字符串 | ⚠️ 未在 apps-smmu 运行时读回（`_work/modules/gpu/evidence/reverse/2026-12-01-secure-images.md:11` 明确"很可能是 APPS"） |
 | F6 | 同板 GPU SMMU 运行时读回（对照样本，非 apps-smmu） | `SCR0=0x00260406 ID0=0x4c017e06 ID1=0x20000005 ID2=0x00005511` | 同上 `:44-48` | ✅（GPU 窗口 `0x3da0000`） |
-| F7 | stage-1 CB 可用编码（S1-only 同族实机跑通） | `CBAR=0x1f300`、`TTBCR2=0x38011`、`TTBCR=0x80802020`、`MAIR0=0xff44`、`SCTLR=0x1167`、叶子 `pa\|0xE03` | `package/Adreno650/smmu/A650Smmu.cpp:392-445`；`A650SmmuPageTable.h:30-80`；`dagu/fact`(tb371fc) | ✅ |
+| F7 | stage-1 CB 可用编码（S1-only 同族实机跑通） | `CBAR=0x1f300`、`TTBCR2=0x38011`、`TTBCR=0x80802020`、`MAIR0=0xff44`、`SCTLR=0x1167`、叶子 `pa\|0xE03` | `package/drivers/Adreno650/smmu/A650Smmu.cpp:392-445`；`A650SmmuPageTable.h:30-80`；`dagu/fact`(tb371fc) | ✅ |
 | F8 | MHI/BHI 偏移 | `REGLEN 0x00`、`MHIVER 0x08`、`MHICFG 0x10`、`CHDBOFF 0x18`、`ERDBOFF 0x20`、`BHIOFF 0x28`、`BHIEOFF 0x2C`、`MHICTRL 0x38`、`MHISTATUS 0x48`；BHI 块 `VER_MINOR 0x00 / VER_MAJOR 0x04 / IMGADDR 0x08 / EXECENV 0x28 / STATUS 0x2C / ERRCODE 0x30` | `refs/dagu/Xiaomi_Kernel_OpenSource/drivers/bus/mhi/core/mhi_internal.h:13-63,169-190` | ✅ |
 | F9 | QCA6390 `BHIEOFF = 0x224` | — | `J716fWcnProbe.cpp:1682`（"live BHIEOFF (0x224 on QCA6390)"） | ⚠️ 待 dagu 实测确认 |
 
@@ -255,7 +255,7 @@ poll CBn+0x7F4 bit0 == 0;       // TLBSTATUS.SACTIVE
 - **不映射**：BAR0、PCIe CFG、DBI、PARF（那些是 CPU→设备方向，不经过 SMMU 的 stage-1 输入口），
   以及任何 DDR 其它区域。越界即 context fault，`FSR/FAR` 可读、`CBFRSYNRA` 给出 SID `0x1c01`
   （`arm-smmu-regs.h:146-148`）。
-- 复用 `package/Adreno650/smmu/A650SmmuPageTable.{h,cpp}` 的叶子/表构造（同板已验证），
+- 复用 `package/drivers/Adreno650/smmu/A650SmmuPageTable.{h,cpp}` 的叶子/表构造（同板已验证），
   新增一个 "identity map this PA range（带 T0SZ）" 的入口，而不是另写一套页表代码。
 
 ### 4.6 流路由（SMR / S2CR）
@@ -466,11 +466,11 @@ Phase B 的处理：halt `anoc_1_pcie_tbu@151a1000`（`TBU+0x0 bit16`，ack `TBU
 
 | 东西 | 落点 | 说明 |
 |---|---|---|
-| Phase B 常量（SMMU 窗口/偏移、CB 值、SID、BAR0、MSI cap、MHI 偏移） | `package/Wifi/DaguWifiBoard.h` | 与现有 Phase A 常量同风格；`SMMU` 与 `MHI` 分两节 |
-| 决策层（bank 选取、SMR/S2CR 编码、MHI 首读判定） | `package/Wifi/DaguWifiCore.h` | 纯函数，无 MMIO，host 可测 |
-| 序列层 | `package/Wifi/DaguWifiPhaseB.cpp`（新 TU）+ hal 扩 `map/read/write` 之外的 `cleanInv` | `DaguWifiHal` 现有 6 个函数指针不够，需加 `flush` |
+| Phase B 常量（SMMU 窗口/偏移、CB 值、SID、BAR0、MSI cap、MHI 偏移） | `package/drivers/Wifi/DaguWifiBoard.h` | 与现有 Phase A 常量同风格；`SMMU` 与 `MHI` 分两节 |
+| 决策层（bank 选取、SMR/S2CR 编码、MHI 首读判定） | `package/drivers/Wifi/DaguWifiCore.h` | 纯函数，无 MMIO，host 可测 |
+| 序列层 | `package/drivers/Wifi/DaguWifiPhaseB.cpp`（新 TU）+ hal 扩 `map/read/write` 之外的 `cleanInv` | `DaguWifiHal` 现有 6 个函数指针不够，需加 `flush` |
 | 构建 | `scripts/dagu/dagu-wifi.py`（已建，`build/dagu-wifi/libDaguWifi.a`）→ `SOURCES` 加 `DaguWifiPhaseB.cpp` | 现有门禁：`__mod_init_func`=0、无 `__GLOBAL__sub_I_*`、三个入口符号为 `T`、不 import `_kprintf/_IOLog` |
-| host 测试 | `package/Wifi/tests/wifi_host_tests.cpp` | 加：bank 选取（全零/被引用/越界）、SMR/S2CR 编码、MHI 首读判据表（含 `0xFFFFFFFF` 全失败路径）、BAR0 sizing 的 64/32 位分支、回滚顺序 |
+| host 测试 | `package/drivers/Wifi/tests/wifi_host_tests.cpp` | 加：bank 选取（全零/被引用/越界）、SMR/S2CR 编码、MHI 首读判据表（含 `0xFFFFFFFF` 全失败路径）、BAR0 sizing 的 64/32 位分支、回滚顺序 |
 | 板上首验 | `dagu-wifi=1` + `wifi.probe` → `wifi.b` | 一次只加一个门：先 B-1（SCTLR.M=0 直通）确认 MHI 首读值，再切 B-2（恒等表） |
 
 Phase B 的"成功"定义要写死成可判定的：**`wifi.b` 打印出 `REGLEN/BHI_VER/EXECENV=0(PBL)/SMR/S2CR 读回/BDF→SID 读回` 六项，
@@ -500,7 +500,7 @@ Phase B 的"成功"定义要写死成可判定的：**`wifi.b` 打印出 `REGLEN
 - 厂商内核：`refs/dagu/Xiaomi_Kernel_OpenSource/drivers/iommu/arm-smmu-regs.h:27-160`；
   `drivers/bus/mhi/core/mhi_internal.h:13-63,169-190`；
   `drivers/pci/controller/pci-msm.c:75,4148-4153,4853-4915`；`drivers/pci/controller/pci-msm-msi.c:196-201,359-361`
-- 本仓既有：`package/Wifi/DaguWifiBoard.h`、`package/Wifi/DaguWifiPhaseA.{h,cpp}`、`package/Wifi/DaguWifiCore.h`；
-  `package/Adreno650/smmu/A650Smmu.cpp:392-445`、`A650SmmuPageTable.h:30-80`；
+- 本仓既有：`package/drivers/Wifi/DaguWifiBoard.h`、`package/drivers/Wifi/DaguWifiPhaseA.{h,cpp}`、`package/drivers/Wifi/DaguWifiCore.h`；
+  `package/drivers/Adreno650/smmu/A650Smmu.cpp:392-445`、`A650SmmuPageTable.h:30-80`；
   `_work/modules/gpu/hardware/smmu-programming.md §2/§3.2/§6/§12`、`smmu-initcontext.md §VMID/CBAR/CBA2R`；
   `_work/modules/gpu/evidence/reverse/2026-12-01-secure-images.md:11,44-48`

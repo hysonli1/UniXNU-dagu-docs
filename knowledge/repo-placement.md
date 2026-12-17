@@ -1,41 +1,38 @@
-# 仓库落点与改动规范（从旧 AGENTS.md 抽离并更新到 2026-11-30 现状）
+# 仓库落点与改动规范
 
-> 回答「要改的东西放哪、什么不能改、怎么提交」。旧 `AGENTS.md` 的双主机/子模块口径已过时，这里以**当前 checkout** 为准。
-> 权威来源：本文件 + `../AGENTS.md`（精简版，只管铁律与入口）。
+> 更新：**2026-12-17**（同步 `package/{core,soc,drivers,_NO_USE}` 四层重组、Wave 2 单 47 GiB APFS、SysHook Phase 3 与 `DaguBoardInit` 统一早启）。
+> 回答「要改的东西放哪、什么不能改、怎么提交」。权威来源：本文件 + `../AGENTS.md`（精简入口）。
 
 ## 1. 仓库职责
 
 | 路径 | 职责 | 能改吗 |
 |---|---|---|
 | `UniXNU/`（官方） | 构建系统 `scripts/unixnu/`、组件目录 `components.toml`、OS profile、通用 UEFI 包、平台补丁 | ❌ **零修改**；需要改就提上游 PR，不在工作区落改动 |
-| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/`（Power / NativeUfs-dagu / A650 / 显示 glue）、`_work/`（唯一知识入口） | ✅ 主修改区 |
+| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/{core,soc,drivers,_NO_USE}`、`_work/`（唯一知识入口） | ✅ 主修改区 |
 | `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、固件 DTB、SEC 入口交接 | ✅ 可改 |
-| 仓库外 `inputs/` | IPSW、原厂 FDT、交叉工具链 | ⚠️ 只读；**本机目前不存在** |
-| 仓库外 `refs/` | 参考实现（sm8250-common、小米内核、其他机型移植） | ❌ 只读 |
-| `out/`、`dagu-measured/` | 构建产物 / 历史镜像 | 不入库、不手改；`out/.../tree/build/` 有**不可重建**的 owner 密钥 |
+| 仓库外 `refs/` | 参考实现（`sm8250-common`、小米内核、其他机型移植） | ❌ 只读 |
+| `out/`、`../../gen/` | 构建产物 / 归档镜像与密钥备份 | 不入库、不手改；`out/.../tree/build/verified-root-host/keys/` 含**不可重建** owner 密钥 |
 
-## 2. 落点速查（当前真实目录）
+## 2. 落点速查（2026-12-17 真实目录）
 
 | 要改的东西 | 落点 |
 |---|---|
 | 板级开关 / 组件 / archives / ADT / 存储几何 / 内核参数 | `board.toml`、`configs/dagu_defconfig` |
-| 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动，详见 `knowledge/build-chain-2026-11-30.md` 的教训汇总） |
-| XNU 板级补丁 | `patches/xnu/*.patch` + 登记进 `patches/xnu/series` |
-| 显示组件补丁 | `patches/dagu-display-*.patch`（由 `scripts/dagu/dagu-gop-display.py` 的 `BOARD_PATCHES` 应用，不走 series） |
-| 板级内核/驱动构建与门禁脚本 | `scripts/`（含 `check-device.sh` 离线全仓门禁与根 3 个入口）+ `scripts/dagu/`（GNU Make 核心 `dagu.mk`/`module.mk`/`dagu-cc.py`/`dagu-make.py` + 4 个特异内核脚本 + 用户态/打包脚本 + `check-modules.py`）+ `patches/scripts/dagu-ufs-archive-path.patch`；`dual_sys/` 已迁 `_work/tools/dual_sys/` |
-| **UFS 驱动（vendored）** | `package/NativeUfs/`（来源 `UniXNU/ShengUfs @ dc3a1d6`，`build.mk` + `dagu-ufs-native.py` → `libNativeUfs.a`） |
-| GPU（A650）驱动/诊断 | `package/Adreno650/`（5 块分层目录 + `build.mk` → 单 `libDaguAdreno650.a`；架构见 `package/Adreno650/ARCHITECTURE.md`）；进度见 `package/Adreno650/PLAN.md`，硬件事实/取证在 `_work/modules/gpu/` |
-| **Layer 0 通用底座**（`libDaguCommon.a`） | `package/Common/`（`types.h`、`mmio/`、`DebugUtil/`+`DaguCmdRegistry`、`hwmonitor/` v3、`bootlog/`、`fs/`、`init/DaguInitTable`、`gate/macho_gate.py`） |
-| **Layer 1 SM8250 SoC 底座**（`libDaguQcom.a`） | `package/_Qcom/`（`rpmh/`、`spmi/`、`clk/`、`pinctrl/`、`geni/`、`scm/`、`ipc/`、`smmu/`，单一硬件主权） |
-| **Layer 1.5 系统 Hook**（`libDaguSysHook.a`） | `package/_SysHook/`（内核声明式挂载/白名单驱动 + `hooks/<os-profile>/` TOML 清单，由 `scripts/dagu/compose-hooks.py` 单趟编排） |
-| **Layer 2 板级真源与编排**（`libDaguBoard.a`） | `package/Board/`（`dagu/` 5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit.{h,cpp}` + `DaguBoardCmds.{h,cpp}`） |
-| **Layer 3 外设与媒体驱动（1 目录 = 1 `.a`）** | `package/Display/`、`Backlight/`、`Touch/`、`Buttons/`、`KeyStore/`、`Performance/`（`epss/`）、`Power/`（`platform/battery/charging/rtc`）、`Sensors/`（`qcom/dagu/simulated/hub`）、`Audio/`（含用户态 `hal/`）、`Video/`（`core/hfi/codec/services`）、`Bluetooth/`、`Wifi/`、`UsbDagu/`（各目录配 `build.mk`） |
-| 显示 glue（纯显示呈现） | `package/Display/DaguDisplayGlue.cpp`、`scripts/dagu/dagu-gop-display.py`（12 路非显示启动钩子已迁 `DaguBoardInit`；`Backlight`/`Touch`/`KeyStore` 已拆出独立归档） |
-| 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`（`DaguLogDxe` 与 `Include/DaguLogBuffer.h`，2026-12-06 从 `package/DaguPkg/` 迁入）、`package/Common/bootlog/BootLog.cpp`（`DaguDebugLib` 已于 2026-12-05 删除） |
-| 双系统分区工具 | `_work/tools/dual_sys/` |
-| 固件平台代码 | `uefi-dagu/Platforms/Xiaomi/daguPkg/` |
-| 知识/状态 | `_work/knowledge/`（现行）、`_work/modules/env/`（环境状态）、`_work/modules/gpu/`（GPU 硬件事实与取证）、`_work/tools/`（工具） |
-| 工作记录/状态 | `_work/`（独立 git；状态唯一来源） |
+| 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动） |
+| XNU 板级补丁 | `patches/xnu/*.patch`（USB 控制台在 `patches/xnu/usb-console/`）+ 登记进 `patches/xnu/series`（全仓补丁清单见 `patches/README.md`） |
+| 显示组件 / Metal 前端补丁 | `patches/dagu-display-*.patch`（`scripts/dagu/dagu-gop-display.py` 应用）、`patches/dagu-gpu-metal-*.patch`（`scripts/dagu/userland/dagu-gpu-metal-{plugin,bridge}-variant.py` 应用） |
+| 脚本补丁 | `patches/scripts/dagu-ufs-archive-path.patch`（`dagu.mk` → `dagu-cc.py apply-patches` 幂等应用） |
+| 构建、编排与门禁脚本 | `scripts/`（`build-arm-driver.py`、`check-device.sh`）+ `scripts/dagu/`（GNU Make 核心 `dagu.mk`/`module.mk`/`dagu-cc.py`/`dagu-make.py`/`macho_gate.py` + 4 个特异内核脚本 + `build-single-apfs-image.py` + `compose-hooks.py` + `check-modules.py`）+ `scripts/dagu/userland/`（7 个手工用户态/GPU 脚本） |
+| **Core 通用底座**（`libCommon.a`） | `package/core/Common/`（`types.h`、`mmio/`、`debug/`+`DaguCmdRegistry`、`hwmonitor/` v3、`bootlog/`、`fs/`、`init/DaguInitTable`） |
+| **Core 板级真源与编排**（`libBoard.a`） | `package/core/Board/`（5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit` L0–L6 含 `dagu_board_init_run_bsd()` + `DaguBoardCmds`） |
+| **Core 系统 Hook**（`libSysHook.a`） | `package/core/SysHook/`（内核声明式挂载/白名单驱动 + `hooks/<os-profile>/*.toml`，由 `scripts/dagu/compose-hooks.py` 单趟编排） |
+| **SoC SM8250 单一主权层**（`libQcom.a`） | `package/soc/Qcom/`（`rpmh/`、`spmi/`、`clk/`、`pinctrl/`、`geni/`、`scm/`、`ipc/`、`smmu/`） |
+| **Drivers 存储（UFS / 单 APFS）** | `package/drivers/UfsDisk/`（`build.mk` + `scripts/dagu/dagu-ufs-disk.py` → `libUfsDisk.a`；架构见 `package/drivers/UfsDisk/ARCHITECTURE.md`；旧三容器 `NativeUfs` 归档于 `package/_NO_USE/`） |
+| **Drivers GPU（Adreno 650）** | `package/drivers/Adreno650/`（5 块分层目录 + `build.mk` → 单 `libAdreno650.a`；权威在 `package/drivers/Adreno650/{ARCHITECTURE,PLAN}.md`，硬件事实/取证在 `_work/modules/gpu/`） |
+| **Drivers 其余外设与媒体（严格 1 模块 = 1 `.a`）** | `package/drivers/{Audio(kernel/+userland/),Backlight,Bluetooth,Buttons,Display,KeyStore,Performance(epss/),Power(platform/battery/charging/rtc),Sensors(qcom/dagu/simulated/hub),Touch,Usb(libUsb.a),Video(core/hfi/codec/services),Wifi}/` |
+| 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`、`package/core/Common/bootlog/BootLog.cpp` |
+| 封装 / 取证 / 双系统 / 监控 / Web 诊断 | `_work/tools/{build,forensics,dual_sys,monitor,web-diag}/` |
+| 知识 / 状态 / 决策 | `_work/`（独立 git 仓；状态唯一来源） |
 
 ## 3. 同名覆盖（技术债，需登记）
 
@@ -50,11 +47,10 @@
 - 把设备专属文件放进 `UniXNU/`。
 - 提交 IPSW、kernelcache、磁盘镜像、trust cache、厂商固件等专有二进制（清单进 `proprietary-files.txt`）。
 - 手改 `out/` 或 `tree/` 让构建「过」。
-- 在 `inputs/` 内增删改。
+- 修改受 SHA-256 钉死的 ABI 头文件（如 `package/drivers/Bluetooth/userland/qbt_ios17_layout.h`）。
 
 ## 5. 提交与文档
 
 - 提交前缀：`feat(<area>)` / `fix(<area>)` / `build(<area>)` / `docs` / `chore`；一个提交一件事；通用修复与板级改动**不许混提**。
-- 提交前：`git -C ../UniXNU status` 干净；`git status` 只含本次文件；`git diff --cached --stat` 无意外大件。
-- 文档描述**现状**，与代码同提交或紧随其后；改了落点/路径，同一次提交里更新引用（历史教训：脚本搬家后多处文档路径悬空）。
-- 重构/清理后跑一次引用检查（见 `../work-rules.md` §9 收工门），确保没有指向已删除/已归档文件的链接。
+- 提交前：`git -C ../UniXNU status` 干净；`git status` 只含本次文件；`git diff --cached --stat` 无意外大件；`bash scripts/check-device.sh` 全绿（纯文档改动注明跳过构建）。
+- 文档描述**现状**，与代码同提交或紧随其后；改了落点/路径，同一次提交里更新引用并跑全仓死路径检查。

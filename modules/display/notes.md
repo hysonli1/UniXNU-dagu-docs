@@ -1,6 +1,6 @@
 # display notes（证据与方法）
 
-更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控、90°/270° 横屏真实拒因、M4-A2 `v52` 的 DPU 零拷贝直扫；§2.5 勘正 **面板原生刷新率 = 120 Hz**，并新增 §2.5.1 的 `v55b` 实机 `INTF1` 铁证——旧文「原生 60 Hz」与「需重算 DPU VFP 时序」均作废）
+更新：2026-12-10（补 M4-A1 `v51` 的 `vsync=60` 门控、90°/270° 横屏真实拒因、M4-A2 `v52` 的 DPU 零拷贝直扫；§2.5 勘正 **面板原生刷新率 = 120 Hz**，并新增 §2.5.1 的 `v55b` 实机 `INTF1` 铁证——旧文「原生 60 Hz」与「需重算 DPU VFP 时序」均作废）；**2026-12-17 路径同步**：本文代码路径已按四层 `package/{core,soc,drivers}` 布局更新（`package/drivers/Display/`、`package/drivers/Adreno650/services/`、`package/drivers/UfsDisk/compat/`），旧 `package/NativeUfs-dagu/` 归档 `package/_NO_USE/NativeUfs/`——文中带 `:NNN` 的行号为迁移前旧文件的行号，按符号名在新文件中检索
 
 本文件只放**可复核的证据、命令和逆向结论**；状态摘要见 `status.md`。
 
@@ -67,7 +67,7 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 - `scripts/dagu/dagu-gop-display.py` 现对两个符号做 **6/6 字节校验**后真实绑定：
   - `_native_legacy_vsync_notify` = `0xfffffff005796720`
   - `_native_legacy_set_refresh_properties` = `0xfffffff00579ebb8`
-- 同时移除 `package/Display/DaguDisplayGlue.cpp` 里的空壳桩，并解除 `validateSwap`（槽 296）拒绝与 `surface_fallback` 的 6 次日志盲区。
+- 同时移除 `package/drivers/Display/DaguDisplayGlue.cpp` 里的空壳桩，并解除 `validateSwap`（槽 296）拒绝与 `surface_fallback` 的 6 次日志盲区。
 - 判据：`validateSwap` 不再返回拒绝；`vsync notify` 有真实回调计数；`surface_fallback` 日志不再是 6 条后静默。
 - **已解（2026-12-10，`v51`）**：90°/270° 横屏与槽 178/347/296 无关——内核一直零报错，真因在用户态 `AdrenoMetal` 的 rotation 拒绝，见 §2.3。
 - **零拷贝直扫（`v52`）后**：`swap_submit`（178）/`validateSwap`（296）仍只做校验与入队，实际取帧改由 DPU 直扫；判据与拓扑见 §2.4。
@@ -108,14 +108,14 @@ IOReturn fcn_578b390(this, arg2, uint32_t *out)
 
 目标：把每帧 16 MiB 的全屏 CPU 拷贝（`copy → transfer → retire`）换成 DPU 直接取合成器的 IOSurface——显示侧 stage 1 窗口把合成器缓冲映射给 DPU，`dpu-scanout=2` 打开。四处实证：
 
-1. **先要 stage 1 有窗口**：dagu 冷启动时 `apps_smmu` 是 `sCR0.USFCFG=0` 全局 bypass。实机回读发现 **ABL 原生已为 DPU 的 stream ID `0x0820` 预建带掩码 `0x402`（覆盖 `0x820/0x822/0xc20/0xc22`）的 SMR，挂在 `apps_smmu` bank 4**；旧 `usb.smmu` 只做无掩码精确匹配，所以长期"看不到"它（这也解释了以前为什么每次都得动态建流）。`NativeUfs` 改为掩码匹配后**一次命中 bank 4**，`dpuEnable()` 接管、零 fault 开启 Stage-1；`planDpuSmmu()`（`SmmuTakeover.h`，纯逻辑、可宿主机单测）与 `dpuAttachFresh()` 保留为**没有可接管 SMR 时的冷启动兜底**——表与 bank 先建、SMR 最后挂，首次 fault 先撤 SMR（DPU 立即回全局 bypass、不黑屏）再拆 bank。
+1. **先要 stage 1 有窗口**：dagu 冷启动时 `apps_smmu` 是 `sCR0.USFCFG=0` 全局 bypass。实机回读发现 **ABL 原生已为 DPU 的 stream ID `0x0820` 预建带掩码 `0x402`（覆盖 `0x820/0x822/0xc20/0xc22`）的 SMR，挂在 `apps_smmu` bank 4**；旧 `usb.smmu` 只做无掩码精确匹配，所以长期"看不到"它（这也解释了以前为什么每次都得动态建流）。旧 `NativeUfs`（现已归档到 `package/_NO_USE/NativeUfs/`）改为掩码匹配后**一次命中 bank 4**，`dpuEnable()` 接管、零 fault 开启 Stage-1；`planDpuSmmu()`（`SmmuTakeover.h`，纯逻辑、可宿主机单测）与 `dpuAttachFresh()` 保留为**没有可接管 SMR 时的冷启动兜底**——表与 bank 先建、SMR 最后挂，首次 fault 先撤 SMR（DPU 立即回全局 bypass、不黑屏）再拆 bank。**2026-12-17 起**该职责由 `package/drivers/UfsDisk/compat/UfsDpuScanoutBridge.cpp` 承接（导出 `native_ufs_dpu_{map,state,live,smmu,check}`），`SmmuTakeover.h` 随旧驱动归档。
 2. **硬件拓扑一行回读**（`startDirect()` 映射 `mdp` 后一次性只读 VIG0/VIG1 与 CTL0）：
    ```text
    DAGU-DPU: ready state=0x80000004 vig0=(sz=a000320 xy=0 addr=9c000000 str=1900) vig1=(sz=a000320 xy=320 addr=9c000000 str=1900) ctl=(l0=1000005 l1=1000028 fl=0)
    ```
    `sz=a000320` 解出 `800×2560`；两路共享平面基址 `0x9c000000`，右半屏 `VIG1.SRC_XY.x = 0x320 (800)`、`stride = 0x1900 (6400 B)`、`CTL0_FLUSH = 0x1018`（hardware clears to 0，读回 `fl=0`）。**dagu 的 DPU 是 9.2 布局**，不是参考板的 `0x15018`/`0xb8000000`/`0x2fa0`：`patches/dagu-display-scanout-kona.patch` 因此改 `kCtlFlush 0x15018 → 0x1018`、`kBootIova 0xb8000000 → 0x9c000000`、`kBootStride 0x2fa0 → 0x1900`，并在 `mode>=2` 但 `native_ufs_dpu_state` 未置 bit31 时打 `DAGU-DPU: startDirect skipped state=0x%x` 说明没走直扫的原因。
-3. **每帧 5 s 死锁的真因**：显示侧 `gpuWrote()` 轮询 fence provider，`ADRENO_STUBS_SOURCE` 的弱桩原本一律 `return false` ⇒ 每 200 µs 轮询到 5 s swap 超时（表现为"掉帧/黑屏"，不是缺 GPU）。改由 `package/Adreno650/service/A650Publish.cpp` 导出真实 `native_adreno_fences` / `native_adreno_fences_detail` / `native_adreno_surface_fence` 强符号（读 `gFenceSeq`，不加锁不阻塞）覆盖；弱桩本身也改成"返回 true + 全 0"，单独编内核时不至于死锁。
-4. **截屏与 console 释放时机**：零拷贝后 DPU 不再读 boot framebuffer，`screen.snapshot` / `screen.start` 先调 `native_legacy_direct_snapshot()`（弱导入）把在屏 surface 拷回 framebuffer 再取像素；`dagu_video_console_active` 不能在首帧就清（零拷贝跳过了 CPU 拷贝回调，`log.screen` 会一直为 1 污染截屏），改到首次 `accepted` swap 里清（`package/Display/DaguDisplayGlue.cpp`）。实测 `log.screen 0` 后截图像素完全锐利无撕裂（`_work/tmp/m4-v52-verify/shot-v52-logscreen0.png`）。
+3. **每帧 5 s 死锁的真因**：显示侧 `gpuWrote()` 轮询 fence provider，`ADRENO_STUBS_SOURCE` 的弱桩原本一律 `return false` ⇒ 每 200 µs 轮询到 5 s swap 超时（表现为"掉帧/黑屏"，不是缺 GPU）。改由 `package/drivers/Adreno650/services/A650Publish.cpp` 导出真实 `native_adreno_fences` / `native_adreno_fences_detail` / `native_adreno_surface_fence` 强符号（读 `gFenceSeq`，不加锁不阻塞）覆盖；弱桩本身也改成"返回 true + 全 0"，单独编内核时不至于死锁。
+4. **截屏与 console 释放时机**：零拷贝后 DPU 不再读 boot framebuffer，`screen.snapshot` / `screen.start` 先调 `native_legacy_direct_snapshot()`（弱导入）把在屏 surface 拷回 framebuffer 再取像素；`dagu_video_console_active` 不能在首帧就清（零拷贝跳过了 CPU 拷贝回调，`log.screen` 会一直为 1 污染截屏），改到首次 `accepted` swap 里清（`package/drivers/Display/DaguDisplayGlue.cpp`）。实测 `log.screen 0` 后截图像素完全锐利无撕裂（`_work/tmp/m4-v52-verify/shot-v52-logscreen0.png`）。
 
 判据：`stats` 末行 `[usb] DPU: dpu_state=0x80000004 disp_dir=<n>`——`dpu_state` bit31 为 1 且低 3 位是 bank 号（`0xdead000n` 表示第 n 步拒绝）；`disp_dir`（`native_legacy_formats[5]`，display 自己管子实际取帧数）与 `disp_ret` 同步 1:1 增长即证明在屏画面来自 DPU 直扫。实测 `disp_cp=0`、`disp_dir 88→162→210`、`backboardd` 空闲 CPU **`1.46%`**（5 s 仅 73 ms）。归档：`gen/img/boot-v52-dpu-scanout-20261210.img`（`169,926,656 B`，SHA-256 `8cec362bba31df060ef3c6544d93a3858cf334da935f090650fa8d5d59359cd6`）；设备仓本地提交 `5463893`。
 
@@ -164,7 +164,7 @@ M4-A3（`v55b`）以 `"vsync=120"`（配 `vsync-fixed=1`、`dpu-scanout=2`、`da
 
 ⇒ **结论**：`vsync=120` 只需把内核侧的刷新率/刷新属性对齐到 120 Hz（`board.toml` 一个开关），**DPU 的 VFP/porch 时序常量不需要重算或修改**；`INTF1`/`INTF2` 回读是纯取证手段。运行态同时满足 `disp_hz=120`、`disp_cp=0`、`dpu_state=0x80000004`、`disp_dir == disp_ret`（`9 → 10 → 14 → 17 → 23`）与 `log.screen=0`（自动释放，截屏无叠字）；120 Hz 空闲开销（12.3 s 窗口）仅 `backboardd +384 ms`（~3.1% 单核）/ `SpringBoard +453 ms`（~3.7% 单核），电池 `24.0°C / 558 mA`。全机回归全绿（EPSS `1517/1766/1978 MHz`、GPU `670 MHz` fence `1261`、sensor `0xf`、audio `amp 0xf`、usbmux `DAGUDBG01`）。
 
-归档：镜像 `gen/img/boot-v55b-display-120hz-datawait-20261210.img`（`169,926,656 B`，SHA-256 `7dfe3247e48930e0a5698be5677b6a553cb2486da3b2909f091ad57d3907b180`）；设备仓本地提交 `8bf2a57`（显示，`board.toml` + 补丁 + `patches/README.md`）与 `46a81ef`（同版 Data 卷 10 s 退避 `patches/xnu/dagu-data-mount-wait.patch`）。
+归档：镜像 `gen/img/boot-v55b-display-120hz-datawait-20261210.img`（`169,926,656 B`，SHA-256 `7dfe3247e48930e0a5698be5677b6a553cb2486da3b2909f091ad57d3907b180`）；设备仓本地提交 `8bf2a57`（显示，`board.toml` + 补丁 + `patches/README.md`）与 `46a81ef`（同版 Data 卷 10 s 退避 `patches/xnu/dagu-data-mount-wait.patch`；该补丁已于 2026-12-17 退役删除，Data 卷等待并入 `DaguBoardInit::dagu_board_init_run_bsd()` 的早启序列，见 `patches/xnu/dagu-board-bsd-init.patch`）。
 
 ## 3. 实验时间线（2026-11-30 显示相关）
 

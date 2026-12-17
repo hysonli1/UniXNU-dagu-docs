@@ -1,6 +1,6 @@
 # `dagu` 音频子系统（扬声器 + 麦克风）设计底账
 
-> 状态：**M2 全部完成 —— Phase A / B / C / D / E 全部真机验收通过（2026-12-08，`v13`→`v14b`→`v15d`→`v16c`→`v18d`/`v18e`），M2 收口**——`v15d` 四扬声器 440/554/659/880 Hz 逐颗发声（`BR/BL/TL/TR` 四角声道全部确认）；`v16c` **CoreAudio HAL 系统出声 DONE & LIVE-VERIFIED**（`hal mount stage=5 status=0`、`host_clock 19200000 Hz`、`audio.ping 5 ms`，Settings → Sound 与音量键/控制中心滑块全部平滑）；**Phase E 麦克风录音与真全双工亦已真机验收通过**（2026-12-08，`v18d`/`v18e`，见 §2.3）：硬件结论已从「Bolero LPI DMIC」订正为「4× WCD938x 模拟麦经 `swr2` 进 Bolero TX Macro」，CoreAudio HAL 输入通路与真全双工同窗验证通过（`audio.cap 0 2000` → `gained_peak=932`；与 `audio.tone` 并发 `periods=347(+148) gained_peak=428`）。**S0 实证事实冻结在 [`s0-facts.md`](s0-facts.md)**（含两处 S0 订正：`NON-HLOS.bin` 实为 FAT16、TDM 必须发 `CLOCK_SET`；另有 Phase E 对 §3.4 DMIC 结论的订正）；Phase A/B/C 实测值见 §2.1、Phase D 见 §2.2、Phase E 见 §2.3；代码进度看仓库根 `package/Audio/`（本文件不跟踪代码，避免双写）。
+> 状态：**M2 全部完成 —— Phase A / B / C / D / E 全部真机验收通过（2026-12-08，`v13`→`v14b`→`v15d`→`v16c`→`v18d`/`v18e`），M2 收口**——`v15d` 四扬声器 440/554/659/880 Hz 逐颗发声（`BR/BL/TL/TR` 四角声道全部确认）；`v16c` **CoreAudio HAL 系统出声 DONE & LIVE-VERIFIED**（`hal mount stage=5 status=0`、`host_clock 19200000 Hz`、`audio.ping 5 ms`，Settings → Sound 与音量键/控制中心滑块全部平滑）；**Phase E 麦克风录音与真全双工亦已真机验收通过**（2026-12-08，`v18d`/`v18e`，见 §2.3）：硬件结论已从「Bolero LPI DMIC」订正为「4× WCD938x 模拟麦经 `swr2` 进 Bolero TX Macro」，CoreAudio HAL 输入通路与真全双工同窗验证通过（`audio.cap 0 2000` → `gained_peak=932`；与 `audio.tone` 并发 `periods=347(+148) gained_peak=428`）。**S0 实证事实冻结在 [`s0-facts.md`](s0-facts.md)**（含两处 S0 订正：`NON-HLOS.bin` 实为 FAT16、TDM 必须发 `CLOCK_SET`；另有 Phase E 对 §3.4 DMIC 结论的订正）；Phase A/B/C 实测值见 §2.1、Phase D 见 §2.2、Phase E 见 §2.3；代码进度看仓库根 `package/drivers/Audio/`（`kernel/`、`userland/`、`dsp/`、`amp/`、`ipc/`、`board/`；原 `package/Audio/`）。**2026-12-17 路径同步**：模块已迁入四层 `package/{core,soc,drivers}` 布局；CoreAudio HAL 的用户态件在 `package/drivers/Audio/userland/`（`DaguAudioPlugIn.c` + `Info.plist`），构建/叠挂由 SysHook 声明式 Hook 编排（`package/core/SysHook/hooks/ipados-17.7.11-21H461/audio-hal.toml` + `scripts/dagu/userland/build-dagu-media-audio-hal.py`）。本文件不跟踪代码，避免双写。
 > 证据来源：真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`partition.xml` / `rawprogram4.xml` / `NON-HLOS.bin` / `super.img` 离线解析、同代参考机 `j716f`（SM8250 + iPadOS 17.7.11 21H461 实机四声道出声 + 全双工已验证）。※ 工作区 `refs/dagu/Xiaomi_Kernel_OpenSource/techpack/` **不含 `audio`**（只有 `camera`/`display`/`video`）⇒ 音频 ASOC 常量取自 `j716f` 项目与离线取证，**勿按该路径回查**。
 
 ---
@@ -17,7 +17,7 @@
 - **DSP 与 IPC 地址（与 `j716f` 逐字节一致）**：
   - ADSP `qcom,lpass@17300000`（PAS 1，`0x8bb00000 + 37 MiB`）
   - SMEM `0x80900000`、IPCC `0x408000`（SPI 229）、AOSS QMP `0xC300000`、TCSR mutex `0x1F40000` idx 3、SMMU SID `0x1801`
-  - 固件读取通道：`NativeUfs.cpp` 已预留 `native_ufs_part_find` / `native_ufs_part_read`（供读 `modem` 分区 ADSP 固件）。
+  - 固件读取通道：`package/drivers/UfsDisk/` 导出 `native_ufs_part_find` / `native_ufs_part_read`（供读 `modem` 分区 ADSP 固件；原 `NativeUfs-dagu/NativeUfs.cpp` 已归档到 `package/_NO_USE/NativeUfs/`，符号与语义不变）。
 
 ---
 
@@ -104,7 +104,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 新增驱动 | `package/Audio/dsp/DaguSwrWcd.{h,cpp}`：裸机 **QCOM SoundWire v1.5 主控** + WCD938x 驱动（`swr2 @ 0x03230000`，`HW_VERSION = 0x01050001`） |
+| 新增驱动 | `package/drivers/Audio/dsp/DaguSwrWcd.{h,cpp}`：裸机 **QCOM SoundWire v1.5 主控** + WCD938x 驱动（`swr2 @ 0x03230000`，`HW_VERSION = 0x01050001`） |
 | 复位脚 | WCD938x 复位 = **TLMM SOUTH GPIO 32**（`0x0F520000`） |
 | SWR 引脚 | LPI TX SWR 引脚 = **LPI GPIO 0/1/2** |
 | 访问前置条件 | 访问 `0x032x` / `0x033x` MMIO 前**必须**先发 Q6AFE **`LPASS_HW_VOTE`**（`MACRO=3`、`DCODEC=4`）+ **4 路 Bolero MCLK**（`0x30B/0x30C/0x30D/0x310`，均 **19.2 MHz**） |

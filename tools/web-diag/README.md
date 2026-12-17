@@ -6,6 +6,14 @@ iPadOS / Android 硬件测试台 · 零依赖（Python 3 标准库 + 原生 JS�
 （dagu iPadOS 的 `dagu-diagd`，或 Android 上可选的同协议采集脚本）。远端网页服务器只负责
 页面 / 视频流 / 测速 / 客户端日志落盘，**不打开任何串口**。
 
+> **2026-12-17 现状同步（D-036 / D-037）**：板内代理 `dagu-diagd` 源码在 **`package/core/Common/hwmonitor/diagd/`**
+> （`diagd_core.c` + `dagu_diagd.mm`），手工编译/签名脚本已下沉 **`scripts/dagu/userland/dagu-diag-userland.py`**
+> （产物 `build/dagu-diag/dagu-diagd`）；安装路径与 launchd 作业由
+> **`package/core/SysHook/hooks/ipados-17.7.11-21H461/diagd.toml`** 声明，经 `scripts/dagu/compose-hooks.py` 单趟编排
+> （SysHook Phase 3 瘦身完成，本工具不再自带 `addon.bin` / `launchd` 合并逻辑）。
+> 内核侧观测走 `package/core/Common/hwmonitor/`（HWMonitor v3 SeqLock + `kern.hw_mon_*`）与 `package/core/Common/debug/`；
+> 存储已是 Wave 2 单 47 GiB APFS 容器。对外协议（板内本机代理 8766 + 静态/流服务 8765）不变。
+
 ```
 web-diag/
 ├── server.py      HTTP 静态服务 + 视频流(Range 206) + 测速 + /__log（零串口）

@@ -2,7 +2,8 @@
 
 > 状态：**M3 USB Phase 2 的 L1 已达成（2026-12-09，`v50` 真机实测）**——macOS 通过原生 usbmux 把 dagu 当 iPadOS 设备使用：`pymobiledevice3 usbmux list` 能列出设备、`lockdown info` 可读、`syslog live` 实时设备日志、`afc` 双向文件通道、`crash ls` 崩溃报告通道全部跑通，且 **256 KiB / 1 MiB 双向传输逐字节一致**，**不再需要进 TWRP**。
 > **口径说明**：本文的「L1」指 M3 的第一层交付目标（主机识别 + 基础通道），**不是** [`bringup-playbook.md`](../../knowledge/bringup-playbook.md) §6 验收阶梯里的 L1（构建与产物校验）。
-> **唯一事实源**：代码 `package/UsbDagu/`（`DaguUsbCdc.cpp`、`DaguUsbMux.{h,cpp}`、`DaguUsbHostMarker.{h,cpp}`、`DaguUsbWire.h`、`DaguUsbHw.h`）、构建 `scripts/dagu/dagu-usb.py` 与 `scripts/dagu/dagu-lockdown-pairtrust.py`、XNU 补丁 `patches/xnu/*` + `patches/xnu/series`、构建封装 `_work/tools/build/build-boot.sh`。本文件只记录**架构、通关因果链、验收证据与遗留项**，不重复代码细节。
+> **唯一事实源**：代码 `package/drivers/Usb/`（`libUsb.a`；`DaguUsbCdc.cpp`、`DaguUsbMux.{h,cpp}`、`DaguUsbHostMarker.{h,cpp}`、`DaguUsbWire.h`、`DaguUsbHw.h`、`DaguUsbCommands.h`）、构建 `package/drivers/Usb/build.mk` + `scripts/dagu/module.mk`（原 `scripts/dagu/dagu-usb.py` 已删除）、用户态脚本 `scripts/dagu/userland/{dagu-lockdown-pairtrust,dagu-diag-userland}.py`、XNU 补丁 `patches/xnu/usb-console/`（`dagu-procdiag-export.patch`、`dagu-filecat-export.patch`）+ `patches/xnu/series`、构建封装 `_work/tools/build/build-boot.sh`（自动加载 `build/hooks/hooks-build.env`）。本文件只记录**架构、通关因果链、验收证据与遗留项**，不重复代码细节。
+> **2026-12-17 架构同步（最新真值）**：① 模块已迁入四层 `package/{core,soc,drivers}` 布局，USB 驱动目录 `package/UsbDagu/` → **`package/drivers/Usb/`**，静态库 `libUsbDagu.a` → **`libUsb.a`**（`package/drivers/Usb/build.mk:6-7`）；② 用户态构建/配对脚本收口到 **`scripts/dagu/userland/`**（`dagu-lockdown-pairtrust.py`、`dagu-diag-userland.py` 等），SysHook **Phase 3 瘦身完成**——`dagu-syshook-mount.patch` 是唯一挂载钩子，具体 Hook 由 `package/core/SysHook/hooks/ipados-17.7.11-21H461/*.toml` 声明、`scripts/dagu/compose-hooks.py` 单趟编排（产出 `build/hooks/{<profile>-addon.bin,hooks-trust.json,hooks-build.env}`，`build-boot.sh` 自动加载）；③ 诊断类 XNU 补丁迁至 **`patches/xnu/usb-console/`**，`dagu-lockdown-trace.patch` / `dagu-death-report.patch` / `dagu-lockdown-pairtrust-mount.patch` / `dagu-data-mount-wait.patch` **已退役删除**（详见 §3 表）。
 > 证据级别沿用 `work-rules.md` §2 四档：`已实测` / `已读取` / `待验证` / `已排除`。本文所有地址、哈希、行号均于 2026-12-09 23:4x 重新核实（v50 收口）。
 > **v50 修掉 v49 的两个硬缺陷**：① TCP `seq`/`ack` 由 16 位升为 RFC 793 32 位，根除跨 65,535 B 回绕卡死 30 s（§5.1）；② 构建补传 Audio HAL CDHash，owner TC 回到双哈希（§7.1）。
 
@@ -72,15 +73,15 @@ DaguUsbMux.h   纯逻辑编解码（无 IOKit/USB/socket，host 单测钉死）
 
 ---
 
-## 3. 新增的 5 个 XNU 补丁（`patches/xnu/series:21-25`）
+## 3. USB 侧 5 条 XNU 补丁（`patches/xnu/series`；现状：2 条在 `patches/xnu/usb-console/`，3 条已退役）
 
 | 补丁 | 行数 | 改动面 | 作用 | 现状 |
 |---|---|---|---|---|
-| `dagu-lockdown-pairtrust-mount.patch` | 40 | `kern_exec.c` | 把 owner Data 的 `/private/var/ngpu/lockdown` union-mount 到 `/usr/libexec`（自门控：源目录存在才挂，缺失即 ENOENT 返回） | **M3 生产路径，保留** |
-| `dagu-lockdown-trace.patch` | 186 | `uipc_syscalls.c` | `bind/listen/accept` 入口各一行 `kprintf`，门控只打 AF_INET 62078 或 AF_UNIX 含 `lockdown` 的 socket | 诊断探针，**可评估裁剪** |
-| `dagu-death-report.patch` | 48 | `kern_exit.c`、`kern_sig.c` | `psignal`/`exit_with_reason` 打印死因（`[dagu] sig/exit pid comm status sig`），限 launchd 子进程与 6 种致命信号 | 诊断探针，**可评估裁剪** |
-| `dagu-procdiag-export.patch` | 454 | `proc_info.c` | `DAGU_PROCDIAG_VERSION=5`：`usb.procs/usb.fd/usb.thr/usb.mem` 的内核只读出口（`dagu_proc_*`） | 诊断基建，保留（M4 排障仍在用） |
-| `dagu-filecat-export.patch` | 109 | `vfs_syscalls.c` | `usb.cat` 的内核只读文件口（`FREAD\|O_NOFOLLOW`，单次 ≤8192 B） | 诊断基建，保留 |
+| `dagu-lockdown-pairtrust-mount.patch` | 40 | `kern_exec.c` | 把 owner Data 的 `/private/var/ngpu/lockdown` union-mount 到 `/usr/libexec`（自门控：源目录存在才挂，缺失即 ENOENT 返回） | **已退役（2026-12-17）**：union-mount 收口进 `patches/xnu/dagu-syshook-mount.patch` + `package/core/SysHook/hooks/ipados-17.7.11-21H461/lockdown-pairtrust.toml`，旧补丁删除 |
+| `dagu-lockdown-trace.patch` | 186 | `uipc_syscalls.c` | `bind/listen/accept` 入口各一行 `kprintf`，门控只打 AF_INET 62078 或 AF_UNIX 含 `lockdown` 的 socket | **已退役删除（2026-12-17）**：v32/v33 期排障探针，SysHook Phase 3 瘦身时裁剪 |
+| `dagu-death-report.patch` | 48 | `kern_exit.c`、`kern_sig.c` | `psignal`/`exit_with_reason` 打印死因（`[dagu] sig/exit pid comm status sig`），限 launchd 子进程与 6 种致命信号 | **已退役删除（2026-12-17）**：同上，排障探针裁剪 |
+| `dagu-procdiag-export.patch` | 454 | `proc_info.c` | `DAGU_PROCDIAG_VERSION=5`：`usb.procs/usb.fd/usb.thr/usb.mem` 的内核只读出口（`dagu_proc_*`） | 诊断基建，保留（M4 排障仍在用）；文件在 `patches/xnu/usb-console/dagu-procdiag-export.patch` |
+| `dagu-filecat-export.patch` | 109 | `vfs_syscalls.c` | `usb.cat` 的内核只读文件口（`FREAD\|O_NOFOLLOW`，单次 ≤8192 B） | 诊断基建，保留；文件在 `patches/xnu/usb-console/dagu-filecat-export.patch` |
 
 > `series` 里另有 `dagu-build-driverkit-headers`、`security-init`、`sparse-index`、`sheng-platform-power`、`zzz-boot-progress`、display/log/ufs/gpu/audio 等既有条目，非 M3 新增。
 
@@ -119,8 +120,8 @@ DaguUsbMux.h   纯逻辑编解码（无 IOKit/USB/socket，host 单测钉死）
 
 | 检查 | 命令 | 实测结果 |
 |---|---|---|
-| Host 单测 | `bash package/UsbDagu/tests/run-host-tests.sh` | **`PASS: 2230 checks`**（ASan/UBSan，`-Werror`；含 20 B 版本帧 / 36 B SYN 两份真实抓包 + 32 位序号回绕） |
-| 补丁件/addon | `python3 scripts/dagu/dagu-lockdown-pairtrust.py --check` | `lockdownd CDHash 09ef339b9318174cebe36acfb7afe8ab03e761cc (1823680 bytes, page size 4096)`；addon carries `lockdown/lockdownd` + launchd plist |
+| Host 单测 | `bash package/drivers/Usb/tests/run-host-tests.sh` | **`PASS: 2230 checks`**（ASan/UBSan，`-Werror`；含 20 B 版本帧 / 36 B SYN 两份真实抓包 + 32 位序号回绕） |
+| 补丁件/addon | `python3 scripts/dagu/userland/dagu-lockdown-pairtrust.py --check` | `lockdownd CDHash 09ef339b9318174cebe36acfb7afe8ab03e761cc (1823680 bytes, page size 4096)`；addon carries `lockdown/lockdownd` + launchd plist |
 | TC 类别 + 双 CDHash | 同上加 `--bundle ../UniXNU/build/adreno-metal-plugin/owner-trust.bundle` | `module 0 entry 09ef339b…61cc (hashType 2, flags 0, constraintCategory 7)`；bundle 内同时含 Audio HAL `0f0d74cf…f767c3` |
 
 ### 5.3 真机判据（v50 全量重跑）
@@ -157,11 +158,11 @@ DaguUsbMux.h   纯逻辑编解码（无 IOKit/USB/socket，host 单测钉死）
 2. **`pmd3-venv` 两处本地补丁（不在任何 git 仓内）**：重建 venv 必须重打，精确位置与改法见 §7.3。
 3. **主机 `idevice*`（libimobiledevice）不可用**：Apple usbmuxd 要求 `PairRecordPath`，libusbmuxd 2.1.1 不发 ⇒ 与设备无关；统一用 `pymobiledevice3`。
 4. **信任弹窗仍未真正打通**：现在靠二进制 patch 让 lockdownd 直接返回「同意」；「SpringBoard 凭据正规化」可留到后续（`CFUserNotification` 需要 entitlement + audit token）。
-5. **可评估裁剪**：`dagu-lockdown-trace.patch`（186 行）、`dagu-death-report.patch`（48 行）是 v32/v33 期排障探针，M3 收口后可按需移除（移除前确认 M4 排障不再需要 `lockdtrace` / `[dagu] sig` 行）。
+5. ~~**可评估裁剪**~~ **已完成（2026-12-17）**：`dagu-lockdown-trace.patch`（186 行）、`dagu-death-report.patch`（48 行）是 v32/v33 期排障探针，SysHook Phase 3 瘦身时已随 `dagu-lockdown-pairtrust-mount.patch`、`dagu-data-mount-wait.patch` 一并删除；`lockdtrace` / `[dagu] sig` 行不再存在，排障改用 `usb.procs/usb.fd/usb.thr/usb.mem` 与 `usb.cat`。
 6. **`board.toml:114-117` 注释过时**：仍写「default legacy / apple would switch」，但同段 `:119` 已钉 `dagu-usb-id=apple`。本次按要求**不改** `board.toml`，登记待清理。
 7. **`usb.help` 漏三条命令**（`usb.hostmarker`、`usb.kill`、`usb.muxhost`），见 §4 注。
 8. **`gen/` 不在仓内**：v50 / v49 镜像只在工作区，复现需按 §7.1 重建；产物哈希以本文与 `assets.md` 为准。
-9. **`patches/xnu/series` 注释里的行数与 `wc -l` 总数不一致**（此前把 `+++ b/…`/`--- a/…` 头行算进了变更数）：`dagu-lockdown-trace` 注释 117 / 文件 186 / 变更 **117**；`dagu-procdiag-export` 393/454/**392**；`dagu-filecat-export` 77/109/**76**；`dagu-lockdown-pairtrust-mount` 30/40/**24**；`dagu-death-report` 48/48/**26**。引用时以文件为准，待统一口径。
+9. **`patches/xnu/series` 注释里的行数与 `wc -l` 总数不一致**（历史口径；2026-12-17 后 USB 只余 `patches/xnu/usb-console/` 两条，本条的 5 条统计仅作追溯）（此前把 `+++ b/…`/`--- a/…` 头行算进了变更数）：`dagu-lockdown-trace` 注释 117 / 文件 186 / 变更 **117**；`dagu-procdiag-export` 393/454/**392**；`dagu-filecat-export` 77/109/**76**；`dagu-lockdown-pairtrust-mount` 30/40/**24**；`dagu-death-report` 48/48/**26**。引用时以文件为准，待统一口径。
 
 ---
 
@@ -172,7 +173,7 @@ DaguUsbMux.h   纯逻辑编解码（无 IOKit/USB/socket，host 单测钉死）
 ```sh
 cd <UniXNU-dagu>
 # 1) 生成补丁 lockdownd + launchd plist + addon（需要 044-76040-038.dmg）
-python3 scripts/dagu/dagu-lockdown-pairtrust.py --dmg .cache/firmware/target-volumes/044-76040-038.dmg
+python3 scripts/dagu/userland/dagu-lockdown-pairtrust.py --dmg .cache/firmware/target-volumes/044-76040-038.dmg
 #    打印 GPU_ADDON=…、GPU_EXTRA_CDHASH=…、GPU_TC_CATEGORY=…
 
 # 2) 打包：TC 必须同时收 Audio HAL 与 patched lockdownd 两个 CDHash（v49 只传了后者）
@@ -183,7 +184,7 @@ GPU_TC_CATEGORY=09ef339b9318174cebe36acfb7afe8ab03e761cc:7 \
   _work/tools/build/build-all.sh kernel-boot
 
 # 3) 门禁 + 归档
-python3 scripts/dagu/dagu-lockdown-pairtrust.py --check \
+python3 scripts/dagu/userland/dagu-lockdown-pairtrust.py --check \
   --bundle ../UniXNU/build/adreno-metal-plugin/owner-trust.bundle
 shasum -a 256 out/*/dagu/boot/boot.img   # 期望 699b7f7c…
 ```
@@ -233,4 +234,4 @@ $P crash ls
 - 设备仓 `ca71b5b`：**单笔提交 / 19 个文件 / +10042 −496**，合并原 v19–v49 的 21 笔（已 squash，旧哈希不再可达）与 v50 的 TCP 32-bit seq 修复（`git show --shortstat ca71b5b`；基线 `81cd218`）。
 - 阶段标记（同一提交内的能力里程碑，保留以便追溯分层因果链）：v38 iFPGA → v43 帧格式 → v44/v45 IOKit 门控 → v46 复位 → v47/v48 trust patch + union-mount → v49 TC `cc=7` → v50 32 位 TCP 序号。
 - `_work` 侧：`f31e0cf`（`build-boot.sh` 透传 `GPU_TC_CATEGORY`）；本文档即 M3 收口回写。
-- 真机证据：`v50` 验收（§5.3 全量重跑）+ `v49` 首通（§5.4）。镜像 SHA-256、host 单测（2,230 checks）、`dagu-lockdown-pairtrust.py --check` 与 bundle（`constraintCategory=7`、双 CDHash）均于 2026-12-09 23:4x 由本文作者重跑核实。
+- 真机证据：`v50` 验收（§5.3 全量重跑）+ `v49` 首通（§5.4）。镜像 SHA-256、host 单测（2,230 checks）、`scripts/dagu/userland/dagu-lockdown-pairtrust.py --check` 与 bundle（`constraintCategory=7`、双 CDHash）均于 2026-12-09 23:4x 由本文作者重跑核实。

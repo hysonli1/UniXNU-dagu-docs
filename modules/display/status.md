@@ -1,9 +1,9 @@
 # display 状态
 
-更新：2026-12-10（**M4-A3 `v55b` 120 Hz 零拷贝显示实机验收全绿**：`vsync=120`、`INTF1 per=0x11dd92=427×2742` 硬扫铁证、`disp_hz=120`/`disp_cp=0`/`log.screen=0`；焦点切至 M4-C GPU M6 真中断。M4-A2 `v52` 零拷贝直扫、M4-B `v54` EPSS 调频回归同版通过；面板原生 120 Hz 勘正与 M4-A3 计划已由实测收口）
-阶段：**M4 Display 主线收口** —— M4-A1 ✅（`v51`）、M4-A2 ✅（`v52`）、M4-A3 ✅（`v55b`，120 Hz 零拷贝）；M4-B ✅（`v54`，CPU 侧，不属本模块）。**下一步焦点 M4-C GPU M6 真中断（GIC SPI 300 / INTID 332）**。90°/270° 横屏为独立专题，已定因、延后。
+更新：2026-12-10（**M4-A3 `v55b` 120 Hz 零拷贝显示实机验收全绿**：`vsync=120`、`INTF1 per=0x11dd92=427×2742` 硬扫铁证、`disp_hz=120`/`disp_cp=0`/`log.screen=0`；焦点切至 M4-C GPU M6 真中断。M4-A2 `v52` 零拷贝直扫、M4-B `v54` EPSS 调频回归同版通过；面板原生 120 Hz 勘正与 M4-A3 计划已由实测收口）；**2026-12-17 路径同步**：代码已按四层 `package/{core,soc,drivers}` 布局迁移（`package/drivers/Display/`、`package/drivers/Usb/`、`package/drivers/Adreno650/`、`package/drivers/UfsDisk/`），旧 `package/NativeUfs-dagu/` 归档 `package/_NO_USE/NativeUfs/`；M4-C GPU M6 真中断后续已由 `v56b` 验收（见 GPU 文档），本文焦点列表随之更新
+阶段：**M4 Display 主线收口** —— M4-A1 ✅（`v51`）、M4-A2 ✅（`v52`）、M4-A3 ✅（`v55b`，120 Hz 零拷贝）；M4-B ✅（`v54`，CPU 侧，不属本模块）。**下一步焦点原为 M4-C GPU M6 真中断（GIC SPI 300 / INTID 332），已于 `v56b` 真机验收通过**。90°/270° 横屏为独立专题，已定因、延后。
 范围：IOMobileGraphicsFamily 的板级适配（`NativeLegacyDisplay`）、GOP 扫描输出、swap 提交/拷贝/transfer/retire、DPU 零拷贝直扫与显示侧 stage 1、`IOMobileFramebufferUserClient` 的 default-surface 查询。
-不含：GPU（A650/AGX/GMU）本身（见 [`modules/gpu/`](../gpu/)、[`PLAN.md`](../../../package/Adreno650/PLAN.md)）；EPSS CPU 调频属 M4-B（`v54` 已验收，代码在 `package/Power/DaguEpss*`），不在本模块。
+不含：GPU（A650/AGX/GMU）本身（见 [`modules/gpu/`](../gpu/)、[`PLAN.md`](../../../package/drivers/Adreno650/PLAN.md)）；EPSS CPU 调频属 M4-B（`v54` 已验收，代码在 `package/drivers/Performance/epss/DaguEpss*`），不在本模块。
 
 ## 状态一句话
 
@@ -31,19 +31,19 @@
 |---|---|
 | Apple 显示族（预链接） | `IOMobileGraphicsFamily` / `IOMobileFramebufferLegacy`（kernelcache 内） |
 | 官方板级组件 | `UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp` |
-| 设备 glue（我们实现） | `package/Display/DaguDisplayGlue.cpp`（含零拷贝下 console 释放时机） |
-| 显示侧 stage 1（DPU SMMU） | `package/NativeUfs-dagu/{NativeUfs.cpp,SmmuTakeover.h}`（`planDpuSmmu` / `dpuAttachFresh` / `native_ufs_dpu_state`） |
-| GPU fence 强符号 | `package/Adreno650/service/A650Publish.cpp`（`native_adreno_fences*`、`native_adreno_surface_fence`） |
+| 设备 glue（我们实现） | `package/drivers/Display/DaguDisplayGlue.cpp`（含零拷贝下 console 释放时机） |
+| 显示侧 stage 1（DPU SMMU） | `package/drivers/UfsDisk/compat/UfsDpuScanoutBridge.cpp`（导出 `native_ufs_dpu_{map,state,live,smmu,check}`，委托 `QcomAppsSmmu`）；原 `package/NativeUfs-dagu/{NativeUfs.cpp,SmmuTakeover.h}`（`planDpuSmmu`/`dpuAttachFresh` 冷启动兜底）已随驱动归档到 `package/_NO_USE/NativeUfs/` |
+| GPU fence 强符号 | `package/drivers/Adreno650/services/A650Publish.cpp`（`native_adreno_fences*`、`native_adreno_surface_fence`） |
 | ABI 生成器 | `scripts/dagu/dagu-gop-display.py`（`named` 槽表 + `BOARD_PATCHES`，5 个补丁按序应用） |
 | 显示补丁（顺序固定） | `patches/dagu-display-{frameinfo,softguard,writecombine,vsync60,scanout-kona}.patch` |
-| 直扫下截屏 | `package/UsbDagu/DaguUsbCommands.h`（`native_legacy_direct_snapshot()` 弱导入） |
+| 直扫下截屏 | `package/drivers/Usb/DaguUsbCommands.h`（`native_legacy_direct_snapshot()` 弱导入） |
 | 构建 | `_work/tools/build/build-all.sh kernel-boot`（`EXTRA_KERNEL_ARGS` 追加到 boot.img） |
 
 ## 已验证里程碑
 
 | 里程碑 | 要点 | 证据 |
 |---|---|---|
-| 基础链路 | validate → copy → transfer → retire 全通；`default_fb_surface` 两道查询成功、`No Default FB Surface` = 0 | 2026-11-30 日志（历史，快照见 [`park.md`](park.md)） |
+| 基础链路 | validate → copy → transfer → retire 全通；`default_fb_surface` 两道查询成功、`No Default FB Surface` = 0 | 2026-11-30 日志（历史；当时的 `park.md` 快照已随文档清理删除，原始时间线与部分镜像记录保留在 [`../bringup/status.md`](../bringup/status.md) 与本文件「最近镜像」） |
 | 原厂 VSYNC 真实绑定（v12h） | 6/6 字节校验后绑定 `_native_legacy_vsync_notify` / `_native_legacy_set_refresh_properties`，移除空壳桩 | [`notes.md`](notes.md) §2.1 |
 | **M4-A1（`v51`）** | `vsync=60` 刷新属性门控（`hz>60` → `hz>=60`）+ 250 ms idle watch；`backboardd` 空闲 CPU `31.3%`→`9.6%`，`ll` 不再 25 s 卡死，`SpringBoard` `0.09 s` 完成旋转事务 | 提交 `84d88f1`；[`notes.md`](notes.md) §2.2 |
 | **M4-A2（`v52`）** | `dpu-scanout=2` 零拷贝直扫：单帧 CPU 拷贝 → **`0 µs`**（`disp_cp=0`）、`backboardd` 空闲 CPU **`1.46%`**、`disp_dir`/`disp_ret` 1:1 增长；回归 `usbmux list` 与 `audio.survey` 4/4 正常 | 提交 `5463893`；[`notes.md`](notes.md) §2.4；镜像 `gen/img/boot-v52-dpu-scanout-20261210.img`（`169,926,656 B`，sha256 `8cec362b…59359cd6`） |
@@ -90,9 +90,9 @@ screen.snapshot -> 先 native_legacy_direct_snapshot() 把在屏面拷回 frameb
 ## 下一步
 
 1. **本模块收尾**：用真实 `installDefaultSurface` 替换槽 242 stub；在 `v55b`（120 Hz）下复验 `IOMFBDisplayRefresh` 与 vsync 回调计数；核对 `screen.start` 连续流在直扫下的帧率/撕裂，必要时给 `native_legacy_direct_snapshot()` 加 DPU 同步。
-2. **M4-A3（`v55b`）✅ 已验收**：零拷贝直扫已切到面板原生 120 Hz，`INTF1`/`INTF2` 只读回读证实物理扫描 120 Hz（`per=0x11dd92 = 427 × 2742`）、`disp_hz=120`/`disp_cp=0`/`log.screen=0`，**时序常量无需改动**。**显示主线移交 M4-C GPU M6 真中断（GIC SPI 300 / INTID 332）**；EPSS CPU 调频（M4-B）已于 `v54` 验收、不属本模块。
+2. **M4-A3（`v55b`）✅ 已验收**：零拷贝直扫已切到面板原生 120 Hz，`INTF1`/`INTF2` 只读回读证实物理扫描 120 Hz（`per=0x11dd92 = 427 × 2742`）、`disp_hz=120`/`disp_cp=0`/`log.screen=0`，**时序常量无需改动**。显示主线当时移交 M4-C GPU M6 真中断（GIC SPI 300 / INTID 332）——**该事项后续已由 `v56b` 真机一次验收通过**（`gpu_fence == count == wakes` 1:1:1、`sleeps` 同步上升、`errs=0 hangs=0`），显示侧无需再跟进；EPSS CPU 调频（M4-B）已于 `v54` 验收、不属本模块。
 3. **横屏专题**：等用户重新排期后，在用户态 `AdrenoMetal` 做旋转渲染目标（先补 consumer 侧坐标变换），不回内核/stackshot 方向。
 
 ## 历史
 
-2026-12-01 因 GPU 缺失暂停时的快照见 [`park.md`](park.md)（GPU 已 A6 达成、显示已过 M4-A1/A2 双里程碑，该快照仅作过程留档）。
+2026-12-01 因 GPU 缺失暂停时的快照原存于 `modules/display/park.md`，该文件已随文档清理删除（不要按旧链接找）；其结论是「GPU 待达成、显示已过 M4-A1/A2 双里程碑」，此后 GPU 已 A6 达成、显示 M4-A3 也已于 `v55b` 验收，过程记录不再单独保留。

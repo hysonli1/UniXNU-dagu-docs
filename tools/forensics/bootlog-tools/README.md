@@ -1,11 +1,18 @@
 # BootLog 工具脚本
 
+> **2026-12-17 现状（配合 D-037 `package/` 四层重组）**：内核侧持久日志模块已归位
+> **`package/core/Common/bootlog/`**（D-037 前为 `Common/bootlog/`；含 `BootLog.cpp`，header v1..v6、环形 `msg_mode=1`、block 273 持久状态块）。
+> 本目录是**主机侧**解码工具：纯 Python 3 标准库、随 `_work` 提交，不参与设备仓 `dagu.mk` / SysHook 编排。
+> Wave 2 起 `boot.img` 为单 47 GiB APFS 容器（无 Data seed），日志落盘位置与 header 格式未变，下面参数/输出表继续有效。
+
 ## 文件清单
 
 | 脚本 | 用途 | 运行位置 |
 |---|---|---|
-| `pull-bootlog.py` | 一键取日志+解码 | Windows/Mac 主机 |
-| `read-sheng-log.py` | 日志解码器（sheng 现成） | Windows/Mac 主机 |
+| `pull-bootlog.py` | 一键取日志+解码（默认解码器 `read-sheng-log.py`，`--decoder` / `SHENG_DECODER` 可换成 `decode-window.py`） | Windows/Mac 主机 |
+| `decode-window.py` | BootLog v6 窗口解码器 + 代际抢救（`msg_mode=1` 环形流、A/B header 槽） | Windows/Mac 主机 |
+| `read-state-block.py` | 直读 v6 持久状态块（block 273 `SHLOGST1`）与 header 槽，判断"这次跑到 t=…" | Windows/Mac 主机 |
+| `read-sheng-log.py` | 早期 sheng 日志解码器（现成，保留作对照） | Windows/Mac 主机 |
 
 ## 使用方法
 

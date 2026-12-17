@@ -1,18 +1,19 @@
-# 单 47 GiB APFS 动态容器与 `package/UfsDisk` 系统设计书
+# 单 47 GiB APFS 动态容器与 `package/drivers/UfsDisk` 系统设计书
 
-- **状态**：Wave 1 & Wave 2 全部完成并通过 `check-device.sh` 全绿门禁（待 Wave 3 生成 47 GiB 刷机镜像与真机验收）
-- **日期**：2026-12-16
+- **状态**：**Wave 1 / Wave 2 / Wave 3 全部完成，已真机验收（2026-12-17）**——单 47 GiB 动态 APFS 整盘容器（`package/drivers/UfsDisk/`）与 `owner-staged-apps=1`（33 个预装系统应用叠挂 + `IconState.plist >= 2500 B` 自愈）均已真机验收通过，`check-device.sh` 全绿；代码在 `UniXNU-dagu@61f3cdb`，黄金镜像 `gen/img/boot-staged-apps-selfheal-20261217-0845.img`。
+- **日期**：2026-12-16 设计定稿 / 2026-12-17 真机验收回填
+- **路径口径**：本文按 2026-12-17 的四层 `package/{core,soc,drivers,_NO_USE}` 布局书写（`UfsDisk` 在 `package/drivers/UfsDisk/`）；旧 `package/NativeUfs-dagu/`、`package/NativeUfs/` 均已归档到 `package/_NO_USE/NativeUfs/`。
 - **目标平台**：Xiaomi Pad 5 Pro 12.4 (`dagu`, SM8250-AC `kona`) / iPadOS 17.7.11 (`21H461`，向前兼容 iPadOS 26/27 单容器拓扑)
 - **硬性边界**：
   1. **`../UniXNU/` 零修改**：所有驱动、XNU 补丁与打包脚本 100% 收口于 `UniXNU-dagu/`；
-  2. **`package/NativeUfs/` 零修改保留**：旧三盘驱动原封不动保留在仓内，仅通过 `scripts/dagu/dagu.mk` 与 `configs/dagu_defconfig` 两行构建开关切换，支持秒级回退；
+  2. **旧 `NativeUfs` 零修改归档**：旧三盘驱动（`NativeUfs-dagu`/`NativeUfs`）已原封不动移入 `package/_NO_USE/NativeUfs/`（不参与构建，旧构建脚本在 `package/_NO_USE/scripts/dagu-ufs-native.py`），仅通过 `scripts/dagu/dagu.mk` 与 `configs/dagu_defconfig` 两行构建开关即可回退；
   3. **严禁触碰 Android 分区与宿主机 `/Volumes/Data`**：目标物理分区固定且唯一为 LUN 0 上的 `unixnu`（`fastboot flash unixnu`），宿主机挂载镜像一律显式指定 `/tmp/...` 独立挂载点。
 
 ---
 
 ## 1. 为什么要从系统设计层面重做存储栈？
 
-### 1.1 现役「三独立容器 + RAM 影子盘」方案的 4 类系统性缺陷
+### 1.1 早期「三独立容器 + RAM 影子盘」方案（2026-12-17 前）的 4 类系统性缺陷
 
 1. **系统容量契约全面失真（4 处苹果用户态/内核契约同时撞车）**：
    - `libMobileGestalt.dylib` `NANDSize()`（`0x1a020f318`）硬编码 `IOBSDNameMatching("disk0")` 读取 `"Size"` → 旧方案 `RootPublication.h` 将 `SystemOS`（`3,303,014,400 B`）排第一发布抢占 `disk0`，导致 `TotalDiskCapacity = 3.30 GB`；
@@ -101,12 +102,12 @@ disk0（98,566,144 × 512 B 扇区 = 47.0000 GiB）
 
 ---
 
-## 4. `package/UfsDisk` 系统分层架构
+## 4. `package/drivers/UfsDisk` 系统分层架构
 
 严格遵循 SoC 重构后的单向分层原则（下层绝不反向 include 上层；前 3 层 **零 IOKit 头文件依赖**，100% 可在 macOS 宿主机直接编译单测；历史跨子系统耦合显式隔离在 `compat/`）：
 
 ```text
-UniXNU-dagu/package/UfsDisk/
+UniXNU-dagu/package/drivers/UfsDisk/
 ├── build.mk                          # 接入 scripts/dagu/dagu.mk，产出 {tree}/build/dagu/libUfsDisk.a
 ├── ARCHITECTURE.md                   # 模块职责、几何不变量、锁序证明与外部 ABI 清单
 │
@@ -135,6 +136,7 @@ UniXNU-dagu/package/UfsDisk/
 │
 ├── compat/                           # [Layer E] 历史跨子系统共存桥（仅因保留旧 NativeUfs 零修改、避免切换时符号冲突而隔离在此）
 │   ├── UfsLogWindowBridge.cpp        # 尾部 1 GiB 内 export(256M)+log(32M) 导出 native_ufs_log_* / native_ufs_export_*（配 BootLog.o）
+│   ├── UfsRamBlockStoreBridge.cpp    # RamBlock 影子 store 仅服务 gpu-addon/_SysHook（不再承载 Data 卷）
 │   └── UfsDpuScanoutBridge.cpp       # 导出 native_ufs_dpu_{map,state,live,smmu,check}（委托 QcomAppsSmmu 服务 Display dpu-scanout=2）
 │
 └── tests/                            # [Host Tests] 宿主机纯 C++ 单测套件（clang++ 编译 + codesign --force --sign - 执行）
@@ -168,9 +170,9 @@ Level 3: UfsController::slotTake()      （gSlotLock：FIFO 取 31 个命令槽�
 
 ### 5.1 构建切换与 XNU 单容器补丁（零上游改动）
 
-1. **驱动一键切换（2 处配置，旧 `package/NativeUfs/` 零修改）**：
-   - `scripts/dagu/dagu.mk`：注释 `include $(DEVICE)/package/NativeUfs/build.mk`，启用 `include $(DEVICE)/package/UfsDisk/build.mk`（由 `scripts/dagu/dagu-ufs-disk.py` 编译 `UfsDisk` 各层 + `IOBlockStorageDevice.o` + `BootLog.o` + `NativeRamBlock.o` → `{tree}/build/dagu/libUfsDisk.a`）；
-   - `configs/dagu_defconfig`：`CONFIG_XNU_NATIVE_UFS_ARCHIVE="{tree}/build/dagu/libUfsDisk.a"`。
+1. **驱动一键切换（2 处配置，旧 `NativeUfs` 归档零修改）**：
+   - `scripts/dagu/dagu.mk`：`include $(DEVICE)/package/drivers/UfsDisk/build.mk` 生效（原 `NativeUfs` 条目改为注释、`package/_NO_USE/NativeUfs/build.mk` 不参与构建，回退即 `git mv` 回 `package/drivers/`）；由 `scripts/dagu/dagu-ufs-disk.py` 编译 `UfsDisk` 各层 + `IOBlockStorageDevice.o` + `BootLog.o` + `NativeRamBlock.o` → `{tree}/build/dagu/libUfsDisk.a`）；
+   - `configs/dagu_defconfig`：`CONFIG_XNU_NATIVE_UFS_ARCHIVE="{tree}/build/dagu/libUfsDisk.a"`（`NativeUfs` 的 `libNativeUfs.a` 行注释保留）。
 2. **XNU 设备层补丁 `patches/xnu/dagu-single-apfs-mount.patch`（受 `#if XNU_DAGU_SINGLE_APFS` 门控）**：
    - `bsd/kern/bsd_init.c`：`FSIOC_KERNEL_ROOTAUTH` 失败时，调用 `native_ufs_single_disk_root_authorized(rootdev)`（验证 `rootdev` 的父设备为 `UfsWholeDiskDevice` 且卷 UUID 匹配 `04769D26-2CA0-4825-B443-E2E5F88300F2`）放行根卷；保留 `offline-owner-boot-manifest` 为 `launchd` 提供 `/chosen/boot-manifest-hash`；
    - `bsd/kern/kern_exec.c`：
@@ -197,7 +199,7 @@ Level 3: UfsController::slotTake()      （gSlotLock：FIFO 取 31 个命令槽�
    - 以 root 权限（`sudo` 或在镜像构建上下文核验 `st_uid == 0` — **注：若宿主机无免密 `sudo`，脚本必须在挂载态实测 `chown 0:0` / APFS on-disk uid，若非 root 进程无法写 `uid=0`，立即 fail-closed 报错并切换为「方案 ① 同容器第 3 只读卷 `noowners` 挂载」或提示执行一次 `sudo`，绝不产出静默 `EPERM` 镜像！**）合入 `SystemOS`，保留 OS 版 `SystemVersion.plist`，建立 `/private/preboot/Cryptexes/OS/{System,usr} -> ../../../../{System,usr}` 软链。
 4. **同容器创建 `Data` 卷并灌入初始 `/private/var`**：
    - `diskutil apfs addVolume /dev/diskN APFSX Data`（大小写敏感 `APFSX`，不传 `-role`，确保 `apfs_role == 0x0000`）；
-   - 拷入 OS 卷 `/private/var` 初始内容 + `make-data-seed.py` 标准骨架目录 + `mobile/Containers/Shared/AppGroup` + `staged_system_apps`（29 个系统 App）+ 调用 `seed-data-dagu-prefs.py --no-auto-dim` 注入跳过激活配置；
+   - 拷入 OS 卷 `/private/var` 初始内容 + `make-data-seed.py` 标准骨架目录 + `mobile/Containers/Shared/AppGroup` + `staged_system_apps`（设计阶段 29 个系统 App；2026-12-17 真机 `owner-staged-apps=1` 阶段为 **33 个**，见 §6 Wave 3）+ 调用 `seed-data-dagu-prefs.py --no-auto-dim` 注入跳过激活配置；
    - 提取新建 `Data` 卷真实 UUID，写出 `single-apfs-manifest.json`。
 5. **生成 Android Sparse 镜像**：
    - 首尾各 `16 MiB` 强制输出 `FILL(0)`（彻底抹除旧 `SHNGROOT` 头与旧尾巴），中间未分配全零块默认输出 `DONT_CARE`（附源零断言校验；可选 `--zero-mode fill`），产物输出至 `gen/img/unixnu-single-apfs-47g-<timestamp>.sparse.img`。
@@ -214,15 +216,15 @@ Level 3: UfsController::slotTake()      （gSlotLock：FIFO 取 31 个命令槽�
 
 | 子任务代号 | 负责边界（独占文件集） | 交付标准与硬门闩 |
 |---|---|---|
-| **W1-A：`ufsdisk-hal-and-compat`** | `package/UfsDisk/include/{UfsRegs,UfsDiskAbi,UfsWriteFence,UfsGptLayout}.h`<br>`package/UfsDisk/hal/{UfsController,UfsScsi}.{h,cpp}`<br>`package/UfsDisk/engine/UfsPartitionTable.{h,cpp}`<br>`package/UfsDisk/compat/{UfsLogWindowBridge,UfsDpuScanoutBridge}.cpp` | 1. 完整导出 `UfsDiskAbi.h` 中 `Audio`、`Display`、`BootLog` 所需的全部 C 符号；<br>2. `UfsWriteFence` 硬隔离 `[0..47 GiB)` 与 `[47..48 GiB)`；<br>3. 修复 `hostWrite4k` >1 MiB 分段零拷贝步长。 |
-| **W1-B：`ufsdisk-engine-iokit-tests`** | `package/UfsDisk/include/UfsBlockPlan.h`<br>`package/UfsDisk/engine/{UfsStripeLock,UfsDmaPool,UfsBlockEngine}.{h,cpp}`<br>`package/UfsDisk/iokit/{UfsWholeDiskDevice,UfsVolumeLookup,UfsStorageParent,UfsBootstrap}.{h,cpp}`<br>`package/UfsDisk/{build.mk,ARCHITECTURE.md}`<br>`package/UfsDisk/tests/*`<br>`scripts/dagu/dagu-ufs-disk.py` | 1. 实现三段式块拆解 + 64 槽升序位图锁 + 16×128 KiB 页对齐 DMA 缓冲池；<br>2. 实现 190-slot `UfsWholeDiskDevice`（RW + `doSynchronizeCache` + `Internal/SSD` 属性 + EIO 降级）；<br>3. **宿主机 3 套单测（含 16 线程并发 RMW+对齐直写对拍）编译、`codesign` 并 100% PASS**。 |
+| **W1-A：`ufsdisk-hal-and-compat`** | `package/drivers/UfsDisk/include/{UfsRegs,UfsDiskAbi,UfsWriteFence,UfsGptLayout}.h`<br>`package/drivers/UfsDisk/hal/{UfsController,UfsScsi}.{h,cpp}`<br>`package/drivers/UfsDisk/engine/UfsPartitionTable.{h,cpp}`<br>`package/drivers/UfsDisk/compat/{UfsLogWindowBridge,UfsDpuScanoutBridge}.cpp` | 1. 完整导出 `UfsDiskAbi.h` 中 `Audio`、`Display`、`BootLog` 所需的全部 C 符号；<br>2. `UfsWriteFence` 硬隔离 `[0..47 GiB)` 与 `[47..48 GiB)`；<br>3. 修复 `hostWrite4k` >1 MiB 分段零拷贝步长。 |
+| **W1-B：`ufsdisk-engine-iokit-tests`** | `package/drivers/UfsDisk/include/UfsBlockPlan.h`<br>`package/drivers/UfsDisk/engine/{UfsStripeLock,UfsDmaPool,UfsBlockEngine}.{h,cpp}`<br>`package/drivers/UfsDisk/iokit/{UfsWholeDiskDevice,UfsVolumeLookup,UfsStorageParent,UfsBootstrap}.{h,cpp}`<br>`package/drivers/UfsDisk/{build.mk,ARCHITECTURE.md}`<br>`package/drivers/UfsDisk/tests/*`<br>`scripts/dagu/dagu-ufs-disk.py` | 1. 实现三段式块拆解 + 64 槽升序位图锁 + 16×128 KiB 页对齐 DMA 缓冲池；<br>2. 实现 190-slot `UfsWholeDiskDevice`（RW + `doSynchronizeCache` + `Internal/SSD` 属性 + EIO 降级）；<br>3. **宿主机 3 套单测（含 16 线程并发 RMW+对齐直写对拍）编译、`codesign` 并 100% PASS**。 |
 | **W1-C：`single-apfs-image-builder`** | `scripts/dagu/build-single-apfs-image.py`<br>`scripts/dagu/tests/test_single_apfs_builder.py` | 1. 实测验证无 `sudo` vs 有 `sudo` 下 APFS on-disk `inode uid` 行为并给出确定性处理；<br>2. 实现 LBA 40（4 KiB 对齐）GPT 重排 + 47 GiB `resizeContainer` + 29 桩替换合并 `SystemOS` + 同容器 `APFSX` (`Role=0x00`) `Data` 卷 + sparse 导出与全自动门闩校验；<br>3. 先在 `/tmp` 跑通完整自检单测。 |
 
 ### Wave 2：XNU 挂载集成、全仓联编与镜像产出（等 Wave 1 全绿后执行）
 
 | 子任务代号 | 负责边界 | 交付标准与硬门闩 |
 |---|---|---|
-| **W2-A：`xnu-single-apfs-wiring`** | `patches/xnu/dagu-single-apfs-mount.patch`<br>`patches/xnu/series`<br>`configs/dagu_defconfig`<br>`scripts/dagu/dagu.mk`<br>`board.toml`<br>`_work/tools/build/build-boot.sh`（支持无 `data_ramdisk` 单容器打包开关） | 1. `package/NativeUfs/` `git diff` 必须为空（0 字节改动）；<br>2. 生成 47 GiB 单容器镜像并将产出的 `Data` 卷 UUID 同步写入 `dagu_defconfig`；<br>3. `make -f scripts/dagu/dagu.mk all` + 内核完整编译链接 0 错（核验无未定义符号、无重定义符号）；<br>4. 产出 `boot-single-apfs-*.img` 与 `unixnu-single-apfs-47g-*.sparse.img` 至 `gen/img/`。 |
+| **W2-A：`xnu-single-apfs-wiring`** | `patches/xnu/dagu-single-apfs-mount.patch`<br>`patches/xnu/series`<br>`configs/dagu_defconfig`<br>`scripts/dagu/dagu.mk`<br>`board.toml`<br>`_work/tools/build/build-boot.sh`（支持无 `data_ramdisk` 单容器打包开关；2026-12-17 起自动加载 `build/hooks/hooks-build.env`） | 1. `package/_NO_USE/NativeUfs/` `git diff` 必须为空（0 字节改动）；<br>2. 生成 47 GiB 单容器镜像并将产出的 `Data` 卷 UUID 同步写入 `dagu_defconfig`；<br>3. `make -f scripts/dagu/dagu.mk all` + 内核完整编译链接 0 错（核验无未定义符号、无重定义符号）；<br>4. 产出 `boot-single-apfs-*.img` 与 `unixnu-single-apfs-47g-*.sparse.img` 至 `gen/img/`。 |
 
 ### Wave 3：备份留底与真机 4 道门闩验收
 
@@ -233,3 +235,10 @@ Level 3: UfsController::slotTake()      （gSlotLock：FIFO 取 31 个命令槽�
    - **门闩 2（全外设零回归）**：显示直扫（`dpu-scanout=2`）、GPU、触控、Wi-Fi、蓝牙、音频（ADSP 分区读）、视频硬解、USB 控制台、`BootLog` 全部正常；
    - **门闩 3（读写持久化与一致性）**：写入测试文件并连续重启 2 次，验证 `SYNCHRONIZE CACHE` 落盘与 APFS 容器无报错；
    - **门闩 4（容量契约与系统体验）**：`com.apple.disk_usage` 与设置页「关于本机 / iPad 储存空间」一致显示 **~50 GB 动态共享池**，同时观察真动态单容器下首启 `SystemAppMigrator` 与浏览器视频保存行为。
+
+### Wave 3 验收结果（2026-12-17，**已实测**）
+
+- **Wave 2 单容器：真机验收通过**。唯一 `disk0` → `disk0s1` 单 APFS 容器 → `disk0s1s1`（`Role=SYSTEM`，只读 `/`）与 `disk0s1s2`（`Role=NONE`，可写 `/private/var`）按 §2.2 几何挂载；`Data` 卷不再有 RAM 影子盘 / overlay 叠层，`NativeRamBlock` 仅保留 `gpu-addon`/`_SysHook` 所需的最小 store 桥（`compat/UfsRamBlockStoreBridge.cpp`）。
+- **`owner-staged-apps=1` 自愈：真机验收通过**。33 个预装系统应用按 owner Data 叠挂（`patches/xnu/dagu-staged-apps-mount.patch`）；`IconState.plist` 回归到 `>= 2500 B` 时自愈逻辑重建 `staged_system_apps` 缓存，桌面图标恢复，无需重刷 Data。
+- **归档物**：设备仓提交 `UniXNU-dagu@61f3cdb`（`fix(xnu): self-heal staged-apps cache rebuild when IconState regresses`），黄金镜像 `gen/img/boot-staged-apps-selfheal-20261217-0845.img`。
+- **已退役工具**：旧三容器时期的 `_work/tools/build/build-userdata.sh` 与 `make-sparse.py` 已删除（Data 卷改由 `scripts/dagu/build-single-apfs-image.py` 在离线镜像合成阶段一次性灌入，`boot.img` 不再携带 Data seed）。

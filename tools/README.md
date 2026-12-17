@@ -1,6 +1,6 @@
 # `_work/tools` —— 客制化构建封装与工具
 
-> 设备仓 `scripts/` 与 `scripts/dagu/`（2026-12-16 已迁入 GNU Make `dagu.mk` + 19 `package/*/build.mk`，详见 `knowledge/scripts-catalog.md`）存放随代码提交的构建/打包/门禁脚本。
+> 设备仓 `scripts/` 与 `scripts/dagu/`（GNU Make `dagu.mk` + 19 个 `package/{core,soc,drivers}/*/build.mk`，详见 `knowledge/scripts-catalog.md`）存放随代码提交的构建/打包/门禁脚本。
 > 人用的封装、取证、设备操作工具放这里（`_work` 独立仓），入口统一是 `tools/build/build-all.sh`。
 
 ## 1. 工具清单与用法
@@ -16,7 +16,7 @@
 | `inject-menu-ui.py` | 往 payload 的 `unixnu.toml` 写 `[ui]`（裸 `unixnu build payload` 不写） | 由 `build-boot.sh` 调用 |
 | `verify-boot-artifacts.py` | 打包门禁：trust cache、`[ui]=4`、kernel/payload/boot 哈希 | 由 build-all/build-boot 末尾调用 |
 
-> SysHook 编排器本身在设备仓 `scripts/dagu/compose-hooks.py`（`build-all.sh hooks` 只是薄封装）：把 `package/_SysHook/hooks/<os-profile>/*.toml` 一次编成 `build/hooks/{<profile>-addon.bin, hooks-trust.json, hooks-build.env}`，`build-boot.sh` 自动消费最后那个文件。
+> SysHook 编排器本身在设备仓 `scripts/dagu/compose-hooks.py`（`build-all.sh hooks` 只是薄封装）：把 `package/core/SysHook/hooks/<os-profile>/*.toml` 一次编成 `build/hooks/{<profile>-addon.bin, hooks-trust.json, hooks-build.env}`，`build-boot.sh` 自动消费最后那个文件。
 > 2026-12-17 起 `build-userdata.sh` / `make-sparse.py` 已下沉到设备仓 `scripts/dagu/build-single-apfs-image.py`（Wave 2 单 47 GiB APFS 整盘镜像自带 raw + sparse 编码与自检），本目录不再保留；`build-all.sh userdata` 会打印完整替代命令并非 0 退出。
 
 ### 1.2 `forensics/` —— 取证/分析（按需）
@@ -76,7 +76,7 @@ log.off → [stats.on 200] → trace.clear → trace.on → 等待 --duration �
 - **事件 phase**：`X` = 有耗时的 span（`ticks` 是**起点**，`durUs` 是长度）、`i` = 瞬时标记；旧 `B`/`E`（`ticks` 是终点）仍兼容。
 - **`--dump-only`**：`log.off → stats.off → trace.off → trace.status → 分页 dump → log.on`，**不发 `trace.clear` / `trace.on`**，用于读设备上已冻结的 ring；产物与常规采集一致（含 `--sql-summary`）。出错时同样保证 `log.on` 恢复。
 
-事件名解析优先读 `package/Common/DebugUtil/TraceEvents.def`（枚举符号经 `DebugTags.def` 翻译），
+事件名解析优先读 `package/core/Common/debug/TraceEvents.def`（枚举符号经 `DebugTags.def` 翻译），
 文件缺失时用内置同源映射表兜底；`--self-test` 会比对两者是否一致，防止漂移。
 
 ### 1.6 `forensics/dagu-cdc.py` —— 诊断 + PC 符号化（零依赖）
@@ -117,10 +117,10 @@ python3 _work/tools/forensics/dagu-cdc.py sym 0xfffffff00700e514 0x100004a20
 | 只改 `board.toml` 的 ADT / `kernel_args` / `[payload]` | `boot` | payload 重打（ADT/参数在 payload 里）→ bootimg |
 | Data seed / trust bundle / `[ui]` / skip-setup | `boot` | 同上 |
 | `uefi-dagu/` 固件代码或 FD | `uefi-boot` | package → firmware → bootimg（boot.img 里嵌 FD） |
-| `package/_SysHook/hooks/`、launchd delta | `hooks-boot` | compose-hooks.py 重编 addon + 信任清单 → payload → bootimg；默认链不跑 hooks，`build-boot.sh` 自动用上一次的 `hooks-build.env` |
+| `package/core/SysHook/hooks/`、launchd delta | `hooks-boot` | compose-hooks.py 重编 addon + 信任清单 → payload → bootimg；默认链不跑 hooks，`build-boot.sh` 自动用上一次的 `hooks-build.env` |
 | 单 47 GiB APFS 整盘镜像（`OS.dmg` / `SystemOS.dmg`） | 不在本脚本 | `sudo python3 scripts/dagu/build-single-apfs-image.py --skip-setup` → `gen/img/unixnu-single-apfs-47g-*.{raw,sparse.img,json}`；刷 `fastboot flash unixnu …sparse.img` |
 | 只想校验已有产物 | `verify` | 不编译 |
-| 全新树 / 不确定 | `hooks all` | 干净树首次还要两遍 kernel，见 `knowledge/build-chain-2026-11-30.md` §3 |
+| 全新树 / 不确定 | `hooks all` | 干净树首次需两遍 kernel（Pass1 给 `dagu-gop-display.py` 提供 candidate），见 `knowledge/project-mechanics.md` |
 
 单独目标的语义：`kernel`、`package`、`firmware`、`hooks`、`payload`、`bootimg`、`verify`——可以自由组合，例如 `build-all.sh hooks payload verify`。`userdata` 已下线（调用即打印单 47 GiB APFS 镜像的完整命令并以非 0 退出）；`full` 因此等同 `all`。
 
@@ -134,7 +134,7 @@ export CLANG_BIN=/opt/local/libexec/llvm-20/bin     # 固件：clang/lld 同版�
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://ghproxy.net/https://github.com/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/"
 ```
 
-首次安装资产（Data seed、trust bundle）与一次性 bootstrap 见 `knowledge/build-chain-2026-11-30.md`。
+首次建树要点、owner 密钥保护（`out/.../tree/build/verified-root-host/keys/`）与 `.DS_Store` 防坑见 `knowledge/project-mechanics.md` 与 `assets.md`。
 
 ## 4. 清理说明
 

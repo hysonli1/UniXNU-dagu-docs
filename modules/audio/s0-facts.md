@@ -6,6 +6,8 @@
 >
 > 路径约定：代码/取证路径按**仓库根**（`UniXNU-dagu/`）写；md 互链用相对路径。本文件所有 `fdt.dts:NNNN` 指 `.cache/device-dump-20261201/fdt.dts`。
 >
+> **2026-12-17 路径迁移**：模块已迁入四层 `package/{core,soc,drivers}` 布局——音频代码在 `package/drivers/Audio/{kernel,userland,dsp,amp,ipc,board}/`（原 `package/Audio/`）；`native_ufs_part_{find,read}` 由 `package/drivers/UfsDisk/` 导出（原 `package/NativeUfs-dagu/`，已归档 `package/_NO_USE/NativeUfs/`）；`package/_Qcom/` → `package/soc/Qcom/`，`package/Backlight/GeniI2c.h` → `package/soc/Qcom/geni/QcomGeniI2c.h`（旧单片 `Sm8250Qcom.h` 已删除，TLMM 在 `pinctrl/QcomTlmm.h`、GCC 时钟位在 `clk/KonaClkTable.h`）。文中 `:NNN` 行号为迁移前旧文件行号。
+>
 > **与 `j716f` 的关系**：dagu 与同代参考机 `j716f`（SM8250 + iPadOS 17.7.11 21H461，实机四声道全双工已验证）在 **ADSP/IPC/Bolero 常量上逐字节一致**（§3.2），所以 M2 可复用其 60–70% 骨架；**必须改**的只有 3 处：carveout 基址+大小、`NON-HLOS.bin` 的 FAT32、RPMh TCS 编号（§3.3）。这三处任一搞错都会死在"读不到固件 / 传输超时"上，不要照抄。
 
 ## 0. 取证来源
@@ -18,7 +20,7 @@
 | 参考机型 `j716f` | 同代参考机项目（本仓外），ADSP 已实机拉起、四声道已出声 | ADSP/IPC/AFE 常量逐项对照；FAT16、carveout、TCS 差异 | 📦 |
 | 下游音频驱动 | `refs/dagu/Xiaomi_Kernel_OpenSource/techpack/...`（工作区 `unixnu/refs/`，**仓库外**；注意该副本 `techpack/` 仅含 `camera`/`display`/`video`，**无 `audio`**） | 供回查；本文件不依赖其行号 | 📄 |
 | GPIO/GENI 访问原语 | [`../sensors/hardware/p0-facts.md`](../sensors/hardware/p0-facts.md) §1.1/§2.1 | `0x0f000000 + tile + gpio*0x1000` 公式、GCC/TLMM/GENI 访问模型（同一套，勿另造） | ✅ |
-| 固件读取通道 | `package/NativeUfs-dagu`（`native_ufs_part_find` / `native_ufs_part_read`） | LUN4 分区读取入口 | ✅ |
+| 固件读取通道 | `package/drivers/UfsDisk`（`native_ufs_part_find` / `native_ufs_part_read`；原 `package/NativeUfs-dagu`，已归档） | LUN4 分区读取入口 | ✅ |
 
 ---
 
@@ -50,7 +52,7 @@
 ⇒ **实现为 `DaguFatFs`，同时支持 FAT16 与 FAT32**（本轮实测走 FAT16 分支；FAT32 分支保留以覆盖 `j716f` 一类镜像与其他分区）。要点：
 - 表项宽度、簇数上限、根目录形态**全部从 BPB 判断**（`BytsPerSec`/`SecPerClus`/`RsvdSecCnt`/`NumFATs`/`FATSz16`/`FATSz32`/`RootClus`），**不硬编码**任何偏移，也不假设固定 16/32 位；
 - 4000+ B 扇区 + 长文件名 ⇒ 目录项跨扇区扫描要按 `BytsPerSec` 走，不要按 512 B 假设；
-- 扇区层复用 `package/NativeUfs-dagu` 的 `native_ufs_part_read`（以 4096 B 扇区为单位）。
+- 扇区层复用 `package/drivers/UfsDisk`（原 `package/NativeUfs-dagu`，已归档）的 `native_ufs_part_read`（以 4096 B 扇区为单位）。
 - `::/image/adsp.mdt` 的 `::` 是原厂脚本的“镜像根”写法，FAT 语境下即**卷根目录下的 `image/` 子目录**。
 
 ### 1.3 ADSP 固件：`adsp.mdt` + 20 个 `b*` 段 → 精确铺满 carveout
@@ -159,7 +161,7 @@ QUPv3 wrap0 的 8 个 SE 按 `0x980000 + 0x4000 × n` 排布（S0=SE0…S7=SE7�
 | 引脚 | **133** = `mi2s2_sck`、**135** = `mi2s2_ws`、**134** = `mi2s2_data0`、**137** = `mi2s2_data1`（全 TLMM；tile = **WEST**，133/134/135 `func 1`、137 `func 3`，✅ `v15d` 实机读回） | ✅ `fdt.dts:13969-14089` |
 | 引脚电气 | active：`drive-strength = 8` + `bias-disable`；sleep：`function="gpio"` + `drive-strength = 2` + `bias-pull-down` | ✅ 同上 |
 
-- **必须发 `CLOCK_SET`（✅ Phase C `v15d` 实机订正；S0 原先“TDM 无 CLOCK_SET”的判断作废）**：Tertiary TDM 要显式下发 `AFE_SVC_CMD_SET_PARAM` 的时钟参数 —— `LPASS_CLK_ID_TER_TDM_IBIT = 0x204`、**6.144 MHz**（`6144000`）、`clk_attri = 0x1`（COUPLE_NO）、`enable` 开关各一次；参数体为 `param_hdr_v1 + struct afe_clk_set`（单测 `package/Audio/tests/audio_tone_test.cpp:58-96` 已锁布局）。
+- **必须发 `CLOCK_SET`（✅ Phase C `v15d` 实机订正；S0 原先“TDM 无 CLOCK_SET”的判断作废）**：Tertiary TDM 要显式下发 `AFE_SVC_CMD_SET_PARAM` 的时钟参数 —— `LPASS_CLK_ID_TER_TDM_IBIT = 0x204`、**6.144 MHz**（`6144000`）、`clk_attri = 0x1`（COUPLE_NO）、`enable` 开关各一次；参数体为 `param_hdr_v1 + struct afe_clk_set`（单测 `package/drivers/Audio/tests/audio_tone_test.cpp:58-96` 已锁布局）。
 - **`AFE_PARAM_ID_TDM_CONFIG = 0x0001029D`**（📦）仍必须给；命令顺序固定：**`CLOCK_SET(0x204, 6.144 MHz)` → `TDM_CONFIG` → `SLOT_MAPPING` → `DEVICE_START`**；顺序错会得到"`DEVICE_START` 成功但无数据"。
 - **4 slot ↔ 4 颗功放映射（✅ `v15d` 逐颗纯音标定）**：`slot0 = BR`、`slot1 = BL`、`slot2 = TL`、`slot3 = TR`；声道合成 **`L = BL(slot1) + TL(slot2)`**、**`R = BR(slot0) + TR(slot3)`**。两条 RX 端口（`0x9020`/`0x9022`）各承载 2 个 slot（`data0`=TLMM 134 / `data1`=TLMM 137）。
 - **`tert_tdm` 引脚 mux 已确认走 TLMM**（不是 LPI）：`133/134/135 = func 1`、`137 = func 3`，**tile = WEST**（与 S0 原登记的“TLMM 但未定 tile/func”不同，✅ `v15d` 实机读回）。
@@ -252,6 +254,6 @@ QUPv3 wrap0 的 8 个 SE 按 `0x980000 + 0x4000 × n` 排布（S0=SE0…S7=SE7�
 
 ## 5. XNU 侧落点（不新增事实，仅指路）
 
-- 分区读取：`package/NativeUfs-dagu`（`native_ufs_part_find` / `native_ufs_part_read`，按 4096 B 扇区）→ 新增 FAT32 只读层（§1.2）→ ADSP 段装载器（§1.3）。
-- 总线/引脚：复用 `package/_Qcom/Sm8250Qcom.h` 与 `package/Backlight/GeniI2c.h` 的 GCC/TLMM/GENI 原语（与 M1 同一套，`p0-facts` §1.1），**不要**为 Audio 另写一份地址运算。
+- 分区读取：`package/drivers/UfsDisk`（`native_ufs_part_find` / `native_ufs_part_read`，按 4096 B 扇区；原 `NativeUfs-dagu` 已归档）→ 新增 FAT32 只读层（§1.2）→ ADSP 段装载器（§1.3）。
+- 总线/引脚：复用 `package/soc/Qcom/{pinctrl/QcomTlmm.h,clk/KonaClkTable.h}` 与 `package/soc/Qcom/geni/QcomGeniI2c.h` 的 GCC/TLMM/GENI 原语（原 `package/_Qcom/Sm8250Qcom.h` 与 `package/Backlight/GeniI2c.h`）（与 M1 同一套，`p0-facts` §1.1），**不要**为 Audio 另写一份地址运算。
 - 子系统：PAS(1) → GLINK(`apr_audio_svc`) → Q6AFE（§3.2 常量表）；RPMh 用 **TCS 1**（§3.3）。

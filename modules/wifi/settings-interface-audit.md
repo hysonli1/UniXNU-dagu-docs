@@ -145,7 +145,7 @@ Settings **只有**在 MG 的 wifi capability 为真时才显示 Wi-Fi 行；`ke
 
 **已有可复用（已读取）**：`native_gpu_addon_mount` + `NGPUADD2` addon 链已落地——`patches/xnu/dagu-bt-addon-mount.patch:34-40`、`dagu-audio-addon-mount.patch:29-31`、
 `dagu-lockdown-pairtrust-mount.patch:32`；boot args 已有 `gpu-addon=1`/`bt-addon=1`/`audio-addon=1`（`board.toml:144-147`）；MG 缓存清理与时序钩子在 `X:bsd/kern/kern_exec.c:7557,7665,7747`；
-addon 打包/测量可照抄 `scripts/dagu/dagu-bt-userland.py`（条目表 + cdhash + `--no-addon` 两段式）。
+addon 打包/测量可照抄 `scripts/dagu/userland/dagu-bt-userland.py`（条目表 + cdhash + `--no-addon` 两段式）。
 
 **需新增（1 个）**：`patches/xnu/dagu-wifi-addon-mount.patch`——在 `native_gpu_addon_prepare()` 里加第三个块（§5 的两个 mount + 4 个诊断全局量），
 门控用新 boot arg `wifi-addon=1`（比复用 `gpu-addon=1` 更利于单变量止损），`patches/xnu/series` 登记。visible/own 两参数别写反：`xpc` 的 keeper 是 `.sig`，`/usr/libexec` 的是 `launchd_cache_loader`。
@@ -159,7 +159,7 @@ addon 打包/测量可照抄 `scripts/dagu/dagu-bt-userland.py`（条目表 + cd
 
 | 里程碑 | 做什么 | 可读回判据 | 系统面上首次可见 |
 |---|---|---|---|
-| **C-2**（`FW_INIT_DONE_IND 0x0038`） | MHI Ch20/21 + QRTR + QMI WLFW 下发 `regdb`/BDF/`m3`（`package/Wifi/DaguWifiPhaseC2.h:1-30` 已写好顺序，命令 `wifi.phasec2`） | `0x0038` 一次 + `resp.result=0` 全绿；`gfsr=0` | 全黑（有意） |
+| **C-2**（`FW_INIT_DONE_IND 0x0038`） | MHI Ch20/21 + QRTR + QMI WLFW 下发 `regdb`/BDF/`m3`（`package/drivers/Wifi/DaguWifiPhaseC2.h:1-30` 已写好顺序，命令 `wifi.phasec2`） | `0x0038` 一次 + `resp.result=0` 全绿；`gfsr=0` | 全黑（有意） |
 | **C-2.5**（新增建议，**可与 C-3 并行、不依赖固件**） | 空壳类 + `en0` ifnet + kev + registry 属性 + `/chosen/mac-address-wifi0`；**用假 scan 结果**驱动列表 | Settings 出现 Wi-Fi 行（§2）、开关 → `SA80211 19`、列表出现假 SSID（`GA80211 11` 迭代） | **Settings 行、开关、列表** |
 | **C-3** | CE/HTC/WMI（或移植 ath11k），真 SSID/RSSI 落进 `sheng_wifi_scan_multiple` | `WMI_READY` + ≥1 条 scan event + ≥1 条 BSS（SSID+RSSI） | 真列表 |
 | **C-3.5** | `kAssociate` 链路：20（cipher 6/PSK）→ 状态机到 UP | `kEvAssocDone=1`、`kEvSsidChanged`、`KEV_DL_LINK_ON`、`IFF_RUNNING` | 打勾/转圈结束 |

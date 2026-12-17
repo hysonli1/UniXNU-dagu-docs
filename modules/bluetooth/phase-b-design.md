@@ -7,7 +7,7 @@
 > Phase B 要回答的问题只有一个：**这块模组的 ROM 能不能被我们自己的补丁替换掉，替换后还能不能扫到真实射频**。
 > 全部设计围绕这一句，其余的（IOKit 传输、`bluetoothd`、音频 A2DP）属 Phase C。
 >
-> 写入范围：本文 + 后续 `package/Bluetooth/`、`scripts/dagu/dagu-bluetooth.py`（代码另起提交）。
+> 写入范围：本文 + 后续 `package/drivers/Bluetooth/`、`scripts/dagu/dagu-bluetooth.py`（代码另起提交）。
 > **不改** `board.toml` 的既有开关语义、不改 `../UniXNU/`、不把厂商固件入库。
 
 ---
@@ -48,7 +48,7 @@ Phase A 证明了**线通了**；Phase B 证明**固件是我们的了**。骨�
 | F9 | TLV 分片 = **243 B/片**，HCI 参数 **245 B**（`0x1E` + 1 B 长度 + 243 B 数据） | `MAX_SIZE_PER_TLV_SEGMENT 243`；`u8 cmd[243+2]`、`cmd[0]=0x1E`、`cmd[1]=seg_size` | `btqca.h:27`；`btqca.c:220-231` | ✅ 已读取 |
 | F10 | `download_mode` 在 **TLV 文件偏移 14**（`type_len(4)` + `total_size(4)` + `data_length(4)` + `format_version(1)` + `signature(1)`） | 结构体逐字段可数 | `btqca.h:103-115`；`btqca.c:146`；j716f 直接取 `tlv_fw[14]`（`J716fWcnProbe.cpp:1126`） | ✅ |
 | F11 | NVM 里要改的 tag：**17 = HCI（IBS bit 0x80 + 波特率码）**、**27 = DeepSleep（bit 0x01）**、**2 = BD_ADDR（6 B 小端）** | 前两个 `btqca.c:182-202` 有据；BD_ADDR 走 `0xFC14` 而非 NVM 亦可（j716f 两条路都有） | `btqca.c:182-202`；`J716fWcnBoard.h:322-347`、`:351-370`；`J716fWcnProbe.cpp:1233-1238` | ✅ |
-| F12 | Phase A 的纯决策层已具备 RCG 编解码、H4 帧、`struct rome_version` 解析、HCI 环 | `daguBtRcg{DecodeHz,TargetImage,MWort,NWord,DWord,MergeCfg,Cmd*}`、`daguBtBuildCommand`、`daguBtParseQcaVersion` | `package/Bluetooth/DaguBtCore.h:1203-1351`、`:983-1130`；`DaguBtHciTrace.h` | ✅ |
+| F12 | Phase A 的纯决策层已具备 RCG 编解码、H4 帧、`struct rome_version` 解析、HCI 环 | `daguBtRcg{DecodeHz,TargetImage,MWort,NWord,DWord,MergeCfg,Cmd*}`、`daguBtBuildCommand`、`daguBtParseQcaVersion` | `package/drivers/Bluetooth/DaguBtCore.h:1203-1351`、`:983-1130`；`DaguBtHciTrace.h` | ✅ |
 | F13 | 5 轨供电、GPIO 21 复位脉冲、GPIO 124 strap 已在 Phase A 落地，Phase B 不改 | `VDDIO/AON/DIG/RFA1/RFA2/ASD` = `smpa4/smpa6/smpa5/smpc8/ldoa16` | [`status.md`](status.md) §2.3 | ✅ 实机 |
 
 ---
@@ -96,7 +96,7 @@ Phase A 证明了**线通了**；Phase B 证明**固件是我们的了**。骨�
 | `refs/other/*/firmware/`（8 个机型） | 只有 `novatek` 触摸固件；j716f **没有**把 BT blob 入库，它在构建期从 `J716F_WCN_FIRMWARE_DIR` 读（`scripts/build-j716f-display-keystore.py:1181-1216`） |
 | `UniXNU-dagu/.cache/firmware/` | `data-21H461.dbr`、`ipsw-21H461-trust.bundle`、两个 iPadOS `.dmg` 占位、空的 `os-mount/` —— **都是 iPadOS 侧资产，与 QCA 无关** |
 | `UniXNU-dagu/.cache/device-dump-20261201/` | `boot_a/vendor_boot_a/xbl_a/tz_a/hyp_a/abl_a/aop_a/devcfg_a/dtbo_a` + `fdt.dts` + `vmlinux.elf` —— **`vendor_boot_a.img` 里搜不到 `htbtfw`**（只搜到 `qca6390` 节点名与 `qca6390/%s` 路径模板，说明固件是**运行时**从文件系统读的，不在镜像里） |
-| `package/Adreno650/firmware/` | 只有 `a650_*`（GPU） |
+| `package/drivers/Adreno650/firmware/` | 只有 `a650_*`（GPU） |
 
 ⇒ **结论：Phase B 的第一步不在代码，在「把两个文件拿到本机」**。这与路线图里已写下的前置条件一致
 （`_work/knowledge/dagu-roadmap.md:274`：「Phase B 需先定固件提取」）。
@@ -273,11 +273,11 @@ IOSleep(25)            等固件把控制权交回 HCI（j716f:1174）
 
 | 文件 | 改什么 | 边界 |
 |---|---|---|
-| `package/Bluetooth/DaguBtCore.h` | 新增 §10「补丁下载」纯层：`daguBtRcgImageFor(baud)`（把 `daguBtRcgTargetImage()` 参数化，51.2 MHz/48 MHz 两行）、`daguBtRateCode(baud)`、`daguBtBaudSwitchFrame()`、`daguBtTlvSegmentFrame()`、`daguBtNvmPatchTags()`、`daguBtParseLocalVersion()`、`daguBtParseBdAddr()`、`daguBtLeScanParams()`、`daguBtParseLeAdv()` | 仍然**零 IOKit / 零状态 / 零分配**（沿用 `DaguBtCore.h:17-20` 的自我约束），全部能被 host 测试钉住 |
-| `package/Bluetooth/DaguBtProbe.cpp` | stage 10..17 的硬件半：读 blob、写 RCG、切速、发分片、打补丁、解析 | 所有轮询有界；任何失败只落日志不 panic（`status.md` §5「失败姿态」） |
-| `package/Bluetooth/DaguBtFirmware.h` | 两个 blob 的弱定义（`bytes=0`）+ sha256 常量；构建期由脚本覆盖 | 无 blob 时整包仍可链接 |
+| `package/drivers/Bluetooth/DaguBtCore.h` | 新增 §10「补丁下载」纯层：`daguBtRcgImageFor(baud)`（把 `daguBtRcgTargetImage()` 参数化，51.2 MHz/48 MHz 两行）、`daguBtRateCode(baud)`、`daguBtBaudSwitchFrame()`、`daguBtTlvSegmentFrame()`、`daguBtNvmPatchTags()`、`daguBtParseLocalVersion()`、`daguBtParseBdAddr()`、`daguBtLeScanParams()`、`daguBtParseLeAdv()` | 仍然**零 IOKit / 零状态 / 零分配**（沿用 `DaguBtCore.h:17-20` 的自我约束），全部能被 host 测试钉住 |
+| `package/drivers/Bluetooth/DaguBtProbe.cpp` | stage 10..17 的硬件半：读 blob、写 RCG、切速、发分片、打补丁、解析 | 所有轮询有界；任何失败只落日志不 panic（`status.md` §5「失败姿态」） |
+| `package/drivers/Bluetooth/DaguBtFirmware.h` | 两个 blob 的弱定义（`bytes=0`）+ sha256 常量；构建期由脚本覆盖 | 无 blob 时整包仍可链接 |
 | `scripts/dagu/dagu-bluetooth.py` | §3.4 的生成逻辑 + 静态初始化门禁不变 | 缺 blob 打印 `firmware=none` 而非报错 |
-| `package/Bluetooth/tests/bt_host_tests.cpp` | 新增：速率码表、51.2 MHz 的 M/N/D 三字、TLV 分片边界（243/244/1/0）、`download_mode` 读偏移 14、NVM 补丁计数=2、CC 三种拒绝、`Read_Local_Version` 截断、BD_ADDR 字节序、LE 报告截断 | 目标 ≥ 900 checks（现 774） |
+| `package/drivers/Bluetooth/tests/bt_host_tests.cpp` | 新增：速率码表、51.2 MHz 的 M/N/D 三字、TLV 分片边界（243/244/1/0）、`download_mode` 读偏移 14、NVM 补丁计数=2、CC 三种拒绝、`Read_Local_Version` 截断、BD_ADDR 字节序、LE 报告截断 | 目标 ≥ 900 checks（现 774） |
 | `board.toml` | 新增 `dagu-bt-baud`（`0`/缺省=115200 止损档、`3000000`、`3200000`）、`dagu-bt-fw`（`0`=只读校验、`1`=下载） | **不改** `dagu-bt` 既有语义（`0`=完全不碰硬件） |
 | `proprietary-files.txt` | 两行：`bt/htbtfw20.tlv`、`bt/htnv20.bin`（来源=`tablet /vendor/firmware_mnt/image`，sha256 实填） | 与 gpu 三条同格式 |
 
@@ -342,7 +342,7 @@ Phase C 的目标是让 iPadOS 自己的 `bluetoothd` 把这条 UART 当成一�
 | 想知道 | 去哪 |
 |---|---|
 | Phase A 的实测数字、踩坑史、门控 | [`status.md`](status.md) §1–§5 |
-| 硬件事实（SE6/RCG/脚位/5 轨/`S_CLK_CFG=0x41`） | `package/Bluetooth/DaguBtCore.h` 文件头 + §1–§8 |
+| 硬件事实（SE6/RCG/脚位/5 轨/`S_CLK_CFG=0x41`） | `package/drivers/Bluetooth/DaguBtCore.h` 文件头 + §1–§8 |
 | 固件命名与下载协议（Linux 侧唯一权威） | `refs/dagu/Xiaomi_Kernel_OpenSource/drivers/bluetooth/{btqca.h,btqca.c}` |
 | 切速命令与流控纪律 | 同上 `hci_qca.c:950-1003` |
 | RCG 表项（S6 用 S2 的表、止于 100 MHz） | `refs/dagu/Xiaomi_Kernel_OpenSource/drivers/clk/qcom/gcc-kona.c:520-538,590-604,720-729` |

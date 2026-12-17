@@ -1,7 +1,7 @@
 # M2 前置逆向定稿：`AppleD5500` / `AppleD5500UserClient`（21H461）实现规范
 
 > **归档说明（2026-12-13）**：本文是 M2 前置逆向 `m2-d5500-reverse-prep` 的定稿结论，随 M1/M1.5 收官一并入库，
-> 作为 `package/Media/Video/services/AppleD5500.{h,cpp}` 的实现依据。证据来自本机 21H461（`iPad7,1`）用户态 dylib
+> 作为 `package/drivers/Video/services/AppleD5500.{h,cpp}` 的实现依据。证据来自本机 21H461（`iPad7,1`）用户态 dylib
 > `H264H8.videodecoder` 与 kext `AppleD5500` 的字节级比对；文中 `/tmp/...` 与 `out/ipsw/...` 是取证路径（复现命令见 §0），
 > **不是仓库内文件**。实现前必须先按 §4 修正 `AppleD5500Abi.h` 的 14 处。
 
@@ -365,7 +365,7 @@ copyClientEntitlement(task, x1)                      // stub 0x63a2430
 
 ---
 
-## 5. M2 实现蓝图（`package/Media/Video/services/AppleD5500.{h,cpp}`）
+## 5. M2 实现蓝图（`package/drivers/Video/services/AppleD5500.{h,cpp}`）
 
 ### 5.1 类骨架
 
@@ -373,7 +373,7 @@ copyClientEntitlement(task, x1)                      // stub 0x63a2430
 class AppleD5500 : public IOService            // registerService("AppleD5500")
   start(provider):
     lookup IOSurfaceRoot via IONameMatch {"IOCoreSurfaceRoot","IOSurfaceRoot"}
-        // 既有先例：package/Display/DaguDisplayGlue.cpp:1024
+        // 既有先例：package/drivers/Display/DaguDisplayGlue.cpp:1024
     keep IOSurfaceRoot* at +0x2780-equivalent; 0x1000 B scratch mem desc
     setProperty("HEVCSupported", kOSBooleanTrue)   // 唯一被用户态读的属性
     setProperty("H264DecoderCanDo444"/"CanDo422"/"SupportsTileDecode", kOSBooleanTrue) // 兼容

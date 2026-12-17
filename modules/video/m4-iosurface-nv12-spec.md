@@ -71,7 +71,7 @@ Plane 0 的几何**内联**在对象里；plane *n* 在 `+0x180` 的数组（容
 | **ID 或 seed（u32）** | `0x10` / `0x9c` | — | `0x4b9ebb4` / `0x4b9ec14` |
 | backing buffer 对象 | `0x30` | — | `0x4b9eac8` |
 
-- **与本仓既有偏移一致**：`0x58/0x60/0x68/0x80/0x90/0x30` 已用在 `package/Display/DaguDisplayGlue.cpp`（`DAGU_SURF_WIDTH/HEIGHT/STRIDE/FORMAT/ALLOCATION/BUFFER`，
+- **与本仓既有偏移一致**：`0x58/0x60/0x68/0x80/0x90/0x30` 已用在 `package/drivers/Display/DaguDisplayGlue.cpp`（`DAGU_SURF_WIDTH/HEIGHT/STRIDE/FORMAT/ALLOCATION/BUFFER`，
   由 raw slot dump 证明：class size `0x3b8`、metaclass `IOSurface`）⇒ 两路独立证据互证。
 - **420v / 420f（两 plane）**：`planeCount=2`；`planes[1]` 的 width/height/bpr/alloc 在 `+0x00/+0x08/+0x20/+0x28`，
   该 plane 的**基址偏移**是 `planes[1]+0x18`（plane 0 的是 `+0x78`，通常 0）。
@@ -99,7 +99,7 @@ Plane 0 的几何**内联**在对象里；plane *n* 在 `+0x180` 的数组（容
 
 ## 5. 几何、拷贝与 cache
 
-IRIS2 线性 NV12（`package/Media/Video/core/Iris2BufferCalc.h:144-172`）：
+IRIS2 线性 NV12（`package/drivers/Video/core/Iris2BufferCalc.h:144-172`）：
 
 ```
 y_stride     = ALIGN(w, 512)      y_scanlines  = ALIGN(h, 512)
@@ -150,7 +150,7 @@ for (uint32_t r = 0; r < uv_rows; ++r)
 | 1 | `DaguNv12Target` 作为**新增**方法/结构进 `AppleD5500Abi.h`（**不动** selector 0–7 与 `kDispatchTable` 尺寸） | host 单测拒坏几何；`MapPixelBufferIn` 不变 |
 | 2 | 导入 + pin：`withAddressRange` + `prepare` + `WalkPages`，单一 owner，`maint_pins` 风格 | 导入/释放 1,000 次 `vm_stat` 前后无 wired 页泄漏 |
 | 3 | 拷贝 + `dc civac` + 发布：§5 逐行拷贝、`MaintainPhysicalRange`、抬 seed（先 A） | 每帧 `seed_before≠seed_after`、`disp_dir == disp_ret`、`surface_fallback` 不增长 |
-| 4 | Metal 路径：重转换计数每帧 +1，`MAX_IN_FLIGHT` 不出现 >1 帧停顿 | `converted_count` ≈ 帧数；`WaitFence` p99 < 4 ms（基线见 `_work/log/2026-12-12-gpu-handover.md` §3） |
+| 4 | Metal 路径：重转换计数每帧 +1，`MAX_IN_FLIGHT` 不出现 >1 帧停顿 | `converted_count` ≈ 帧数；`WaitFence` p99 < 4 ms（基线原见 `_work/log/2026-12-12-gpu-handover.md` §3，该日志目录 2026-12-17 已清理，以本表数值为准） |
 | 5 | 零拷贝变体（可选）：客户端 `bpr=ALIGN(w,512)`，直接解码进导入页 | CPU 拷贝时间 → 0；输出 CRC 与 v137 一致 |
 
 ## 8. 风险 / 待验证

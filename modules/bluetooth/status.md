@@ -3,13 +3,22 @@
 > 状态：**M5 蓝牙 Phase A 满分验收（`v66`，2026-12-10）**——`bt.probe` 在真机打印 `outcome=ok stage=9`，
 > `EDL_PATCH_VER_REQ` 与 `HCI_Reset` 都在毫秒级拿到正确应答（`status=0x00`、`rx_tail=-`、零丢包）。
 > Phase A 的目标不是"点亮蓝牙栈"，而是**一次诚实的测量**：主机侧传输（SE6 + GENI UART + 脚位 + 供电）成立。
-> **唯一事实源**：代码 `package/Bluetooth/`（`DaguBtProbe.{h,cpp}` 带硬件的半 + `DaguBtCore.h` 纯决策/纯变换 + `DaguBtHciTrace.h` H4 环）、
-> 构建 `scripts/dagu/dagu-bluetooth.py`（→ `build/dagu-bluetooth/libDaguBluetooth.a`，`board.toml` 已登记）、控制台 `bt.*`。
+> **唯一事实源**：代码 `package/drivers/Bluetooth/`（`DaguBtProbe.{h,cpp}` 带硬件的半 + `DaguBtCore.h` 纯决策/纯变换 + `DaguBtHciTrace.h` H4 环）、
+> 构建 `package/drivers/Bluetooth/build.mk`（GNU Make：`scripts/dagu/dagu.mk` 显式 include → `build/dagu/libDaguBluetooth.a`，`board.toml [kernel] archives` 已登记）、控制台 `bt.*`。
 > 本文只记录**验收证据、硬件铁证、踩坑史、门控与后续**，不重复代码注释与逐寄存器出处（那些在 `DaguBtCore.h` 文件头）。
 > 证据级别沿用 `work-rules.md` §2 四档：`已实测` / `已读取` / `待验证` / `已排除`。所有地址/哈希/计数于 2026-12-10 重新核实。
 > **2026-12-10 追加**：Phase B（`bt.phaseb`）已在 `v68` 真机满分——`outcome=ok stage=17`、3.2 Mbit/s 切速、
 > 777 片 TLV + 24 片 NVM 下载、版本跃升到 BT 5.2、3 秒扫描收到 4 台真实 BLE 设备。详见 **§8**。
 > **2026-12-10 再追加**：Phase C-1 已在 `v73`/`v75` 真机验收——SE6 的 GIC **SPI 607 / INTID 639** 是真中断、原生 QCA IBS 被吸收（`v73`），`bt.sk start` 把 `com.apple.uart.sk.bluetooth` 与它的 Skywalk kpipe 架到 SE6 上（`v75`，零 panic）。详见 **§9**；下一阶段见 [`phase-c2-plan.md`](phase-c2-plan.md)。
+> **2026-12-17 目录与构建同步（D-033 → D-036/D-037）**：`package/` 已重组为四层 `core / soc / drivers / _NO_USE`，
+> 本模块已归位 **`package/drivers/Bluetooth/`**（D-037 前为 `Bluetooth/` 一级目录，产物 `libDaguBluetooth.a`）；公共层 `package/core/Common/{debug,hwmonitor,bootlog,mmio,fs,init}`、
+> SoC 层 `package/soc/Qcom/`、板级编排 `package/core/Board/`、内核钩子 `package/core/SysHook/`。
+> 构建自 `72b02b3` 起不再有每模块 Python 脚本：统一 `scripts/dagu/dagu.mk` + `package/drivers/Bluetooth/build.mk`
+> （固件 blob 由 `scripts/dagu/dagu-cc.py gen-bt-fw` 生成到 `build/dagu/obj/Bluetooth/DaguBtFirmwareBlob.cpp`）；
+> 用户态 `dagu-bt-userland.py` 下沉 `scripts/dagu/userland/`；SysHook Phase 3 瘦身完成（`9e1ca1c` / `_work@6dd6f55`，净 −1,231 行）——
+> `addon.bin`/`launchd` 编排唯一归 `scripts/dagu/compose-hooks.py`，`build-boot.sh` 自动加载 `build/hooks/hooks-build.env`（`NO_HOOKS=1` 可关）；
+> 存储已是 Wave 2 单 47 GiB APFS 整盘容器（`package/drivers/UfsDisk/`，无 Data seed `boot.img`）。
+> 本文以下所有寄存器、日志、哈希与验收事实一律不变，仅路径与构建入口按现行布局校正。
 
 ---
 
@@ -19,7 +28,7 @@
 |---|---|
 | 归档镜像 | `gen/img/boot-v66-bt-se6-wifi-alloc-20261210.img`（`169,926,656 B`） |
 | SHA-256 | `d229ff91b4929e2012f6e5aa8de3854532f685eb15aff8bf14f895fa66c6a0a9`（2026-12-10 复算一致） |
-| host 门禁 | **774 checks PASS** + `DaguBtProbe.cpp` `-fsyntax-only` 类型检查通过（`sh package/Bluetooth/tests/run-host-tests.sh`） |
+| host 门禁 | **774 checks PASS** + `DaguBtProbe.cpp` `-fsyntax-only` 类型检查通过（`sh package/drivers/Bluetooth/tests/run-host-tests.sh`） |
 | 真机结论 | `bt.probe` → **`outcome=ok stage=9`**：ROM 版本读取 + `HCI_Reset` 双双成功 |
 | 丢包 | RX 环零残留（`rx_tail=-`），无超时、无重试、无 `tx-fail` |
 
@@ -114,7 +123,7 @@ SoC 固定角色序为 `CTS(16) RTS(17) TX(18) RX(19)`，探针为每个角色�
 | 阶段 | `stage` 1..9 = Phase A（9 = `HCI_Reset` 应答已解析），10..17 = Phase B（`firmware`/`switch`/`verify`/`tlv`/`nvm`/`reset`/`version`/`scan`，见 §8.3）；失败时它就是"卡在哪" |
 | outcome | Phase A 12 档：`idle` / `ok` / `no-window` / `clk-fail` / `no-fw` / `tx-fail` / `rx-timeout` / `bad-event` / `status-nonzero` / `busy` / `rom-alive` / `no-power`；`bt.phaseb` 另有 15 档 `DaguBtPhaseBOutcome`（`idle`/`ok`/`no-firmware`/`no-phase-a`/`clk-fail`/`tx-fail`/`rx-timeout`/`bad-event`/`status-nonzero`/`baud-fell-back`/`tlv-fail`/`nvm-fail`/`fw-not-live`/`scan-fail`/`busy`），语义见 §8.3 |
 | 控制台 | `bt.status`（Phase B/C-1 各自的小结行 + 模式/复位开关/outcome/stage/环形缓冲计数）、`bt.probe`（惰性初始化后整序列重跑）、`bt.probe loopback`（SE 内部 5 字节回环，不需要模组/轨/脚位——"UART 一个字节都没出来"时先跑它）、`bt.phaseb [slow]`（Phase B 全套：3.2 Mbit/s 切速 → TLV/NVM 下载 → 版本复核 → 3 秒被动扫描；`slow` = 始终留在 115200 的止损路径）、`bt.irqtest [slow]`（Phase C-1：把 SE6 的 SPI 607 接成真中断、跑两次 HCI 往返；`slow` = 先把链路放回 115200）、`bt.sk [status\|start\|stop]`（Phase C-1：起停 `com.apple.uart.sk.bluetooth` 的 Skywalk 传输；裸 `bt.sk` 只读、不启动）、`bt.trace`（H4 环 raw dump）、`bt.help` |
-| 依赖方向 | 只链接 `package/Common/DebugUtil`（v2，`TAG_BLUETOOTH/BT_CORE`）；两个入口是纯 C（`dagu_bt_probe_init` / `dagu_bt_handle_command`），控制台由 `package/UsbDagu` **弱导入** ⇒ 没有本 archive 时命令自然落空 |
+| 依赖方向 | 只链接 `package/core/Common/debug`（v2，`TAG_BLUETOOTH/BT_CORE`）；两个入口是纯 C（`dagu_bt_probe_init` / `dagu_bt_handle_command`），控制台由 `package/drivers/Usb` **弱导入** ⇒ 没有本 archive 时命令自然落空 |
 | 失败姿态 | 每次轮询有界、永不 panic、永不阻塞启动；`no-fw` 单独成一档，因为"SE 里是 I2C 固件"和"控制器不应答"是两种完全不同的病 |
 
 ---
@@ -133,24 +142,24 @@ SoC 固定角色序为 `CTS(16) RTS(17) TX(18) RX(19)`，探针为每个角色�
 
 ```sh
 # 纯决策层 + 内核半类型检查（含 H4 帧、解析器、时钟算术、TLMM 映射、HCI 环、loopback 守卫）
-sh package/Bluetooth/tests/run-host-tests.sh      # 1,742 checks PASS（`v75`）
+sh package/drivers/Bluetooth/tests/run-host-tests.sh      # 1,742 checks PASS（`v75`）
 ```
 
 | 证据 | 位置 |
 |---|---|
-| 硬件事实与出处（SE6/RCG/halt/投票/脚位/轨/波特率/`S_CLK_CFG=0x41`） | `package/Bluetooth/DaguBtCore.h` 文件头 + §1–§8 |
+| 硬件事实与出处（SE6/RCG/halt/投票/脚位/轨/波特率/`S_CLK_CFG=0x41`） | `package/drivers/Bluetooth/DaguBtCore.h` 文件头 + §1–§8 |
 | outcome/stage/loopback 状态机与判据（纯函数，host 全测） | `DaguBtCore.h` §9/§9b |
-| 内核半：映射、脚位、RCG、GENI 编程、H4 收发、`bt.*` | `package/Bluetooth/DaguBtProbe.cpp` |
-| 引导参数与控制台契约 | `package/Bluetooth/DaguBtProbe.h` |
-| H4 事件/命令环（`bt.trace`） | `package/Bluetooth/DaguBtHciTrace.h` |
-| host 测试与门禁 | `package/Bluetooth/tests/bt_host_tests.cpp`、`tests/run-host-tests.sh` |
-| 构建登记 | `board.toml`（`dagu/dagu-bluetooth.py`）、`scripts/dagu/dagu-bluetooth.py` |
+| 内核半：映射、脚位、RCG、GENI 编程、H4 收发、`bt.*` | `package/drivers/Bluetooth/DaguBtProbe.cpp` |
+| 引导参数与控制台契约 | `package/drivers/Bluetooth/DaguBtProbe.h` |
+| H4 事件/命令环（`bt.trace`） | `package/drivers/Bluetooth/DaguBtHciTrace.h` |
+| host 测试与门禁 | `package/drivers/Bluetooth/tests/bt_host_tests.cpp`、`tests/run-host-tests.sh` |
+| 构建登记 | `board.toml [kernel] archives`（`dagu/dagu-make.py all`）、`scripts/dagu/dagu.mk`、`package/drivers/Bluetooth/build.mk` |
 | 镜像与哈希（Phase A） | `gen/img/boot-v66-bt-se6-wifi-alloc-20261210.img` |
 | 镜像与哈希（Phase B） | `gen/img/boot-v68-bt-phaseb-wifi-phaseb-done-20261210.img`（SHA-256 见 §8.1） |
 | 镜像与哈希（Phase C-1） | `gen/img/boot-v73-wifi-iova-bt-ibs-20261210.img`、`gen/img/boot-v75-wifi-civac-ap-bt-oid2-20261210.img`（SHA-256 见 §9.1） |
-| Phase C-1 规格（`bt.irqtest` / `bt.sk` / `kern.qbt_*` 的 OID2 契约） | `package/Bluetooth/DaguBtTransportCore.h`、`DaguBtSkCore.h` |
+| Phase C-1 规格（`bt.irqtest` / `bt.sk` / `kern.qbt_*` 的 OID2 契约） | `package/drivers/Bluetooth/DaguBtTransportCore.h`、`DaguBtSkCore.h` |
 | Phase C-2 实施计划（BlueTool/QcaBTType0 union-mount + TrustCache + ADT） | [`phase-c2-plan.md`](phase-c2-plan.md)、[`phase-c-design.md`](phase-c-design.md) §C-2 |
-| Phase B 规格（stage 10..17 / 切速 / TLV+NVM / outcome / SHA-256） | `package/Bluetooth/DaguBtPhaseB.h`、`DaguBtFirmware.h` |
+| Phase B 规格（stage 10..17 / 切速 / TLV+NVM / outcome / SHA-256） | `package/drivers/Bluetooth/DaguBtPhaseB.h`、`DaguBtFirmware.h` |
 | 路线图归口 | [`../../knowledge/dagu-roadmap.md`](../../knowledge/dagu-roadmap.md) §M5 |
 
 ---
@@ -163,7 +172,7 @@ sh package/Bluetooth/tests/run-host-tests.sh      # 1,742 checks PASS（`v75`）
 |---|---|
 | 归档镜像 | `gen/img/boot-v68-bt-phaseb-wifi-phaseb-done-20261210.img`（`169,926,656 B`） |
 | SHA-256 | `3e07b27c2c79c4959bbbec487e7e4e64a2cd63c24961d35ea8dec36ec252b0a4`（2026-12-10 复算一致） |
-| host 门禁 | **1,128 checks PASS**（`sh package/Bluetooth/tests/run-host-tests.sh`）+ `DaguBtProbe.cpp` `-fsyntax-only` 类型检查 |
+| host 门禁 | **1,128 checks PASS**（`sh package/drivers/Bluetooth/tests/run-host-tests.sh`）+ `DaguBtProbe.cpp` `-fsyntax-only` 类型检查 |
 | 真机结论 | `bt.phaseb` → **`outcome=ok stage=17`**（17 = `scan`，Phase B 最后一级） |
 | 切速 | 3.2 Mbit/s：SE6 时钟 **51.2 MHz** = `GPLL0_OUT_EVEN` 300 MHz × **64 / 375**、divider 1；切速后先在**新速率上**做一次真实 HCI 往返（`verify`）才继续下载 |
 | 固件下载 | **777 片 TLV + 24 片 NVM** 全部通过，共 **927 ms**；NVM 只改**内存副本**：`patched=2/50 tags`，tag 17 的 `baud +1=0x11`、tag 27 DeepSleep 关、tag 2 `BD_ADDR` 保留 |
@@ -180,9 +189,9 @@ sh package/Bluetooth/tests/run-host-tests.sh      # 1,742 checks PASS（`v75`）
 | `htbtfw20.tlv` | 188,628 | `37293f3583b9ebbbb6e7b5db7f3c8265bf732e4d56e10901a3ea5d93b6cb8968` |
 | `htnv20.bin` | 5,733 | `7357f445b61276093820c8ec4a53e4988be286bbbc728b3e3527c5f146cfc182` |
 
-- 落点：`package/Bluetooth/firmware/`（**gitignored**）；来源（平板 `/vendor/firmware_mnt/image/`，HyperOS 2.0.10.0）与哈希登记在
-  `proprietary-files.txt` 的 `bt/htbtfw20.tlv` / `bt/htnv20.bin` 两行；说明见 `package/Bluetooth/firmware/README.md`。
-- 构建期：`scripts/dagu/dagu-bluetooth.py` 读这两个文件、**校验 SHA-256**，生成 `build/dagu-bluetooth/DaguBtFirmwareBlob.cpp`
+- 落点：`package/drivers/Bluetooth/firmware/`（**gitignored**）；来源（平板 `/vendor/firmware_mnt/image/`，HyperOS 2.0.10.0）与哈希登记在
+  `proprietary-files.txt` 的 `bt/htbtfw20.tlv` / `bt/htnv20.bin` 两行；说明见 `package/drivers/Bluetooth/firmware/README.md`。
+- 构建期：`scripts/dagu/dagu-cc.py gen-bt-fw`（`package/drivers/Bluetooth/build.mk` 调用）读这两个文件、**校验 SHA-256**，生成 `build/dagu/obj/Bluetooth/DaguBtFirmwareBlob.cpp`
   （`const UINT8[]` + 长度 + 摘要字符串）**嵌进内核**——真机上跑的就是被钉住的那两份字节，摘要不符直接构建失败。
 - 缺文件仍可构建：脚本退化为空桩（`bytes=0` / `dagu_bt_firmware_present=0`），`bt.phaseb` 在碰控制器之前答 `outcome=no-firmware`。
 - 为什么必须是 `ht*20` 这组名字：`EDL_PATCH_VER_REQ` 答 `soc=0x400a0200` ⇒ `rom_ver=((soc&0xF00)>>4)|(soc&0xF)=0x20`（`btqca.c:351-352`），
@@ -223,7 +232,7 @@ RAM patch 不持久，最坏只是回到 ROM，不存在"刷砖"这个失败面�
 | SHA-256（中断） | `71b8bfd52988b2d38bbd2e8759ac1a4d7109c2ce2397e1863ef2840c9c84d1f2`（2026-12-10 复算一致） |
 | 归档镜像（Skywalk） | `gen/img/boot-v75-wifi-civac-ap-bt-oid2-20261210.img`（`169,926,656 B`） |
 | SHA-256（Skywalk） | `ecc8fc7ef3810646259b3c4332ad4b17aa5727f5b291ffba812789df71dc3ff9`（2026-12-10 复算一致） |
-| host 门禁 | **1,742 checks PASS**（`sh package/Bluetooth/tests/run-host-tests.sh`）+ 内核半 `-fsyntax-only` 类型检查 |
+| host 门禁 | **1,742 checks PASS**（`sh package/drivers/Bluetooth/tests/run-host-tests.sh`）+ 内核半 `-fsyntax-only` 类型检查 |
 | 中断结论 | `bt.irqtest` → **`ok=1`**：SPI 607 / INTID 639 是真中断，且原生 IBS 控制字节不再污染 H4 帧流 |
 | 用户态结论 | `bt.sk start` → **`state=running`**：`kern_control` + Skywalk kpipe + 三个 `kern.qbt_*` sysctl 全部就位，**零 panic** |
 

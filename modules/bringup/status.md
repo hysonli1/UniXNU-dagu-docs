@@ -1,8 +1,15 @@
 # bringup 状态（真机启动）
 
-更新：2026-11-30（首次用本机构建产物上真机）
+更新：2026-11-30（首次用本机构建产物上真机；下方各节均为当时的原始记录）
+
+> **2026-12-17 顶层现状（本节为最新真值，优先于下方历史）**：
+> - 存储栈已是**单 47 GiB 动态 APFS 整盘容器**（`package/drivers/UfsDisk/`，Wave 2 真机验收通过），不再有 `NativeUfs` 三容器 + RAM 影子盘 + overlay 的 Data 写失败模式；旧驱动归档在 `package/_NO_USE/NativeUfs/`。
+> - `owner-staged-apps=1`（33 个预装系统应用叠挂 + `IconState.plist >= 2500 B` 自愈）已真机验收通过：`UniXNU-dagu@61f3cdb`，黄金镜像 `gen/img/boot-staged-apps-selfheal-20261217-0845.img`。
+> - `package/` 已重组为 **`core/`、`soc/`、`drivers/`、`_NO_USE/` 四层**（`Common`/`Board`/`SysHook` 在 `core/`，`Qcom` 在 `soc/`，外设驱动在 `drivers/`）；用户态脚本在 `scripts/dagu/userland/`，SysHook Phase 3 已收口（`compose-hooks.py` 唯一编排 + `build/hooks/hooks-build.env` 自动加载）。
+> - 下方「本次启动」到「第七次」记录的是 **2026-11-30 早期三容器阶段**的 bring-up 过程，作为历史证据链保留；其中的 `disk2s1`、`NativeUfs`、Data store/overlay 现象均属该阶段。
+
 目标：顺利进入 iPadOS 桌面（SpringBoard）。
-阶段：**已突破**——`boot-nokdp` 不再 panic，用户态持续存活，显示管线已连续提交全屏帧（1600×2560×4）。现在需要确认屏幕内容（是否已出 UI / 卡在某静态画面）。
+阶段（2026-11-30）：**已突破**——`boot-nokdp` 不再 panic，用户态持续存活，显示管线已连续提交全屏帧（1600×2560×4）。现在需要确认屏幕内容（是否已出 UI / 卡在某静态画面）。
 
 ## 本次启动
 - 镜像：`gen/img/boot-unixnu-full-20261130-0813.img`（`fastboot boot`，未写分区）。

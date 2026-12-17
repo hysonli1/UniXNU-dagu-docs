@@ -34,12 +34,12 @@ BluetoothUIService ─┴→ bluetoothd ──XPC──→ BlueTool（启动/固
 
 | # | 层 | 新增件 | 落点 | 依据 |
 |---|---|---|---|---|
-| 1 | 内核 kext | `DaguBtSkTransport.c`（Skywalk kernel-pipe provider + `kern_ctl`）| `package/Bluetooth/transport/` → 新 archive `libDaguBtSk.a` | `ref/.../J716fBtTransport.c`:324-345、`:356`、`:618` |
-| 2 | 内核 kext | `DaguBtSe6.c`（SE6 传输后端：RCG/波特率/中断/FIFO/TLV+NVM）| 同上（复用现有 `DaguBtProbe.cpp` 的寄存器层）| `package/Bluetooth/DaguBtProbe.cpp`:108、`:121`、`:578`、`:684` |
+| 1 | 内核 kext | `DaguBtSkTransport.c`（Skywalk kernel-pipe provider + `kern_ctl`）| `package/drivers/Bluetooth/transport/` → 新 archive `libDaguBtSk.a` | `ref/.../J716fBtTransport.c`:324-345、`:356`、`:618` |
+| 2 | 内核 kext | `DaguBtSe6.c`（SE6 传输后端：RCG/波特率/中断/FIFO/TLV+NVM）| 同上（复用现有 `DaguBtProbe.cpp` 的寄存器层）| `package/drivers/Bluetooth/DaguBtProbe.cpp`:108、`:121`、`:578`、`:684` |
 | 3 | 用户态 | `BlueTool` + `QcaBTType0.dylib` 落入 owner Data 并 union-mount 到 `/usr/libexec/bluetooth/`、`/System/Library/…` | 由 boot addon（`/private/var/bt`）+ `patches/xnu/dagu-bt-addon-mount.patch` 挂载 | `ref/package/wireless/bt/BlueTool.c`:79 |
 | 4 | TrustCache / ADT | owner trust module 追加 3 条 CDHash（BlueTool、QcaBTType0、可选 patched bluetoothd）；boot-args `bt-addon=1`；ADT 补蓝牙节点 | `scripts/dagu/build-dagu-owner-trust.py`（现成 `--entry-constraint-category`）、`board.toml` | `scripts/dagu/build-dagu-owner-trust.py`:46-48、`:96-97`；`ref/board.toml`:145 |
 
-`constraintCategory`：现网 GPU/MSL 补丁条目用 **7**（`scripts/dagu/dagu-lockdown-pairtrust.py`:45-47、`:531`），默认条目为 0；
+`constraintCategory`：现网 GPU/MSL 补丁条目用 **7**（`scripts/dagu/userland/dagu-lockdown-pairtrust.py`:45-47、`:531`），默认条目为 0；
 AMFI 按 category 选启动约束模板，**0 = 未分配**。Phase C 的 BlueTool/QcaBTType0 先沿用 7，
 若 BlueTool 在 launch 阶段被拒（日志 `AMFI: launch constraint`），再逐 CDHash 单独调 category 实测，不改共享默认值。
 
@@ -54,7 +54,7 @@ AMFI 按 category 选启动约束模板，**0 = 未分配**。Phase C 的 BlueTo
 | 状态查询 | `kern.qbt_boot` / `kern.qbt_firmware` / `kern.qbt_power_on` | `:555`、`:557`、`:590` |
 | 目标侧新增 | `kern.bt_hci`（**dagu 命名**：`bt.hci` 控制台命令读它，见 C-1 验收）| 本设计新增 |
 
-> 说明：`bt.hci` 是**我们自己**的状态入口（Phase A/B 已有 `bt.status`/`bt.probe` 家族，`package/Bluetooth/DaguBtProbe.cpp`:207、`:121`），
+> 说明：`bt.hci` 是**我们自己**的状态入口（Phase A/B 已有 `bt.status`/`bt.probe` 家族，`package/drivers/Bluetooth/DaguBtProbe.cpp`:207、`:121`），
 > 不冒充 Apple sysctl；`kern.qbt_*` 三个则必须保留原名——BlueTool 会 `sysctlbyname("kern.qbt_power_on")`（`BlueTool.c`:25）。
 ### 1.4 数据面契约（照抄即可，不要"优化"）
 
@@ -95,7 +95,7 @@ D4 是本阶段唯一的「未知硬件」：中断号 607（IntID 639）注册�
 | `ref/package/wireless/J716fBtTransport.h` | 照抄 | ops 契约即 C-1 的模块边界 |
 | `ref/package/wireless/bt/BlueTool.c`（89 行）| **直接二进制使用**，源码只做行为参考 | 用户态适配器，不重编 |
 | `ref/package/wireless/bt/Type0.c`（217 行）| 源码保留为证据；dagu 用 IPSW 原 dylib | Type-0 表随 iOS 版本变，重编风险高于收益 |
-| `package/Bluetooth/DaguBtProbe.cpp` | **改**：抽出寄存器层为 `bt_regs_*`，探针与传输层共用 | 避免第二份 RCG/GPIO/TCS 代码 |
+| `package/drivers/Bluetooth/DaguBtProbe.cpp` | **改**：抽出寄存器层为 `bt_regs_*`，探针与传输层共用 | 避免第二份 RCG/GPIO/TCS 代码 |
 | `ref/scripts/patch-j716f-bluetoothd.py` | **待核**（未读全文）| 仅当 C-3 确需 patch `bluetoothd` 时才评估 |
 
 ---
@@ -111,9 +111,9 @@ D4 是本阶段唯一的「未知硬件」：中断号 607（IntID 639）注册�
 
 | 文件 | 内容 |
 |---|---|
-| `package/Bluetooth/transport/DaguBtSkTransport.c/.h` | Skywalk provider + `kern_ctl`（照 `J716fBtTransport.c` 的 8 个 nexus 回调：`pre_connect/connected/pre_disconnect/disconnected/ring_init/ring_fini/sync_tx/sync_rx`，`:165-310`）|
-| `package/Bluetooth/transport/DaguBtSe6.c` | 后端 ops：`wake/power/receive/tx_pending/tx_take`（`J716fBtTransport.h`:11-21 的接口即契约），内部调 `DaguBtProbe.cpp` 已有寄存器层 |
-| `package/Bluetooth/transport/DaguBtHciState.h` | `bt.hci` 状态块：`state/baud/tx_frames/rx_frames/irq_count/poll_fallback` |
+| `package/drivers/Bluetooth/transport/DaguBtSkTransport.c/.h` | Skywalk provider + `kern_ctl`（照 `J716fBtTransport.c` 的 8 个 nexus 回调：`pre_connect/connected/pre_disconnect/disconnected/ring_init/ring_fini/sync_tx/sync_rx`，`:165-310`）|
+| `package/drivers/Bluetooth/transport/DaguBtSe6.c` | 后端 ops：`wake/power/receive/tx_pending/tx_take`（`J716fBtTransport.h`:11-21 的接口即契约），内部调 `DaguBtProbe.cpp` 已有寄存器层 |
+| `package/drivers/Bluetooth/transport/DaguBtHciState.h` | `bt.hci` 状态块：`state/baud/tx_frames/rx_frames/irq_count/poll_fallback` |
 | `scripts/dagu/dagu-bt-sk.py` | 编 `build/dagu-bt-sk/libDaguBtSk.a`（一个 TU 两个入口，照 `dagu/bluetooth.py` 模式）|
 | `board.toml` + `configs/dagu_defconfig` | 登记脚本；`-force_load` 追加 archive（现网 11 个 archive 的同一行，`dagu_defconfig`:73）|
 
@@ -171,7 +171,7 @@ D4 是本阶段唯一的「未知硬件」：中断号 607（IntID 639）注册�
 
 ## 5. 开工顺序与门禁
 
-1. C-1 代码（`DaguBtSkTransport.c` + `DaguBtSe6.c`）→ host 单测（`package/Bluetooth/tests/`，现 774→目标 ≥850 checks）；
+1. C-1 代码（`DaguBtSkTransport.c` + `DaguBtSe6.c`）→ host 单测（`package/drivers/Bluetooth/tests/`，现 774→目标 ≥850 checks）；
 2. `board.toml`/`defconfig` 登记 → 只重建 payload+bootimg（改 ADT/内核参数必须重跑 `unixnu defconfig`）；
 3. 真机 C-1 四项验收全绿 → 才允许写 `patches/xnu/dagu-bt-addon-mount.patch`；
 4. C-2 需要**新二进制**（BlueTool/QcaBTType0 从 IPSW 取，`proprietary-files.txt` 记 sha256）——取不到则 C-2 停在这一步，不硬编码路径猜。
