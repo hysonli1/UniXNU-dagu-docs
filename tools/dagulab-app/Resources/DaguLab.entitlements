@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  DaguLab.app (App-0) entitlements — exactly one key, the same one dagu-diagd ships
+  (package/core/Common/hwmonitor/diagd/dagu-diagd-entitlements.plist):
+
+    com.apple.private.security.no-container
+
+  It lets the process run outside a data container. That is the whole point of the App-0
+  experiment: with no container, the sandbox profile is the interesting variable for
+  sysctlbyname("kern.hw_mon_read") — if the read still returns EPERM the app shows the errno
+  and falls back to HTTP :8766, and that difference is the result we are after.
+
+  Deliberately NOT listed: every com.apple.security.* / com.apple.private.* key we do not
+  need (no camera, no microphone, no TCC bypass, no task_for_pid). A probe that asks for more
+  than it measures proves nothing. The note in the diagd plist applies here too: the exact key
+  is com.apple.private.security.no-container, not com.apple.security.no-container.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.private.security.no-container</key>
+	<true/>
+</dict>
+</plist>

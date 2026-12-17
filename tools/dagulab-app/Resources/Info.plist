@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  DaguLab.app (App-0) Info.plist — one screen, one executable, one PNG icon.
+
+  The pinned keys (CFBundleExecutable/Identifier/Name/DisplayName/PackageType/Version/
+  ShortVersionString/MinimumOSVersion/SupportedPlatforms/UIDeviceFamily/IconFiles) are read
+  back and enforced by scripts/dagu/userland/dagulab-app-userland.py, so a rename here fails
+  the build instead of producing a bundle iPadOS refuses to launch.
+
+  UIDeviceFamily = [2] is iPad-only: this probe is built for the dagu tablet and must not
+  claim iPhone layouts. UILaunchScreen (empty dict) is what makes iPadOS 17 run the app
+  full-screen at native resolution instead of in the legacy compatibility letterbox.
+
+  The icon is declared twice on purpose, and both names resolve to the same generated file:
+
+    CFBundleIconFiles            ["AppIcon76x76@2x.png"]   the pinned legacy name, used verbatim
+    CFBundleIcons~ipad           AppIcon76x76              the modern iPad key; the system appends
+                                                           @2x.png, so it lands on the same file
+
+  A missing icon is not a cosmetic problem here: a blank home-screen tile is indistinguishable
+  from a bundle iPadOS refused to register, which is exactly the failure this probe exists to
+  rule out. The builder re-reads this plist, resolves every declared name against the files
+  that are actually in the bundle, and fails the build if one does not resolve.
+
+  The NS* usage strings are declared even though only CoreMotion and localhost networking are
+  exercised: a missing usage string is a hard crash (not a prompt) the moment a framework
+  touches the corresponding service, which would be indistinguishable from a signing bug.
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>DaguLab</string>
+	<key>CFBundleExecutable</key>
+	<string>DaguLab</string>
+	<key>CFBundleIconFiles</key>
+	<array>
+		<string>AppIcon76x76@2x.png</string>
+	</array>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>AppIcon76x76</string>
+			</array>
+		</dict>
+	</dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.unixnu.dagulab</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>DaguLab</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>iPhoneOS</string>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>MinimumOSVersion</key>
+	<string>17.0</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>DaguLab 读取本机 127.0.0.1:8766 的 dagu 节点数据，作为 kern.hw_mon_read 被拒时的回落通道。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>DaguLab App-0 不采集音频；声明此项只为让探针在完整媒体清单下也能通过启动检查。</string>
+	<key>NSMotionUsageDescription</key>
+	<string>DaguLab 读取本机加速度计、陀螺仪、磁力计与气压计，用于验证 iPadOS 原生 CoreMotion 链路。</string>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UIStatusBarStyle</key>
+	<string>UIStatusBarStyleLightContent</string>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
+	<key>UIViewControllerBasedStatusBarAppearance</key>
+	<false/>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>2</integer>
+	</array>
+</dict>
+</plist>
