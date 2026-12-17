@@ -524,6 +524,7 @@
             '<button class="mv-btn" data-a="play">播放</button>' +
             '<button class="mv-btn" data-a="mute">静音</button>' +
             '<button class="mv-btn" data-a="next">下一个片子</button>' +
+            '<button class="mv-btn" data-a="download" disabled>下载</button>' +
             '<button class="mv-btn" data-a="stop">停止</button>' +
           '</div>' +
         '</div>';
@@ -533,6 +534,7 @@
       D.hint = root.querySelector('[data-r="hint"]');
       D.video = root.querySelector('[data-r="video"]');
       D.btnPlay = root.querySelector('[data-a="play"]');
+      D.btnDl = root.querySelector('[data-a="download"]');
       var btnMute = root.querySelector('[data-a="mute"]');
       M = metricStrip(root.querySelector('[data-r="metrics"]'), KEYS);
       D.vpu = createVpu(updateVpu);
@@ -554,6 +556,7 @@
         if (!S.ordered.length) return;
         select((S.cur + 1) % S.ordered.length);
       });
+      D.btnDl.addEventListener('click', downloadCurrent);
       root.querySelector('[data-a="stop"]').addEventListener('click', function () { stopAll(false); });
 
       var v = D.video;
@@ -895,6 +898,7 @@
       S.vpuPeak = 0; S.decBase = S.kdec;
       cancelRvfc(v);
       markActive(src.url);
+      syncDlBtn(src);
       setState(src.url, 'run');
       KEYS.forEach(function (k) { setM(M, k, '—'); });
       setM(M, '片名', p.label + ' · ' + shortName(src.name));
@@ -917,6 +921,39 @@
         });
       }
       startTimer();
+    }
+
+    function fileExt(n) {
+      var m = /\.([a-z0-9]+)$/i.exec(String(n || ''));
+      return m ? m[1].toUpperCase() : '';
+    }
+
+    function syncDlBtn(src) {
+      if (!D.btnDl) return;
+      if (!src || !src.url) {
+        D.btnDl.disabled = true;
+        D.btnDl.textContent = '下载';
+        D.btnDl.title = '';
+        return;
+      }
+      var ext = fileExt(src.name);
+      D.btnDl.disabled = false;
+      D.btnDl.textContent = ext ? ('下载 ' + ext) : '下载';
+      D.btnDl.title = '下载 ' + src.name + (src.size ? ' (' + fmtMB(src.size) + ')' : '');
+    }
+
+    function downloadCurrent() {
+      var o = (S.cur >= 0 && S.cur < S.ordered.length) ? S.ordered[S.cur] : null;
+      if (!o || !o.src || !o.src.url) { logg(ID, '先选片源', 'warn'); return; }
+      var src = o.src;
+      var sep = src.url.indexOf('?') >= 0 ? '&' : '?';
+      var a = document.createElement('a');
+      a.href = src.url + sep + 'download=1';
+      a.download = src.name || 'video.mp4';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      logg(ID, '下载 [' + o.tag + '] ' + src.name + (src.size ? ' · ' + fmtMB(src.size) : ''), 'pass');
     }
 
     function shortName(n) {
@@ -978,6 +1015,7 @@
       resetFps();
       S.decBase = null;
       markActive('');
+      syncDlBtn(null);
       KEYS.forEach(function (k) { setM(M, k, '—'); });
       if (!quiet) {
         stat(ID, 'idle', '已停止');

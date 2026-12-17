@@ -10,7 +10,7 @@ Routes
   /                        index.html (static shell)
   /css/* /js/*             static, Cache-Control: no-cache
   /api/videos              json list of --videos media
-  /videos/<f> /<f>.mp4     media stream with HTTP Range (206); also .mov .webm .mkv
+  /videos/<f> /<f>.mp4     media stream with HTTP Range (206); ?download=1 forces attachment; also .mov .webm .mkv
                            (.webm -> video/webm, .mkv -> video/x-matroska)
   /encode-test.html        -> 302 /#encode
   /diag-h264.html          -> 302 /#encode
@@ -256,7 +256,7 @@ class Handler(BaseHTTPRequestHandler):
             return 'invalid'
         return start, end
 
-    def _send_file(self, path, cache='no-cache', head_only=False):
+    def _send_file(self, path, cache='no-cache', head_only=False, download_name=None):
         try:
             size = os.path.getsize(path)
         except OSError:
@@ -278,6 +278,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(length))
         self.send_header('Accept-Ranges', 'bytes')
         self.send_header('Cache-Control', cache)
+        if download_name:
+            safe_ascii = ''.join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else '_' for ch in download_name)
+            self.send_header('Content-Disposition',
+                             'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (safe_ascii, quote(download_name)))
         if rng:
             self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
         self.end_headers()
@@ -341,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         if not head_only:
             self._write(pem)
 
-    def _video(self, name, head_only=False):
+    def _video(self, name, head_only=False, download=False):
         name = os.path.basename(unquote(name))
         if not name or name.startswith('.') or '..' in name:
             self._text('not found', 404)
@@ -350,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
         if not os.path.isfile(path):
             self._text('not found', 404)
             return
-        self._send_file(path, 'no-cache', head_only)
+        self._send_file(path, 'no-cache', head_only, download_name=name if download else None)
 
     # -- routing ----------------------------------------------------------
     def do_GET(self):
@@ -400,7 +404,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path.startswith('/videos/'):
-            self._video(path[len('/videos/'):], head_only)
+            dl = parse_qs(parsed.query).get('download', [''])[0].lower() in ('1', 'true', 'yes')
+            self._video(path[len('/videos/'):], head_only, download=dl)
             return
         if path.startswith('/css/') or path.startswith('/js/'):
             target = self._safe(ROOT, path)
@@ -410,7 +415,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._text('not found', 404)
             return
         if os.path.splitext(path)[1].lower() in MEDIA_EXT:
-            self._video(path, head_only)
+            dl = parse_qs(parsed.query).get('download', [''])[0].lower() in ('1', 'true', 'yes')
+            self._video(path, head_only, download=dl)
             return
         self._text('not found', 404)
 
