@@ -52,15 +52,34 @@ import asyncio
 import json
 import sys
 
-from pymobiledevice3.lockdown import create_using_usbmux
+from pathlib import Path
+import plistlib
+from pymobiledevice3.exceptions import MuxException
+from pymobiledevice3.lockdown import PlistUsbmuxLockdownClient, create_using_usbmux
 from pymobiledevice3.services.afc import AfcService
 
 DIR = "diag"
 FLAG = "diag/enable"
+PAIR_CACHE = Path("/tmp/dagu-pair-cache")
+
+_orig_save_pair_record = PlistUsbmuxLockdownClient.save_pair_record
+
+
+async def _safe_save_pair_record(self):
+    try:
+        await _orig_save_pair_record(self)
+    except MuxException:
+        PAIR_CACHE.mkdir(parents=True, exist_ok=True)
+        record_path = PAIR_CACHE / f"{self.identifier}.plist"
+        record_path.write_bytes(plistlib.dumps(self.pair_record))
+
+
+PlistUsbmuxLockdownClient.save_pair_record = _safe_save_pair_record
 
 
 async def run(op, udid):
-    lockdown = await create_using_usbmux(serial=udid or None)
+    PAIR_CACHE.mkdir(parents=True, exist_ok=True)
+    lockdown = await create_using_usbmux(serial=udid or None, pairing_records_cache_folder=PAIR_CACHE)
     async with AfcService(lockdown=lockdown) as afc:
         if op == "start":
             if not await afc.exists(DIR):

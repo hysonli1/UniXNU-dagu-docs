@@ -1,108 +1,165 @@
-# `package/drivers/Sensors/` — 传感器 Hub 架构与工作拆解（设计底账）
+# `package/drivers/Sensors/` — 传感器 Hub 架构与工作拆解（权威设计底账）
 
-> 状态：**P0-1 / P0-2 / P0-3 ✅ v11b 验收；P0-4 合成 Motion HID ✅ 阶段达成（v12h，2026-12-08：`p` 竖屏 / `ud` 倒立实机旋转流畅，`dagu-sensors=15`，415 s 零报错）**；90°/270° 横屏**已于 2026-12-10 定因**——不是 UI-session stall，而是用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture（`bridge/NativeMetalTexture.rs:73-75`），`backboardd` `[2560×1600]` framebuffer `Failed to allocate` 且未进内核 ⇒ 需用户态旋转渲染目标，用户拍板主线性能优先、横屏专题延后。**S0 精核事实与 ABI 实证冻结在 [`hardware/p0-facts.md`](hardware/p0-facts.md)**（引脚 / PPID / 寄存器 / 1S2P 合成规则 / 21H461 HID ABI），实现与实机实证以那份为准。
-> **2026-12-17 路径同步**：模块已迁入四层布局，目录 `package/Sensors/` → **`package/drivers/Sensors/`**；电量/PMIC/电源上报随供电域拆到 `package/drivers/Power/battery/{fuel,pmic,source}/`（见 §2 迁移说明）。
-> 证据来源：Android 实机导出 `deviceinfo_20261207-12_53_07.txt`、真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`refs/dagu/kernel_devicetree/qcom/dagu-sm8250.dtsi`、21H461 `kernelcache.decompressed`。
+> 状态：
+> - **P0-1..P0-3 ✅ v11b 验收**（电量/PMIC/电源上报已于 2026-12-17 四层重构迁至 `package/drivers/Power/battery/`）；
+> - **P0-4 合成 Motion HID ✅ v12h 验收**（2026-12-08，`p`/`ud` 实机旋转流畅；90°/270° 横屏已于 2026-12-10 定因为用户态 `AdrenoMetal` 拒绝 `rotation != 0` texture，非内核问题）；
+> - **S0 四路只读取证 ✅ 完成（2026-12-17）**；**S1-A（统一 Hub + `sink/` Motion/Compass/安全命名 Temp HID）与 S2（AP 直连 TSENS0/1 + PM8150x ADC5 + WEST 霍尔 136/138）✅ 编码、6/6 Host 单测（2831+ checks）、`check-modules.py` 与真实 arm64 `libSensors.a` 编译及 `macho_gate` 全部一次通过（2026-12-18）**，待真机 `boot.img` 实测验收；下一阶段为 **S1-B（ALS 自动亮度 `IOHIDEvent` 桥）** 与 **S3-0（SLPI 止损探针）**。
+> - 硬件与旧 P0 ABI 事实见 [`hardware/p0-facts.md`](hardware/p0-facts.md)；本文件为 `package/drivers/Sensors/` 当前权威架构、ABI 契约与分期台账（由主控 Lead 亲自维护）。
 
 ---
 
-## 1. 硬件盘点与归属分类
+## 1. S0 交叉把关结论与硬红线（2026-12-17 实证冻结）
 
-`deviceinfo` 共导出 45 条传感器条目与 41 个温度源，按物理归属分为三类：
+证据来源：21H461 `kernelcache.decompressed`、OS 卷 `044-76040-038.dmg` + SystemOS Cryptex `044-76034-038.dmg`（`dyld_shared_cache_arm64`）、真机 FDT `.cache/device-dump-20261201/fdt.dts`、原厂 `vmlinux.elf` + `refs/dagu/Xiaomi_Kernel_OpenSource`（4.19.157）、本仓 `kernel.macho` / `DaguHidInput.cpp` / `DaguAdspLoad.cpp`。
 
-### A 类 — QCOM 片上 / PMIC 自带（AP 可直读）
-| 来源 | 硬件节点 / 通路 | iPadOS 价值 |
-|---|---|---|
-| 充电状态（`qpnp-smb5`） | PMIC SPMI（observer 通道现成） | ★★★★ 配合电量计上报真实充电态 |
-| TSENS（SoC 内部 16+12 路） | `tsens@c222000` / `tsens@c223000` | ★ 热保护 / 监控指标 |
-| PMIC ADC5 / ADC_TM ×3 + 板级热敏 | `qcom,spmi-adc5`（PM8150/8150L/8150B） | ★ 监控指标 / 热保护 |
+### 1.1 iPadOS 21H461 内核与用户态契约红线
+1. **`IOHIDEventDriver` 仅支持 17 个解析组**（`IOHIDFamily.kext` debug 格式串原证）：含 `accel`、`gyro`、`orientation`（2 int）、`compass`、`temperature`、`proximity`、`vendor (primary/child)`；**明确不含 Ambient Light (ALS)、Pressure/Barometer、Humidity**。
+2. **常规启动 Matching 边界**：`IOHIDEventDriver.kext` 仅认 5 组 pair（`0x0c/1`, `0x0b/1`, `0x01/6`, `0x01/7`, `0xff0c/3`）；`0x20/{0x11,0x12,0x73,0x7a,0x8b,0x8a,0x33}` 与 `0xff00/0x23` 位于 `IOHIDEventDriverSafeBoot.kext`（其中 `0x20/0x8a` 另配 `HID Built-In Orientation Driver` + `Built-In=true`）。因此新建 HID 传感器必须沿用 **Keyboard-First 描述符头 + 覆写 `PrimaryUsagePage`/`PrimaryUsage`（及 `DeviceUsagePairs`）** 方案。
+3. **`kernel.macho` 链接边界**：仅通过 `scripts/dagu/dagu-gop-display.py` 的 `prove_layer()` 审计绑定了 `IOHIDDevice`（57 条符号），未导出 `IOHIDEventService` / `IOHIDEvent` 类符号，不可直接 C++ 继承 `IOHIDEventService`。但 `package/drivers/Touch/DaguHidInput.cpp:130-244` 已实机验证 **`IOHIDEventDriver`（`IOHIDEventService` 子类）的 vtable slot 198 = `dispatchEvent`**。
+   - **路线 A（6 类，零新内核符号审计）**：`Accel`、`Gyro`、`Orientation`、`Compass`、`Temperature`、`Proximity` → `IOHIDDevice → IOHIDEventDriver`。
+   - **路线 B（ALS + 可选 Barometer）**：挂载 `IOHIDEventDriver` 宿主以获得已注册的 `IOHIDEventService`，再经轻量审计的 `IOHIDEvent` 构造工厂 + vtable slot 198 `dispatchEvent`（并核实 `copyEvent` 槽）直出 `kIOHIDEventTypeAmbientLightSensor (12)` / `AtmosphericPressure`。
+4. **ALS → `CoreBrightness` 匹配事实**：`CoreBrightness`（`CBABModuleExternal` / `CBColorModuleiOS` / `CBEDRModule` / `BLControl`）只匹配 **`DeviceUsagePage=0x20, DeviceUsage=0x41`** + **`Built-In=true`**（不看 `Transport`/`LocationID`），消费 `kIOHIDEventTypeAmbientLightSensor (12)`；`DaguBacklight.cpp` 暴露的 `AppleARMBacklight` + `IODisplayParameters` + `FadePeriod` + `backlight-control` 已完全匹配 `CoreBrightness` 契约，无需新增背光表。True Tone 另需 `0xFF00/0x04` 169 B 颜色数据（排在基础 Lux 自动亮度之后）。
+5. **⚠️ `thermalmonitord` 防黑屏硬红线**：伪装机型 `J120AP` 加载 `/System/Library/ThermalMonitor/J120AP-Info.plist`（43 个温区），`heavy` 缓解档直接设 **`dtBacklight = 0`（黑屏）**、`dtGPU=0`、`dtCPU=2`。**严禁**任何 HID 温度服务的 `Product`/`matchName` 与 `J120AP`/`J121AP`/`J207AP`/`J208AP` 的任何原厂名重名（如 `PMU tdev*`、`PMU tjunc`、`PMGR SOC Die Temp Sensor*`、`ACC Temp Sensor*`、`gas gauge battery`、`Charger tbat`、`Ambient`、`SoCSkin`、`CGCenterSkin`、`FrontCameraDie`、`RearCameraDie`）。所有 dagu 温度服务必须带 **`Dagu ` 厂商前缀**，默认只进 `HWMonitor`，HID 发布受掩码位门控。
+6. **Magnetometer / Barometer 预期边界**：21H461 两个罗盘插件（`AppleSPUAccCompassPlugin` 等）硬匹配 `Transport="SPU"` + `0xFF00/0x0A`；`/System/Library/HIDPlugins` 无气压插件。磁力计与气压计先在 Hub 与内核事件面就位，第三方 `CMMagnetometerData` / `CMAltimeter` 效果以真机实测为准。
 
-### B 类 — `dagu` 板级外挂实体芯片
-| 器件 | 型号 | 实际挂载总线 | AP 直连? | iPadOS 价值 |
+### 1.2 dagu 物理传感器底账与红线
+| 类别 | 器件 / 节点 | 挂载总线 / 基址 | S0 冻结事实与红线 | 落地阶段 |
 |---|---|---|---|---|
-| **霍尔翻盖（两对）** | 裸 GPIO 开关 | **保护盖：AP TLMM GPIO 110（`SW_LID`）/ 121（`SW_TABLET_MODE`）**，`ACTIVE_LOW` + 15 ms 去抖 + wakeup；**无线盖：GPIO 136 / 138**（pull-up 输入，不参与熄屏） | ✅ 直接 | ★★★★★ 磁吸保护套合盖熄屏 / 开盖亮屏（细节 [`hardware/p0-facts.md`](hardware/p0-facts.md) §1） |
-| **电量计（1S2P 双计）** | **TI BQ27Z561 ×2** | **AP I2C `0x55` ×2，各占一条独立 GENI SE**：master 走全局 SE13（`i2c@a94000` = wrap1 S5）、slave 走 SE0（`i2c@980000` = wrap0 S0），400 kHz（复用 `GeniI2c`） | ✅ 直接 | ★★★★★ 右上角真实电量百分比 / 电压电流功率（合成规则 [`hardware/p0-facts.md`](hardware/p0-facts.md) §2） |
-| **6 轴 IMU** | **STMicro LSM6DSO** | **QCOM SLPI / SSC**（PAS 12，`qcom,ssc@5c00000`） | ❌ 需 SLPI | ★★★★ 自动旋转（已用**合成 Motion HID** 供 gravity：`p`/`ud` 实机可用；90°/270° 需用户态 `AdrenoMetal` 旋转渲染目标，2026-12-10 定因、专题延后。真 IMU 仍须走 SLPI） |
-| **前环境光 / 色温** | **ams TCS3701** | **QCOM SLPI / SSC** | ❌ 需 SLPI | ★★★ 自动亮度 |
-| **后环境光** | **Rohm BU27030** | **QCOM SLPI / SSC** | ❌ 需 SLPI | ★★ 辅助自动亮度 |
-| **磁力计** | **AKM AK0991x** | **QCOM SLPI / SSC** | ❌ 需 SLPI | ★ 低优先（iPadOS 无指南针 UI） |
-
-> 注：保护套键盘 MCU（**Nanosic NS803 @ AP I2C `0x4c`**）属于键盘外设，另立项不塞进 `Sensors/`。
-
-### C 类 — 纯软件融合 / 虚拟传感器（27 / 45 条，**全部不做**）
-- 包括：`Rotation Vector`、`Game Rotation Vector`、`sns_geomag_rv`、`gravity`、`linear_acceleration`、`pedometer`、`step_detector`、`stationary_detect`、`motion_detect`、`device_orient`、`screen_down`、`NonUi`、`pickup`、`knuckle` 以及各 Wakeup / Non-wakeup 分身。
-- 原因：iPadOS 21H461 的 `IOHIDEventDriver` 内置 `HID SensorEvent Driver`（Page `0x20` usages `0x11/0x12/0x73/0x7a/0x8b/0x8a/0x33`），会自动从原始加速度/陀螺仪完成融合。
+| **霍尔（合盖/平板）** | GPIO 110 / 121 | AP TLMM **NORTH** (`0x0F96E000`/`0x0F979000`) | `ACTIVE_LOW` + 3 样本去抖 → `IOPMrootDomain` Clamshell | ✅ 已通 |
+| **霍尔（无线充电盖）** | GPIO 136 / 138 | AP TLMM **WEST** (`0x0F188000`/`0x0F18A000`) | pull-up 输入、**不同 tile（非 NORTH）**；独立去抖，**绝不进合盖熄屏链** | S2 |
+| **SoC 温感** | `tsens0@c222000` / `tsens1@c223000` | TM `0xC263000` (`0..15`) / `0xC265000` (`0..8`) | ABL 已置 `SROT+0x04` bit0；XNU 只读 `TM+0xE4`（bit3 TRDY）与 `TM+0xA0+4*sid`（bit21 valid、12-bit 补码 ×0.1°C、连读 3 次取中位）；**绝不写 SROT / 发 SCM `0x02001E05`** | S2 |
+| **PMIC 热敏** | PM8150/B/L `spmi-adc5` | SPMI PPID `0x031` / `0x231` / `0x431`（Vref 1875 mV） | 复用 `DaguSpmiV5`；**须加整次转换驱动级互斥锁**（`0x42..0x46`→`0x47=0x08`→轮询 `0x08` EOC→读 `0x50/0x51`）；PM8150L `0x4D`/`0x52` DT label 互换，以 `reg` 为准 | S2 |
+| **IMU / ALS / 磁力计** | LSM6DSO、TCS3701、BU27030、AK0991x | **全挂 SSC/SLPI**（AP FDT 零节点，不可绕过） | `QcomPas`(PAS 12, `0x88c00000+47MiB`) / `QcomGlink`(`dsps`, pid 3, SMEM `478/479/480`, `IPCRTR`, IPCC client 4 sig 0) / `QcomSmp2p`(481/430, client 4 sig 2) / `QcomQmp` 零改复用；上层为 **QRTR + Qualcomm SEE**（订正旧文档 `sns_smgr` 误记）；S3-0 探针一轮定性 SUID 是否依赖 `SNS_REG_SVC` | S3-0 → S3 |
+| **纯软件融合（27 条）** | Rotation Vector / Gravity / Step 等 | — | **全部不做**，交由 iPadOS 原生融合 | 不做 |
 
 ---
 
-## 2. Hub 架构与目录组织（采集层与上报层解耦）
+## 2. 三层解耦架构与目录布局
 
-在 `package/drivers/` 下保持 **1 个模块目录 `package/drivers/Sensors/`**，不按芯片平铺目录，也不为每颗传感器各写 IOKit 子类：
+保持单模块 `package/drivers/Sensors/`，彻底隔离 **采集源（纯 C/C++）↔ 中心 Hub（纯 C/C++）↔ 上报面（最薄 IOKit）**：
 
 ```text
 package/drivers/Sensors/
-├── hub/                          # 唯一 IOKit 上报面（与具体芯片解耦）
-│   ├── DaguSensorHub.{h,cpp}     # ✅ 统一样本接收与分发（struct DaguSample + seqlock 快照）
-│   ├── DaguSensorHubProbe.cpp    # ✅ boot-arg 门控（dagu-sensors=<mask>）+ 单轮询线程
-│   └── DaguSensorTypes.h         # ✅ 冻结样本结构（Hall/Fuel/Pmic/Snapshot）
-├── qcom/hall/                    # dagu 板级霍尔/合盖（纯 C/C++，无 IOKit）
-│   ├── DaguHall.cpp              # ✅ TLMM GPIO 110/121 轮询 + 15 ms 去抖
-│   └── DaguLidClamshell.{h,cpp}  # ✅ 霍尔 → IOPMrootDomain 合盖熄屏/开盖亮屏（参考 sheng LidClamshell.h）
-├── simulated/motion/             # ✅ P0-4 合成 Motion HID（无需真实 IMU/SLPI）
-│   ├── DaguSensorHid.{h,cpp}     # ✅ 3 台独立 owned IOHIDDevice（Accel/Gyro/Orientation）
-│   └── DaguMotionCore.h          # ✅ 四向重力矢量 + Report ID 5 的 10 字节布局（纯头，host 可测）
-└── tests/                        # ✅ 主机单测：`run-host-tests.sh` + `sensors_hw_test.cpp`（80/80）+ `sensors_hub_test.cpp` + `sensors_motion_test.cpp`（173 CHECK）
+├── hub/                              # 中心仲裁层（无 IOKit/MMIO，全量支持 host 单测）
+│   ├── DaguSensorTypes.h             # 冻结全类型样本 ABI + 源路由 (AUTO/HW/SIM/OFF) + mask 位
+│   ├── DaguSensorHub.{h,cpp}         # 分类型双槽 (hw/sim) + seqlock 快照 + HWMonitor + sensor.* 控制台
+│   └── DaguSensorHubProbe.cpp        # dagu-sensors=<mask> 门控 + 串行 staging + 单轮询线程
+├── sink/                             # 唯一 IOKit 上报面（单 STAGE_SRCS 承载所有 IOHIDDevice）
+│   ├── DaguSensorHidCore.h           # 纯 C++ 描述符/报文打包/安全名校验（可 host 单测）
+│   ├── DaguSensorHidSink.{h,cpp}     # STAGE_SRCS：单 IOHIDDevice 子类承载 Motion/Compass/Temp/Prox + ALS/Baro 宿主
+│   └── DaguEventInjectSink.{h,cpp}   # [S1-B] ALS(0x20/0x41, type=12) + Baro(可选) slot-198 直出桥
+├── simulated/                        # 可注入模拟源（纯 C/C++，无 IOKit）
+│   ├── motion/DaguMotionCore.h       # ✅ 保留路径兼容既有单测（四向重力 + 7B/10B 报文布局）
+│   └── DaguSimEnv.h                  # ALS / Compass / Temperature / Proximity / Barometer 模拟默认值与范围约束
+├── qcom/                             # 物理硬件采集源（纯 C/C++，只向 Hub 喂数据，不碰 IOKit）
+│   ├── hall/                         # ✅ 已有 GPIO 110/121 + Clamshell；[S2] 补 WEST GPIO 136/138
+│   ├── tsens/                        # [S2] SM8250 TSENS0/TSENS1 只读 TM
+│   ├── adc/                          # [S2] PM8150/B/L SPMI ADC5（含整次转换锁）
+│   └── slpi/                         # [S3] S3-0 探针 + SEE/QRTR 客户端（通用 QcomQrtr 放 package/soc/Qcom/ipc/）
+└── tests/                            # 全套 host 单测（run-host-tests.sh）
 ```
 
-> **2026-12-17 目录迁移说明**（`package/` 四层重组 + 供电域拆分）：
-> - 电量计 `DaguFuelGauge.{h,cpp}`（原 `Sensors/dagu/`）→ `package/drivers/Power/battery/fuel/`；
-> - PMIC 充电只读采集 `DaguPmicPower.{h,cpp}`（原 `Sensors/qcom/`）→ `package/drivers/Power/battery/pmic/`；
-> - `IOPMPowerSource` 上报 `DaguPowerSource.cpp`（原 `Sensors/hub/`）→ `package/drivers/Power/battery/source/`；
-> - 霍尔 `DaguHall.*` 与 `DaguLidClamshell.*` → `Sensors/qcom/hall/`，合成 Motion → `Sensors/simulated/motion/`。
-> - `Sensors` 模块只保留 Hub + 霍尔/合盖 + 合成 Motion（`DEPS := Display Common Qcom`）；P1 的 SLPI 真实传感器（`slpi/DaguSlpiLoader.cpp`、`DaguSscClient.cpp`）与 P2-1 的 `DaguAdcThermal.cpp`（TSENS + PMIC ADC5）**尚未落地**，立项时仍放 `package/drivers/Sensors/` 下。
-
-- **构建接入**：由 `package/drivers/Sensors/build.mk`（引入 `scripts/dagu/module.mk`）编译为 `libSensors.a`（原 `scripts/dagu/dagu-sensors.py` → `build/dagu-sensors/libDaguSensors.a`，脚本已删除），登记到 `board.toml` `[kernel] archives` 与 `configs/dagu_defconfig` `CONFIG_XNU_EXTRA_LD_ARCHIVES`。
+> **Staging 约束（铁律）**：`DaguSensorHubProbe.cpp` 必须在主探测线程上、启动轮询线程**之前**串行调用 `dagu_sensor_hid_start(mask)`，避免 `OSKextLoadKextWithIdentifier` / `OSMetaClass::preModLoad` 与显示/GPU 线程触发 `sKextLock` vs `sStalledClassesLock` AB-BA 死锁。全模块尽量收口为**单个 `STAGE_SRCS` 文件**承载 `IOHIDDevice` 子类，减少 `__GLOBAL__sub_I_*` staging 面。
 
 ---
 
-## 3. 分阶段工作拆解
+## 3. 统一 Hub ABI 与控制面契约
 
-### P0 — 零 SLPI 依赖，体验收益最高（P0-1..P0-3 ✅ v11b 已验收，P0-4 阶段达成 v12h）
-1. **P0-1 Hub 骨架 ✅**：`package/drivers/Sensors/` 目录、`DaguSensorHub` 窄接口（seqlock 快照 + `sensor.*` 控制台族）、`package/drivers/Sensors/build.mk`（打包 `libSensors.a`，`-force_load` 接入；原 `scripts/dagu/dagu-sensors.py` 已删除）、主机单测框架（`run-host-tests.sh`）。
-2. **P0-2 霍尔翻盖 ✅**：`DaguHall`（TLMM GPIO 110/121，3 样本去抖，NORTH tile 上拉 `pull=3`）→ `DaguLidClamshell`（`IOPMrootDomain` Clamshell + `DaguBacklight` 背光联动熄灭）；实机翻盖熄屏/开盖亮屏 OK。
-3. **P0-3 真实电量与充电状态 ✅**：`DaguFuelGauge`（**双** BQ27Z561，master SE13 `i2c@a94000` + slave SE0 `i2c@980000`，均 `0x55`；电压取 MAX、容量相加、电流取负相加）+ `DaguPmicPower`（PM8150B **SID 2** SPMI 只读）→ `IOPMPowerSource`（**核内类，与 stock 头 43/43 方法签名匹配，无需 vtable 补丁**；同时向监控 App 暴露实时电量、电压、电流、功率、电池温度）；实机 `soc=94% 4298mV 1135mA ... 8364mAh/8857mAh cc=390`、`usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0`，状态栏电量与充电图标正常。寄存器与 ABI 规格见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §2–§3。
-4. **P0-4 合成 Motion HID（解锁原生横屏）✅ 阶段达成 / ⏳ 横屏待用户态旋转渲染目标**：`hub/DaguMotionCore.h` + `hub/DaguSensorHid.{h,cpp}`，发布 **3 台独立 `IOHIDDevice`**（Accel / Gyro / Orientation）——`Transport="SPU"`、`Built-In=true`、Accel/Gyro 用 `Unit Exponent -3` 的 int16（mg / mrad）+ 双对 `DeviceUsagePairs`，Orientation 走 **10 字节原生 Report ID 5**（`0xff0c/{0x64..0x6a}`）+ `0xff00/0x23` Physical collection + `0xff15/0x02` 64 bit 字段，由事件驱动发送（不再依赖 `{0x20,0x73}` 的 SafeBoot personality——那个 kext 不在 dagu prelink 根里）。交互：开机默认 `p`，`sensor.orient <p|ll|lr|ud|raw X Y Z>`、`sensor.motion <on|off|ts 0|1|2>`。实机 `p`/`ud` 旋转流畅可交互；`ll`/`lr` 能触发 iPadOS 旋转（`SBRotateScenesWorkspaceTransaction` `0.09 s` 完成），但画面仍竖屏——**2026-12-10 定因为用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture**，非内核、非 UI-session stall，需用户态旋转渲染目标（专题延后）。细节与 ABI 实证见 [`hardware/p0-facts.md`](hardware/p0-facts.md) §4。
+### 3.1 `dagu-sensors=<mask>` 位定义（向后兼容 `board.toml` 的 `15`）
+| Bit | 掩码 | 常量 | 含义 |
+|---|---|---|---|
+| 0 | `0x001` | `DAGU_SENS_HALL` | 霍尔翻盖（GPIO 110/121；S2 附带只读 136/138） |
+| 1–2 | `0x006` | *(退役保留)* | 旧电池/PMIC 占位，不复用（保持 `dagu-sensors=15` 语义兼容） |
+| 3 | `0x008` | `DAGU_SENS_MOTION` | Motion HID（Accel + Gyro + Orientation） |
+| 4 | `0x010` | `DAGU_SENS_ALS` | 环境光 ALS（S1-B 接 `CoreBrightness`） |
+| 5 | `0x020` | `DAGU_SENS_COMPASS` | 磁力计 / Compass HID（`0x20/0x8b`） |
+| 6 | `0x040` | `DAGU_SENS_TEMP` | 温度 HID（`0x20/0x33`，**强制 `Dagu *` 安全命名**） |
+| 7 | `0x080` | `DAGU_SENS_PROX` | 接近传感器 HID（`proximity` 组） |
+| 8 | `0x100` | `DAGU_SENS_BARO` | 气压计（S1-B 可选模拟事件 + `HWMonitor`） |
+| 9 | `0x200` | `DAGU_SENS_AP_THERMAL` | S2 AP 直连物理温感采集（TSENS0/1 + PMIC ADC5） |
+| 10 | `0x400` | `DAGU_SENS_SLPI` | S3 SLPI 物理传感器（S3-0 探针 / SEE 客户端） |
 
-#### P0-1..P0-3 真机验收记录（v11b，2026-12-07）
+### 3.2 源仲裁规则（`DaguSensorSourceMode`）
+每类环境/姿态传感器维护独立 `hw` 槽、`sim` 槽与 `mode`：
+- `DAGU_SRC_AUTO`（默认）：`hw.valid` 为真则输出 `hw`，否则无缝回落 `sim`；
+- `DAGU_SRC_HW`：仅输出 `hw`（`!hw.valid` 时无有效输出）；
+- `DAGU_SRC_SIM`：强制输出 `sim`（控制台注入命令自动将对应传感器切到 `SIM` 或刷新 `sim` 槽，便于真机即时覆写）；
+- `DAGU_SRC_OFF`：停止向 Sink 上报。
 
-| 项 | 结论 |
-|---|---|
-| 镜像 | `gen/img/boot-v11b-sensors-p0-20261207-1640.img`（169,926,656 B），SHA-256 `00717bb81f4a00518830825fdb4a1c667b8208a92e5663027c3fe5a7095ac026` |
-| 启动参数 | `dagu-sensors=7`（`1=Hall`\|`2=Fuel`\|`4=PMIC`），`kernel_args` 总长 610 B（≤1000 B） |
-| 稳定性 | 持续运行 **650 s+ 零回归**（`polls=52641`，`ferr=0`）；已知非阻塞 `perr=4`（650 s 内偶发 4 次 SPMI 读错，`DaguButtons` 与 `DaguPmicPower` 未共锁，UI 无感知） |
-| 类注册 | `Kext __kernel__ registered class DaguPowerSource.` — **已根治 v11 死锁**：父类 `IOPMPowerSource` 在 `__kernel__` 本体，改为正常 `__DATA,__mod_init_func` 早期单线程注册，不再做 `.late.o` / `preModLoad` |
-| 实机 `sensor.status` | `hub mask=0x7 polls=52641 ferr=0 perr=4 ps=1` / `hall v=1 lid=0 tab=0 raw=1/1 ovr=0` / `fuel v=1 on=0x3 soc=94% 4298mV 1135mA avg=1130mA 28.6C 8364mAh/8857mAh cc=390` / `pmic v=1 usbin=1 chg=1 full=0 flt=0 st=3 apsd=17/1 qc=0 path=149 jei=0` |
-| 电量计链路 | SE0/SE13 **GENI FW 已由 ABL 预载**（`on=0x3`，`master=1 slave=1`，XNU 无需自行加载）；FCC 实测 `8857 mAh` |
-| 充电器链路 | PM8150B **SID 2** `qpnp-smb5` APID 实测 `chgr=30 dcdc=31 usbin=33`；`IOPMPowerSource` 状态栏电量与充电图标正常显示 |
-| Host 单测 | `run-host-tests.sh` PASS；`sensors_hw_test.cpp` 80/80 PASS；`sensors_hub_test.cpp` 0 失败；D-019 双门禁全绿 |
+### 3.3 统一样本单位（全整数、零浮点、Host/Kernel 共用）
+- `DaguAlsSample`：`lux`（`UINT32`，lux）、`cctKelvin`（`UINT32`，K，0=未提供）、`rawCh[4]`（`UINT32`）
+- `DaguCompassSample`：`xMilliUT`/`yMilliUT`/`zMilliUT`（`INT32`，毫微特斯拉 = nT，如 50 µT = `50000`）
+- `DaguTempSample`：`milliC`（`INT32`，毫摄氏度，如 32.0 °C = `32000`，与 TSENS/ADC5 单位一致）
+- `DaguProxSample`：`near`（`BOOL`）、`distMm`（`UINT16`，毫米）
+- `DaguBaroSample`：`pascal`（`UINT32`，Pa，如 1013.25 hPa = `101325`）、`tempMilliC`（`INT32`）
 
-#### P0-4 真机验收记录（v12h，2026-12-08）
+### 3.4 `sensor.*` 控制台命令（全量兼容既有命令）
+- 保留：`sensor.status`、`sensor.lid <open|close|auto>`、`sensor.orient <p|ll|lr|ud|raw x y z>`、`sensor.motion <on|off|ts 0|1|2>`、`sensor.help`
+- 新增：
+  - `sensor.src <als|mag|temp|prox|baro> <auto|hw|sim|off>`
+  - `sensor.als <lux> [cct]`
+  - `sensor.mag <x_uT> <y_uT> <z_uT>`（输入微特斯拉整数，内部 ×1000 存 `milliUT`）
+  - `sensor.temp <mC>`（安全夹紧 `[-40000, 125000]` m°C）
+  - `sensor.prox <0|1> [dist_mm]`
+  - `sensor.baro <pa>`（输入帕斯卡，如 `101325`）
 
-| 项 | 结论 |
-|---|---|
-| 镜像 | `gen/img/boot-v12h-6g-motion-20261208-0111.img`（169,926,656 B），SHA-256 `cbbe51b4b78cbb0af4a66da7c8caf4ccf09a2035ea68529f21ad7a9142e059a5` |
-| 启动参数 | `dagu-sensors=15`（`Hall\|Fuel\|PMIC\|Motion`），`kernel_args` 611 B |
-| 设备面 | 3 台独立 `IOHIDDevice`：`Transport="SPU"`、`Built-In=true`；Accel/Gyro `Unit Exponent -3` int16（mg/mrad）+ 双对 `DeviceUsagePairs`；Orientation 10 字节原生 Report ID 5（`0xff0c/{0x64..0x6a}`）+ `0xff00/0x23` + `0xff15/0x02` |
-| 交互面 | 开机默认 `p`；`sensor.orient <p\|ll\|lr\|ud\|raw X Y Z>`、`sensor.motion <on\|off\|ts 0\|1\|2>` |
-| 实机旋转 | ✅ `p`（0° 正向竖屏）与 `ud`（180° 倒立竖屏）旋转流畅、可正常交互；GPU `free: 2159M` 下 415 s 零报错 |
-| ⚠️ 横屏（2026-12-10 定因） | `ll`/`lr` 确实触发 iPadOS 旋转（`SpringBoard` `0.09 s` 完成 `SBRotateScenesWorkspaceTransaction`），但画面仍竖屏：用户态 `AdrenoMetal` 硬拒 `rotation != 0` 的 texture（`bridge/NativeMetalTexture.rs:73-75`），`backboardd` `[2560×1600]` framebuffer `Failed to allocate` 且零 `BoAlloc`/`BoImport` ⇒ 需用户态旋转渲染目标，**非内核问题、非 UI-session stall**；专题延后 |
-| **勘误** | `gts7xlwifi` **并未实现**可用 90°/270° 横屏（`UniXNU-gts7xlwifi/README.md:24,29`："rotation currently triggers a GPU-side reset under investigation, so the default holds portrait"）；旧记录"同 SoC 同 21H461 已实证横屏"作废。**2026-12-10 再订正**：不转的阻因也不是「UI-session stall」，而是用户态 `AdrenoMetal` 的 rotation 拒绝（见上） |
-| Host 单测 | `sensors_motion_test.cpp` **173 CHECK** 全过；`sensors_hw_test.cpp` 80/80、`sensors_hub_test.cpp` 0 失败；三套(`run-host-tests.sh`) 全绿 |
+---
 
-### P1 — SLPI 真实传感器（先探针止损）
-1. **P1-0 止损探针**：拉取 Android `/vendor/firmware_mnt/image/slpi.mdt` 与 `/vendor/etc/sensors/config/*.json`，验证 PAS id `0x0c` 能否被 TZ 鉴权拉起并公告 sensor service 400；失败则止损，不盲目投入 QMI 客户端开发。
-2. **P1-1 ~ P1-3（仅 P1-0 通过后）**：移植 GLINK/QRTR → 实现 `sns_smgr` QMI 订阅 → 将 LSM6DSO（真实自动旋转）与 TCS3701（自动亮度）灌入既有 `DaguSensorHub`，上报层零改动。
+## 4. 分阶段实施路线与验收标准
 
-### P2 — 监控与可选
-- **P2-1**：`DaguAdcThermal`（TSENS + PMIC ADC 温度），供系统监控悬浮窗 App 读取展示。
-- **P2-2**：磁力计与 C 类 27 条虚拟传感器明确不做。
+### S1-A — 统一 Hub 升级 + 6 类 `IOHIDEventDriver` 传感器模拟闭环（已实机验收 2026-12-18，见 §6）
+1. **Wave 1（并行）**：
+   - `s1-hub-core`：升级 `DaguSensorTypes.h` / `DaguSensorHub.{h,cpp}`、新增 `simulated/DaguSimEnv.h`、补齐 `sensors_hub_test.cpp` 与 `run-host-tests.sh`；
+   - `s0-hid-kernel`（复用，只读审计）：一次性钉死两件事——① `IOHIDEventDriver` 的 `compass`/`temperature`/`proximity` Element 级 usage 与缩放；② S1-B 所需 `IOHIDEvent::ambientLightSensorEvent` / `atmosphericPressureEvent` / `copyEvent` 槽在 `kernelcache.decompressed` 中的精确地址与签名。
+2. **Wave 2**：基于 Wave 1 冻结的实证参数，落地 `sink/DaguSensorHidCore.h` + `sink/DaguSensorHidSink.{h,cpp}` + `DaguSensorHubProbe.cpp` + `build.mk` + Host 单测，编译 `boot.img` 并做真机验收（`dagu-sensors` 开启后零崩溃、无 `thermalmonitord` 黑屏）。
+
+### S1-B — ALS（自动亮度）+ Barometer（可选）`IOHIDEvent` 直出桥
+- 在 `scripts/dagu/dagu-gop-display.py` 的 `prove_layer` 增补已审计的最小 `IOHIDEvent` 绑定；
+- 落地 `sink/DaguEventInjectSink.{h,cpp}`，挂接 `0x20/0x41` + `Built-In=true` 宿主服务，经 slot 198 `dispatchEvent` 派发 `type=12` ALS 事件；
+- **真机验收**：开启“自动亮度”，`sensor.als 10` ↔ `sensor.als 5000` 实测 `CoreBrightness` 自动联动 `DaguBacklight` 调节亮度。
+
+### S2 — AP 直连物理传感器（无 SLPI 依赖）
+- `qcom/tsens/`：只读 TSENS0 (`0..15`) + TSENS1 (`0..8`)，喂入 `HWMonitor` 与 Hub 温度 `hw` 槽；
+- `qcom/adc/`：复用 `DaguSpmiV5` + 驱动级整次转换互斥锁读取 PM8150/B/L 热敏通道；
+- `qcom/hall/`：新增 WEST tile GPIO 136/138 独立去抖状态（仅报监控/配件态，绝不进合盖熄屏）。
+
+### S3 — SLPI 物理传感器（探针先行，严格止损；S3-0/S3-1 已实机验收，下一步 S3-FastRPC）
+- **S3-0 止损探针**：复用 `QcomPas`/`QcomGlink`/`QcomSmp2p`/`QcomQmp`，从 UFS `modem` 读 `slpi.mdt`，一轮实机测齐 6 项仪表（PAS rc / SMP2P READY / SMEM host 3 478-480 / GLINK `IPCRTR` / QRTR 原始帧 / `NEW_SERVER` 与 SUID 列表）。
+  - SUID 含物理芯片 → 进 S3-1/S3-2（`package/soc/Qcom/ipc/QcomQrtr` + `qcom/slpi/` SEE 客户端回灌 LSM6DSO / TCS3701 / BU27030 / AK0991x）；
+  - SUID 为空/仅虚拟 → 触发止损，保留 S1/S2 成果，另行评估 `SNS_REG_SVC` 静态回放。
+
+---
+
+## 5. 历史真机验收归档（基线参照）
+
+- **v11b（2026-12-07）**：`gen/img/boot-v11b-sensors-p0-20261207-1640.img`，`dagu-sensors=7`，650 s+ 零回归（Hall + 双 BQ27Z561 + PM8150B SMB5；电量栈后迁至 `package/drivers/Power/battery/`）。
+- **v12h（2026-12-08）**：`gen/img/boot-v12h-6g-motion-20261208-0111.img`，`dagu-sensors=15`，3 台 `SPU`/`Built-In` Motion `IOHIDDevice`（`0xff00/0x03`, `0xff00/0x09`, Report ID 5 `0xff0c/{0x64..0x6a}` + `0xff15/0x02`），`p`/`ud` 旋转通过，415 s 零报错，Host 单测 `sensors_motion_test.cpp` 173 CHECK 全绿。
+- **v51（2026-12-10）**：90°/270° 横屏定因为用户态 `AdrenoMetal` 拒绝 `rotation != 0` texture（`bridge/NativeMetalTexture.rs:73-75`），非 Sensors/内核问题。
+
+---
+
+## 6. 阶段验收记录（截至 2026-12-18，实机）
+
+### S1-A + S2 — 已实机验收
+- 镜像：`gen/img/boot-sensors-s1a-s2-20261218-0106.img`；`sensor.*` 控制台节点 **19/19 全绿**。
+- 覆盖：TSENS0/1 共 25 路、PM8150x ADC5 共 9 路、WEST 霍尔 GPIO 136/138、Motion/Compass/Safe-Temp 三组 HID 设备。
+- 配套：`web-diag` 精简传感器页 + `_work/modules/sensors/scripts/verify-sensors.sh` 自检脚本。
+
+### S1-B — ALS 自动亮度：已打通至 `backboardd{CoreBrightness}`
+- 双顶层集合 `0xFF00/0x04` + `0x20/0x41`，规避 `registerService` 抢跑；
+- prelink 重定位双指纹绑定 `0xfffffff004b036c8`；
+- 实机日志证实 `_state=kAABStateAutoBrightness` 且 `_Esensor_trusted` 实时跟随 `sensor.als 1↔300`。
+- 遗留：`_L_minimum=1.0` 亮度曲线下限待后续确认。
+
+### S3-0 — PAS-12 + Qualcomm SEE 止损探针：实机 `Verdict=A`
+- 镜像 `gen/img/boot-sensors-s1b-s30-v3-20261218-0453.img`；
+- `RpmhClient::kSlpi` 投 `lcx=384 / lmx=384`；
+- `PAS 12` 20 段冷启动 979~1015 ms；`SMP2P READY bits=0x6`；
+- `GLINK "IPCRTR"` `up=1`；QRTR 8 服务，含 `400:1@9:11/12`（`SNS_CLIENT_SVC`）。
+
+### S3-1 — SEE 双向通信：通过，但 `ind=0`
+- 镜像 `gen/img/boot-sensors-s31-see-v3-20261218-0619.img`；
+- 纯整数零浮点 `QcomSee.h`、QRTR `RESUME_TX(7)`、`8 KiB` GLINK intent；
+- `23/23` RESP（`qmi=0/0`、`sns=0`）、`drop=0`，但 `ind=0`。
+- 已证实 SM8250 SLPI 的 Sensors PD 依赖 GLINK `"fastrpcglink-apps-dsp"` 通道上的 FastRPC `INIT_ATTACH_SNS` + 反向 `apps_std` 文件服务（提供 Android `/vendor/etc/sensors/config/` 与 `/mnt/vendor/persist/sensors/registry/` 配置）；据此转入下一阶段 **S3-FastRPC**。
+

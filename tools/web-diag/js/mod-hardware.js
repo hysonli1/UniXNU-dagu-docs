@@ -182,7 +182,16 @@
       '.hw-cal{position:fixed;inset:0;z-index:2147483000;background:#000;cursor:pointer;touch-action:none}',
       '.hw-cal-cv{display:block;position:absolute;inset:0;width:100%;height:100%}',
       '.hw-cal-hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);font:12px ui-monospace,monospace;color:#fff;opacity:.5;pointer-events:none}',
-      '.hw-sl{flex:1;min-width:120px;height:42px;accent-color:#3d8fd0}'
+      '.hw-sl{flex:1;min-width:120px;height:42px;accent-color:#3d8fd0}',
+      /* 传感器页：顶栏 / 分区标题 / 宽卡片 / 小按钮 / 折叠区 */
+      '.hw-head{display:flex;justify-content:space-between;align-items:center;gap:8px}',
+      '.hw-sub{font-size:11px;color:#7488a1;letter-spacing:.05em;padding-top:4px}',
+      '.hw-kv.wide{grid-column:span 2}',
+      '.hw-btn.sm{min-height:34px;padding:0 12px;font-size:12px}',
+      '.hw-fold{border:1px solid #1b2634;border-radius:10px;padding:8px 10px;background:#0a0f16}',
+      '.hw-fold>summary{cursor:pointer;font-size:12px;font-weight:600;color:#7e92aa;list-style:none;user-select:none}',
+      '.hw-fold>summary::-webkit-details-marker{display:none}',
+      '.hw-fold[open]>summary{margin-bottom:10px;color:#b8cbe0}'
     ].join('\n');
     document.head.appendChild(s);
   }
@@ -1518,118 +1527,223 @@
       var oa = 0, ob = 0, og = 0, orientSeen = false;
       var cnt = 0, hz = 0, hzT = 0, noData = 0, got = false;
       var hudDirty = false, lastHud = 0, lastChart = 0, capsOff = null, capsLogged = false;
-      var hwOff = null, hwSig = '', hwLive = false, detailOn = false;
+      var hwOff = null, hwSig = '', hwLive = false, detailOn = false, maskKnown = null;
 
       var root = el('div', 'hw');
 
-      /* ---- 本机硬件传感器（HWMonitor 节点，DaguLab.onHw('sensor') 脏检查派发）---- */
-      add(root, el('div', 'hw-title', '本机硬件传感器（HWMonitor）'));
-      var hwGrid = el('div', 'hw-metric');
-      function hkv(label) {
-        var k = el('div', 'hw-kv');
-        add(k, el('b', null, label));
-        var v = el('span', null, '—');
-        add(k, v);
-        add(hwGrid, k);
-        return v;
-      }
-      var vHwLid = hkv('霍尔盖子 lid'), vHwTab = hkv('平板态 tablet');
-      var vHwOrient = hkv('姿态 orient'), vHwRep = hkv('报告数 reports');
-      add(root, hwGrid);
-      var hwRow = el('div', 'hw-row');
-      var detailBtn = el('button', 'hw-btn', '开启姿态节点 (DETAIL)');
-      var hwHint = el('span', 'hw-hint', '等待本机节点 …');
-      add(hwRow, detailBtn, hwHint);
-      add(root, hwRow);
+      /* 顶栏：一行状态 + 一个「详细数据」开关，聚焦纯数据展示 */
+      var head = el('div', 'hw-head');
+      var hwHint = el('div', 'hw-hint', '等待本机数据…');
+      var detailBtn = el('button', 'hw-btn sm', '详细数据：关');
+      add(head, hwHint, detailBtn);
+      add(root, head);
 
-      function syncDetailBtn() {
-        detailBtn.textContent = detailOn ? '关闭姿态节点 (回 BASIC)' : '开启姿态节点 (DETAIL)';
-      }
-      detailBtn.onclick = function () {
-        if (!window.DaguLab || typeof window.DaguLab.agentFetch !== 'function') return;
-        var nextMask = detailOn ? 1 : 3;
-        detailBtn.disabled = true;
-        window.DaguLab.agentFetch('/api/mask', {
-          method: 'POST', timeout: 4000,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ group: 'sensor', mask: nextMask })
-        }).then(function () {
-          detailOn = (nextMask & 2) !== 0;
-          syncDetailBtn();
-          if (typeof window.DaguLab.reconnectTelemetry === 'function') window.DaguLab.reconnectTelemetry();
-          log('sensors', 'sensor 掩码已设为 0x' + nextMask.toString(16), 'info');
-        }, function (err) {
-          log('sensors', '切换 sensor 掩码失败 · ' + ((err && err.message) || err), 'err');
-        }).then(function () { detailBtn.disabled = false; });
-      };
-      add(root, el('div', 'hw-title', '浏览器运动 API 对照'));
-
-      var grid = el('div', 'hw-metric');
-      function kv(label) {
-        var k = el('div', 'hw-kv');
+      function card(grid, label, wide) {
+        var k = el('div', wide ? 'hw-kv wide' : 'hw-kv');
         add(k, el('b', null, label));
         var v = el('span', null, '—');
         add(k, v);
         add(grid, k);
         return v;
       }
-      var vAx = kv('AX m/s²'), vAy = kv('AY m/s²'), vAz = kv('AZ m/s²');
-      var vGa = kv('Gα °/s'), vGb = kv('Gβ °/s'), vGg = kv('Gγ °/s');
-      var vAtt = kv('姿态 β/γ'), vHz = kv('采样率 Hz'), vScr = kv('屏幕角度');
-      add(root, grid);
+
+      function fmtTemp(mc) {
+        return mc == null ? '—' : (mc / 1000).toFixed(1) + ' °C';
+      }
+
+      function fmtMag(vec) {
+        if (vec == null) return '—';
+        var p = String(vec).split(',');
+        if (p.length < 3) return String(vec);
+        var out = [];
+        for (var i = 0; i < 3; i++) {
+          var n = Number(p[i]);
+          out.push(isFinite(n) ? (n / 1000).toFixed(1) : '—');
+        }
+        return out.join(', ') + ' µT';
+      }
+
+      function hhmmss() {
+        var d = new Date();
+        function p2(n) { return n < 10 ? '0' + n : '' + n; }
+        return p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+      }
+
+      function anyVal(list) {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] !== null && list[i] !== undefined) return true;
+        }
+        return false;
+      }
+
+      /* 1) 温度（TSENS + PMIC ADC5 + Hub） */
+      add(root, el('div', 'hw-sub', '温度'));
+      var tempGrid = el('div', 'hw-metric');
+      var cCpu = card(tempGrid, 'CPU');
+      var cGpu = card(tempGrid, 'GPU');
+      var cDdr = card(tempGrid, 'DDR');
+      var cWlan = card(tempGrid, 'WLAN');
+      var cSkin = card(tempGrid, '壳温 Skin');
+      var cQuiet = card(tempGrid, '主板 Quiet');
+      var cPmic = card(tempGrid, 'PMIC');
+      var cChg = card(tempGrid, '充电 IC');
+      var cHubT = card(tempGrid, 'Hub 有效');
+      add(root, tempGrid);
+
+      /* 2) 霍尔与姿态 */
+      add(root, el('div', 'hw-sub', '霍尔与姿态'));
+      var hallGrid = el('div', 'hw-metric');
+      var cLid = card(hallGrid, '盖子');
+      var cTab = card(hallGrid, '平板态');
+      var cWc3 = card(hallGrid, '无线盖 1');
+      var cWc4 = card(hallGrid, '无线盖 2');
+      var cOrient = card(hallGrid, '方向');
+      var cRep = card(hallGrid, '报告数');
+      add(root, hallGrid);
+
+      /* 3) 环境 */
+      add(root, el('div', 'hw-sub', '环境'));
+      var envGrid = el('div', 'hw-metric');
+      var cAls = card(envGrid, '环境光');
+      var cMag = card(envGrid, '磁力计', true);
+      var cProx = card(envGrid, '接近');
+      var cBaro = card(envGrid, '气压');
+      add(root, envGrid);
+
+      function agent() {
+        var D = window.DaguLab;
+        return (D && typeof D.agentFetch === 'function') ? D : null;
+      }
+
+      function syncMaskUI() {
+        detailBtn.classList.toggle('on', detailOn);
+        setTxt(detailBtn, detailOn ? '详细数据：开' : '详细数据：关');
+      }
+
+      function pullMask() {
+        var D = agent();
+        if (!D) return;
+        D.agentFetch('/api/mask', { timeout: 2500 }).then(function (r) {
+          var m = r && ((r.masks && r.masks.sensor != null) ? r.masks.sensor : (r.groups && r.groups.sensor));
+          if (typeof m === 'number' && isFinite(m)) {
+            maskKnown = m;
+            detailOn = (m & 2) !== 0;
+            syncMaskUI();
+          }
+        }, function () { /* 离线静默 */ });
+      }
+
+      detailBtn.onclick = function () {
+        var D = agent();
+        if (!D) return;
+        var next = detailOn ? 1 : 3;
+        detailBtn.disabled = true;
+        D.agentFetch('/api/mask', {
+          method: 'POST', timeout: 3000,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ group: 'sensor', mask: next })
+        }).then(function () {
+          maskKnown = next;
+          detailOn = next === 3;
+          syncMaskUI();
+          if (typeof D.reconnectTelemetry === 'function') D.reconnectTelemetry();
+          log('sensors', 'sensor 组掩码 → 0x' + next.toString(16), 'ok');
+        }, function (err) {
+          log('sensors', '切换详细数据失败 · ' + ((err && err.message) || err), 'warn');
+        }).then(function () {
+          detailBtn.disabled = false;
+        });
+      };
+
+      function applySensorUI(s) {
+        var hall = (s && s.hall) || {};
+        var mo = (s && s.motion) || {};
+        var hub = (s && s.hub) || {};
+        var ts = (s && s.tsens) || {};
+        var adc = (s && s.adc) || {};
+
+        setTxt(cCpu, fmtTemp(ts.cpuMc));
+        setTxt(cGpu, fmtTemp(ts.gpuMc));
+        setTxt(cDdr, fmtTemp(ts.ddrMc));
+        setTxt(cWlan, fmtTemp(ts.wlanMc));
+        setTxt(cSkin, fmtTemp(adc.skinMc));
+        setTxt(cQuiet, fmtTemp(adc.quietMc));
+        setTxt(cPmic, fmtTemp(adc.pmicDieMc));
+        setTxt(cChg, fmtTemp(adc.chgTempMc));
+        setTxt(cHubT, fmtTemp(hub.tempSocMc));
+
+        setTxt(cLid, hall.lid == null ? '—' : (hall.lid ? '合盖' : '开盖'));
+        setTxt(cTab, hall.tablet == null ? '—' : (hall.tablet ? '是' : '否'));
+        setTxt(cWc3, hall.wcover3 == null ? '—' : String(hall.wcover3));
+        setTxt(cWc4, hall.wcover4 == null ? '—' : String(hall.wcover4));
+        setTxt(cOrient, mo.orient == null ? '—' : String(mo.orient));
+        setTxt(cRep, mo.reports == null ? '—' : String(mo.reports));
+
+        setTxt(cAls, hub.alsLux == null ? '—' : (String(hub.alsLux) + ' lx'));
+        setTxt(cMag, fmtMag(hub.magVec));
+        setTxt(cProx, hub.proxNear == null ? '—' : (hub.proxNear ? '近' : '远'));
+        setTxt(cBaro, hub.baroPa == null ? '—' : ((hub.baroPa / 100).toFixed(1) + ' hPa'));
+
+        var detailVals = [
+          ts.cpuMc, ts.gpuMc, ts.ddrMc, ts.wlanMc,
+          adc.skinMc, adc.quietMc, adc.pmicDieMc, adc.chgTempMc,
+          hub.tempSocMc, hub.alsLux, hub.magVec, hub.proxNear, hub.baroPa,
+          hall.wcover3, hall.wcover4, mo.orient, mo.reports
+        ];
+        var vals = [hall.lid, hall.tablet].concat(detailVals);
+        var live = anyVal(vals);
+        hwLive = live;
+        if (maskKnown == null && anyVal(detailVals)) {
+          detailOn = true;
+          syncMaskUI();
+        }
+
+        setTxt(hwHint, live
+          ? ((maskKnown == null ? '' : 'mask 0x' + maskKnown.toString(16) + ' · ') + '更新 ' + hhmmss())
+          : '等待本机数据…');
+
+        var sig = vals.join('|');
+        if (sig === hwSig) return;
+        hwSig = sig;
+        if (!live || running) return;
+        var parts = [];
+        if (ts.cpuMc != null) parts.push('CPU ' + (ts.cpuMc / 1000).toFixed(1) + '°C');
+        if (adc.skinMc != null) parts.push('Skin ' + (adc.skinMc / 1000).toFixed(1) + '°C');
+        if (hall.lid != null) parts.push(hall.lid ? '合盖' : '开盖');
+        setStatus('sensors', 'pass', parts.join(' · ') || '在线');
+      }
+
+      syncMaskUI();
+
+      /* 折叠区：浏览器运动 API（默认收起，不干扰主数据视图） */
+      var fold = el('details', 'hw-fold');
+      add(fold, el('summary', null, '▸ 浏览器运动 API（Safari DeviceMotion）'));
+
+      var foldBody = el('div', 'hw');
+      var grid = el('div', 'hw-metric');
+      var vAx = card(grid, 'AX m/s²'), vAy = card(grid, 'AY m/s²'), vAz = card(grid, 'AZ m/s²');
+      var vGa = card(grid, 'Gα °/s'), vGb = card(grid, 'Gβ °/s'), vGg = card(grid, 'Gγ °/s');
+      var vAtt = card(grid, '姿态 β/γ'), vHz = card(grid, 'Hz'), vScr = card(grid, '屏幕角度');
+      add(foldBody, grid);
 
       var row = el('div', 'hw-row');
-      var startBtn = el('button', 'hw-btn pri', '开启传感器');
-      var stopBtn = el('button', 'hw-btn', '停止');
+      var startBtn = el('button', 'hw-btn sm pri', '开启');
+      var stopBtn = el('button', 'hw-btn sm', '停止');
       add(row, startBtn, stopBtn);
-      add(root, row);
+      add(foldBody, row);
 
       var scv = el('canvas', 'hw-canvas');
-      scv.style.height = '150px';
-      add(root, scv);
-      add(root, el('div', 'hw-hint', '加速度三轴 · 红 X / 绿 Y / 蓝 Z'));
-
+      scv.style.height = '130px';
+      add(foldBody, scv);
       var noteEl = el('div', 'hw-hint', '');
-      add(root, noteEl);
+      add(foldBody, noteEl);
+      add(fold, foldBody);
+      add(root, fold);
       add(box, root);
 
       function note(msg) { noteEl.textContent = msg || ''; }
 
-      /* 有本机节点数据 → 面板/状态直接正常，不再依赖浏览器 devicemotion 是否授权 */
-      function onSensorHw(s) {
-        if (!s) {
-          hwLive = false;
-          setTxt(vHwLid, '—');
-          setTxt(vHwTab, '—');
-          setTxt(vHwOrient, '—');
-          setTxt(vHwRep, '—');
-          hwHint.textContent = '本机节点离线 · 仅浏览器运动 API 可用';
-          return;
-        }
-        var hall = s.hall || {};
-        var motion = s.motion || {};
-        setTxt(vHwLid, hall.lid == null ? '—' : hall.lid + (hall.lid === 1 ? ' (合)' : ' (开)'));
-        setTxt(vHwTab, hall.tablet == null ? '—' : hall.tablet + (hall.tablet === 1 ? ' (平板)' : ' (笔电)'));
-        setTxt(vHwOrient, motion.orient == null ? '—' : String(motion.orient));
-        setTxt(vHwRep, motion.reports == null ? '—' : String(motion.reports));
-        var hasMotion = motion.orient != null || motion.reports != null;
-        if (hasMotion !== detailOn) { detailOn = hasMotion; syncDetailBtn(); }
-        hwLive = hall.lid != null || hall.tablet != null || hasMotion;
-        hwHint.textContent = hwLive
-          ? (hasMotion
-              ? 'HWMonitor 霍尔 + 拟合姿态实时在线'
-              : 'HWMonitor 霍尔在线 · 点左侧按钮可开启姿态/报告数 (DETAIL)')
-          : '本机节点暂无 sensor.* · 请检查 sensor 组掩码';
-        var sig = [hall.lid, hall.tablet, motion.orient, motion.reports].join('|');
-        if (sig === hwSig) return;
-        hwSig = sig;
-        if (hwLive && !running) {
-          var st = 'HWMonitor lid ' + (hall.lid == null ? '--' : hall.lid) +
-            ' · tab ' + (hall.tablet == null ? '--' : hall.tablet) +
-            (motion.orient != null ? ' · ' + motion.orient : '');
-          setStatus('sensors', 'pass', st);
-        }
-      }
+      function onSensorHw(s) { applySensorUI(s); }
 
       function screenAngle() {
         try {
@@ -1720,7 +1834,7 @@
         }
       }
 
-      function loop(t) {
+      function loop() {
         raf = requestAnimationFrame(loop);
         var now = performance.now();
         if (now - hzT >= 1000) {
@@ -1735,7 +1849,6 @@
             setStatus('sensors', 'pass', hz.toFixed(0) + ' Hz · ' + ang + '°');
           }
         }
-        // HUD 150ms 节流；折线 100ms 上限：传感器 100Hz 事件不再直接打 DOM
         if (hudDirty && now - lastHud > 150) {
           lastHud = now;
           hudDirty = false;
@@ -1757,34 +1870,18 @@
         if (running) return;
         note('');
         if (typeof window.DeviceMotionEvent === 'undefined') {
-          note((!window.isSecureContext)
-            ? '浏览器无运动传感器接口；若为 Safari，请改用 https:// 访问再试'
-            : '不支持运动传感器');
-          log('sensors', '浏览器无 DeviceMotionEvent', 'err');
-          setStatus('sensors', 'fail', '不支持');
+          note(!window.isSecureContext ? '请改用 https:// 访问再试' : '不支持运动传感器');
           return;
         }
         var needPerm = typeof DeviceMotionEvent.requestPermission === 'function';
-        setStatus('sensors', 'running', needPerm ? '授权中…' : '监听中…');
-        log('sensors', needPerm ? '请求传感器权限…' : '直接监听（无需授权）', 'info');
-
         var p = Promise.resolve('granted');
         try {
-          if (needPerm) {
-            p = DeviceMotionEvent.requestPermission();
-          }
-        } catch (e) {
-          p = Promise.reject(e);
-        }
+          if (needPerm) p = DeviceMotionEvent.requestPermission();
+        } catch (e) { p = Promise.reject(e); }
 
         p.then(function (perm) {
           if (perm !== 'granted') {
-            var denyHint = (!window.isSecureContext)
-              ? '当前为明文 HTTP，Safari 会拒绝传感器授权，请改用 https:// 访问'
-              : '未授权 · ' + perm;
-            note(denyHint);
-            log('sensors', '运动权限失败 · ' + denyHint, 'err');
-            setStatus('sensors', 'fail', '未授权');
+            note(!window.isSecureContext ? '明文 HTTP 下 Safari 会拒绝授权，请改用 https://' : '未授权');
             return;
           }
           try {
@@ -1806,33 +1903,16 @@
           hudDirty = true;
           raf = requestAnimationFrame(loop);
           drawChart();
-          vScr.textContent = screenAngle() + '°';
-          setStatus('sensors', 'running', '等待数据…');
-          log('sensors', '监听 devicemotion / deviceorientation', 'info');
+          setTxt(vScr, screenAngle() + '°');
           noData = setTimeout(function () {
             if (!got && running) {
-              if (hwLive) {
-                note('浏览器未收到物理 IMU 事件（dagu 暂无 SLPI IMU；上方本机 HWMonitor 节点在线）');
-                log('sensors', '浏览器未收到物理 IMU 事件（本机 HWMonitor 正常）', 'warn');
-                var hs = window.DaguLab && window.DaguLab.getHwDomain ? window.DaguLab.getHwDomain('sensor') : null;
-                var h2 = hs && hs.hall ? hs.hall : {};
-                var m2 = hs && hs.motion ? hs.motion : {};
-                setStatus('sensors', 'pass', 'HWMonitor lid ' + (h2.lid == null ? '--' : h2.lid) +
-                  ' · tab ' + (h2.tablet == null ? '--' : h2.tablet) +
-                  (m2.orient != null ? ' · ' + m2.orient : ''));
-              } else {
-                note('未收到数据 · 设备可能无传感器');
-                log('sensors', '未收到运动数据', 'warn');
-                setStatus('sensors', 'fail', '无数据');
-              }
+              note(hwLive ? '未收到浏览器 IMU 事件（上方硬件数据正常）' : '未收到运动数据');
             }
           }, 4000);
         }).catch(function (err) {
-          note((!window.isSecureContext)
-            ? '当前为明文 HTTP，Safari 会拒绝传感器授权，请改用 https:// 访问'
-            : '授权异常 · ' + ((err && err.message) || err));
-          log('sensors', '授权异常 · ' + ((err && err.message) || err), 'err');
-          setStatus('sensors', 'fail', '授权失败');
+          note(!window.isSecureContext
+            ? '明文 HTTP 下 Safari 会拒绝授权，请改用 https://'
+            : '授权失败 · ' + ((err && err.message) || err));
         });
       }
 
@@ -1843,7 +1923,6 @@
         window.removeEventListener('devicemotion', onMotion);
         window.removeEventListener('deviceorientation', onOrient);
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
-        log('sensors', '停止传感器监听', 'info');
       }
 
       startBtn.onclick = start;
@@ -1853,11 +1932,9 @@
         if (!info || capsLogged) return;
         if (info.motion === false) {
           capsLogged = true;
-          note('能力矩阵: 无运动传感器');
-          log('sensors', '能力矩阵 · 无运动传感器', 'warn');
+          note('能力矩阵：无运动传感器');
         } else if (info.motion === true) {
           capsLogged = true;
-          log('sensors', '能力矩阵 · 运动传感器可用', 'info');
         }
       }
 
@@ -1867,7 +1944,7 @@
         if (!hwOff && window.DaguLab && typeof window.DaguLab.onHw === 'function') {
           try { hwOff = window.DaguLab.onHw('sensor', onSensorHw); } catch (e) { hwOff = null; }
         }
-        log('sensors', '就绪 · 可开启传感器', 'info');
+        pullMask();
       };
       self._stop = function () {
         stop();

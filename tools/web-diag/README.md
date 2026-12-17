@@ -133,7 +133,9 @@ hw.vpu     // {model, active, mhz, opp, opp_name, dec_frames, enc_frames, enc_er
 hw.disp    // {model, hz, bl_level, bl_max, bl_pct}
 hw.power   // {battery:{soc,voltage_mv,current_ma,temp_c,temp_deci_c,fcc_mah,rm_mah},
            //  pmic:{usbin,charging}, charging:{icl_ma,fcc_ma,active}}   temp_c = temp_deci_c/10
-hw.sensor  // {hall:{lid,tablet}, motion:{orient,reports}}
+hw.sensor  // {hall:{lid,tablet,wcover3,wcover4}, motion:{orient,reports},
+           //  hub:{alsLux,magVec,tempSocMc,proxNear,baroPa},
+           //  tsens:{cpuMc,gpuMc,ddrMc,wlanMc}, adc:{skinMc,quietMc,pmicDieMc,chgTempMc}}
 hw.groups  // {group: [node,...]} 按内核 nd.group 自动归组：新增组零改动即可 on('组名')
 ```
 
@@ -144,11 +146,45 @@ hw.groups  // {group: [node,...]} 按内核 nd.group 自动归组：新增组零
 
 示例节点：`sys.board/soc/os/uptime_ms` `cpu.model/count/N.freq_mhz` `gpu.model/active/freq_mhz/fences/errors`
 `vpu.model/active/freq_mhz/opp/dec_frames/enc_frames` `disp.panel.hz/bl.level/bl.max`
-`mem.free_kb/wired_kb/active_kb` `power.battery.*/power.pmic.*/power.charging.*` `sensor.hall.*/sensor.motion.*`。
+`mem.free_kb/wired_kb/active_kb` `power.battery.*/power.pmic.*/power.charging.*`
+`sensor.hall.{lid,tablet,wcover3,wcover4}` `sensor.motion.{orient,reports}` `sensor.als.lux` `sensor.mag.vec`
+`sensor.temp.soc` `sensor.prox.near` `sensor.baro.pa` `sensor.tsens.{cpu,gpu,ddr,wlan}` `sensor.adc.{skin,quiet,pmic_die,chg_temp}`。
 
 `mod-video.js` 消费 `tele.vpu.*`（频点 / OPP / 帧增量），`mod-hardware.js` 消费
 `tele.gpu.*`（频点 / Fence 增量）与 `tele.disp.hz`（DPU 目标线），并额外订阅
 `onHw('gpu')` / `onHw('sensor')` 直读本机硬件域。
+
+## 传感器页（`#sensors`）· S1-A/S2 `sensor.*` 全量节点
+
+`sensor` 组共 **19 个** `HWMonitor` 节点（BASIC 2 + DETAIL 17），页面按功能分三块展示：
+
+| 区块 | 节点 | 展示规则 |
+|---|---|---|
+| 物理温感 | `sensor.tsens.{cpu,gpu,ddr,wlan}`（TSENS0/1）、`sensor.adc.{skin,quiet,pmic_die,chg_temp}`（PMIC ADC5）、`sensor.temp.soc` | m°C → `41.3 °C`，副值保留 `41300 m°C`；缺数据 `—` 并提示点「开启 DETAIL (0x3)」 |
+| 霍尔与姿态 | `sensor.hall.{lid,tablet,wcover3,wcover4}`、`sensor.motion.{orient,reports}` | lid 显示 `1 合 / 0 开`；WEST `wcover3/wcover4` 标注 GPIO136/138「仅配件、不参与熄屏」 |
+| 环境 | `sensor.als.lux`、`sensor.mag.vec`、`sensor.prox.near`、`sensor.baro.pa` | lux 原值；`mag.vec` 的 nT 串 `"x,y,z"` 转 `10.0, 25.0, -40.0 µT`；prox 显示 `近/远`；`Pa → 1013.25 hPa` |
+
+### 一键验收动作
+
+| 动作 | 实现 | 说明 |
+|---|---|---|
+| 开启 DETAIL (0x3) / 还原 BASIC (0x1) | `POST /api/mask {group:"sensor",mask}` | `dagu-diagd` 内部直写 `kern.hw_mon_mask` sysctl，**与内核控制台 `hwmon.mask sensor 3` 等价**，真执行；写入后立即 `reconnectTelemetry()` 重拉节点 |
+| 刷新 `sensor.status all` | `GET /api/mask` + `GET /api/nodes` | 页面用两接口合成**本地快照**（等宽文本框，标注「非内核命令回显」），按钮文案随掩码变 `DETAIL 已开 (0x3)` |
+| 源热切换 `sensor.src <ch> <auto\|hw\|sim\|off>` | 通道选择 + 4 个模式按钮 | 生成命令并复制（见下「命令通道」） |
+| 参数注入 `sensor.temp/mag/als/prox/baro` | 通道相关输入框 + 「生成并复制 →」 | 只收整数，前端校验 `prox` 的 `0/1`，并显示「预期 `sensor.*` 节点值」；另有 `模拟 41°C` / `切回真实硬件` / `模拟地磁` 等快捷按钮 |
+
+### 命令通道（重要）
+
+本机代理的冻结协议只有 `/api/nodes` `/api/list` `/api/mask` `/api/node` `/api/logs/*` `/api/stop`，
+**没有命令执行接口**；`sensor.*` 属内核控制台命令（USB CDC 串口，见 `_work/tools/forensics/dagu-cdc.py`），
+而本工具的既定原则是**网页侧不打开串口**。因此：
+
+- `hwmon.mask`（DETAIL/BASIC）走 `/api/mask`，是**真执行**；
+- 其余 `sensor.src` / `sensor.temp` / `sensor.mag` / `sensor.als` / `sensor.prox` / `sensor.baro`
+  一律「生成 + 复制到剪贴板」，粘到 USB CDC 控制台执行；页面 2s 轮询会把注入效果直接画回上面的面板 ——
+  即点即复制、即注入、即看结果，但**不假装命令已执行**；
+- 未来 `dagu-diagd` 若在 `/api/health` 里显式声明命令通道路径（`cmd` / `console` / `caps.cmd` 为字符串），
+  页面会自动改为 POST 直执行并回显其输出，无需改前端。
 
 ## 系统日志模块（`#logs`）
 

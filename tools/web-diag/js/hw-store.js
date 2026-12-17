@@ -2,6 +2,9 @@
  *
  * 一次 /api/nodes（HWMonitor）拉取 → 一次性分割成标准硬件域，所有模块直接复用：
  *   sys / cpu(+cpuInfo) / mem / gpu / vpu / disp / power / sensor
+ *   sensor = { hall{lid,tablet,wcover3,wcover4} / motion{orient,reports} /
+ *              hub{alsLux,magVec,tempSocMc,proxNear,baroPa} /
+ *              tsens{cpuMc,gpuMc,ddrMc,wlanMc} / adc{skinMc,quietMc,pmicDieMc,chgTempMc} }
  *   groups：按 nd.group 自动归组，内核新增任何新组零改动即可 getDomain('新组名') / on('新组名')
  *
  * 设计准则：
@@ -202,18 +205,48 @@
       power.pmic.usbin, power.pmic.charging,
       power.charging.icl_ma, power.charging.fcc_ma, power.charging.active)) power = null;
 
-    /* ---- sensor：霍尔 / 运动 ---- */
+    /* ---- sensor：霍尔 / 运动 / Hub 有效值 / TSENS 片上温感 / PMIC ADC5 热敏 ----
+     * 全部 19 个节点同属 group "sensor"：BASIC 2 个（hall.lid / hall.tablet），
+     * DETAIL 17 个（motion 2 + hub 5 + tsens 4 + adc 4 + west 霍尔 2）。
+     * 子域结构固定、字段缺数据即 null：消费方不需要判断"节点在不在"，只要看 null。 */
     var sensor = {
       hall: {
         lid: numOf(map['sensor.hall.lid']),
-        tablet: numOf(map['sensor.hall.tablet'])
+        tablet: numOf(map['sensor.hall.tablet']),
+        wcover3: numOf(map['sensor.hall.wcover3']),
+        wcover4: numOf(map['sensor.hall.wcover4'])
       },
       motion: {
         orient: strOf(map['sensor.motion.orient']),
         reports: numOf(map['sensor.motion.reports'])
+      },
+      hub: {
+        alsLux: numOf(map['sensor.als.lux']),
+        magVec: strOf(map['sensor.mag.vec']),
+        tempSocMc: numOf(map['sensor.temp.soc']),
+        proxNear: numOf(map['sensor.prox.near']),
+        baroPa: numOf(map['sensor.baro.pa'])
+      },
+      tsens: {
+        cpuMc: numOf(map['sensor.tsens.cpu']),
+        gpuMc: numOf(map['sensor.tsens.gpu']),
+        ddrMc: numOf(map['sensor.tsens.ddr']),
+        wlanMc: numOf(map['sensor.tsens.wlan'])
+      },
+      adc: {
+        skinMc: numOf(map['sensor.adc.skin']),
+        quietMc: numOf(map['sensor.adc.quiet']),
+        pmicDieMc: numOf(map['sensor.adc.pmic_die']),
+        chgTempMc: numOf(map['sensor.adc.chg_temp'])
       }
     };
-    if (!anyVal(sensor.hall.lid, sensor.hall.tablet, sensor.motion.orient, sensor.motion.reports)) sensor = null;
+    if (!anyVal(
+      sensor.hall.lid, sensor.hall.tablet, sensor.hall.wcover3, sensor.hall.wcover4,
+      sensor.motion.orient, sensor.motion.reports,
+      sensor.hub.alsLux, sensor.hub.magVec, sensor.hub.tempSocMc,
+      sensor.hub.proxNear, sensor.hub.baroPa,
+      sensor.tsens.cpuMc, sensor.tsens.gpuMc, sensor.tsens.ddrMc, sensor.tsens.wlanMc,
+      sensor.adc.skinMc, sensor.adc.quietMc, sensor.adc.pmicDieMc, sensor.adc.chgTempMc)) sensor = null;
 
     return {
       connected: true,
@@ -343,7 +376,7 @@
   }
 
   global.HwStore = {
-    version: '1.0.0',
+    version: '1.1.0',
     domains: DOMAINS.slice(),
     split: split,
     offline: offline,
