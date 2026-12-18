@@ -2,8 +2,9 @@
 
 > 状态：
 > - **P0-1..P0-3 ✅ v11b 验收**（电量/PMIC/电源上报已于 2026-12-17 四层重构迁至 `package/drivers/Power/battery/`）；
-> - **P0-4 合成 Motion HID ✅ v12h 验收**（2026-12-08，`p`/`ud` 实机旋转流畅；90°/270° 横屏已于 2026-12-10 定因为用户态 `AdrenoMetal` 拒绝 `rotation != 0` texture，非内核问题）；
-> - **S0 四路只读取证 ✅ 完成（2026-12-17）**；**S1-A（统一 Hub + `sink/` Motion/Compass/安全命名 Temp HID）与 S2（AP 直连 TSENS0/1 + PM8150x ADC5 + WEST 霍尔 136/138）✅ 编码、6/6 Host 单测（2831+ checks）、`check-modules.py` 与真实 arm64 `libSensors.a` 编译及 `macho_gate` 全部一次通过（2026-12-18）**，待真机 `boot.img` 实测验收；下一阶段为 **S1-B（ALS 自动亮度 `IOHIDEvent` 桥）** 与 **S3-0（SLPI 止损探针）**。
+> - **S0–S3-2 ✅ 全栈实机验收通过（2026-12-18）**：AP 直连 TSENS0/1（25 路）、PM8150x ADC5（9 路）、NORTH/WEST 4 路霍尔、ALS `CoreBrightness` 自动亮度桥，以及 **SLPI PAS-12 + FastRPC 反向 `apps_std` + Qualcomm SEE 5 颗物理传感器开机 6 s 异步自启**（LSM6DSO 加速度/陀螺仪、AK0991x 磁力计、TCS3701 前置光感、BU27030 后置光感），直喂 `DaguSensorHub` / HID / 22 个 `HWMonitor` 节点 / `web-diag`，与 Audio ADSP 共存零回归；
+> - **架构重构 ✅ 已实机验收（`6047110` / `fddedb2`，`boot-sensors-refactor-20261218-1157.img`）**：抽离共享 `DaguHidStage.h`，拆出 `DaguSlpi{Boot,Transport,See,Probe}`，新增 15 s 存活看门狗，空闲唤醒降 ~90%；
+> - **全链路降频与 HID 静置死区门控 ✅ 已实机验收（`1e45e51`，`boot-sensors-throttle-20261218-1706.img`）**：`uptime=27.9 min` 全绿，`hub polls=10.0/s`、`temp=每 3.0 s`、`als=每 10 s`、静置总 HID 上报 `~59→4.89 份/s`（降 **91.7%**）、Mag `5.06 Hz`、SLPI `drop=0 err=0`；实测原厂 `sm8250_lsm6dso_0.json` 设 `min_odr=20` 使 Accel/Gyro 硬件最低跑 `26 Hz`（顺延观察项，不阻塞）。
 > - 硬件与旧 P0 ABI 事实见 [`hardware/p0-facts.md`](hardware/p0-facts.md)；本文件为 `package/drivers/Sensors/` 当前权威架构、ABI 契约与分期台账（由主控 Lead 亲自维护）。
 
 ---

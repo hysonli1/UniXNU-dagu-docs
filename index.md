@@ -8,16 +8,16 @@
 
 ## 0. 当前现状与最新黄金基线
 
-**当前状态（2026-12-18 ✅ 全项实机验收通过）**：在 Wave 2 单 47 GiB APFS + 19 模块四层重组基线上，已完成 **Sensors 全栈 S1–S3-2（AP 直连 TSENS/ADC5/4 路霍尔 + SLPI PAS-12 / FastRPC 反向 `apps_std` / Qualcomm SEE 持续实时流）**：开机 6 s 后自动异步拉起 SLPI，**全部 5 颗 SLPI 物理传感器（LSM6DSO 加速度+陀螺仪、AK0991x 磁力计、TCS3701 前置光感、BU27030 后置光感）**直喂 `DaguSensorHub`、`IOHIDEventService`、`CoreBrightness`、`HWMonitor`（22 传感器节点）与 `web-diag`，与 Audio ADSP 全双工共存零回归。
+**当前状态（2026-12-18 ✅ 全项实机验收通过）**：在 Wave 2 单 47 GiB APFS + 19 模块四层重组基线上，本日连续完成并全部实机验收：① **Sensors 全栈 S1–S3-2**（AP TSENS/ADC5/4 路霍尔 + SLPI PAS-12 / FastRPC 反向 `apps_std` / SEE 5 颗物理传感器开机 6 s 异步自启，与 Audio ADSP 全双工共存零回归）；② **Common / Qcom / Audio / HID / Sensors 四层重构**（空闲唤醒降 ~90%、SLPI 15 s 存活看门狗、`DaguHidStage.h`）；③ **Display D1 重构**（`DaguDisplayMode` 单一真源 + stride 诊断）；④ **GPU 90°/270° 横屏旋转渲染 + `CABackdropLayer` 物理平面采样修复**（左右横屏、小组件圆角、时钟与 Dock 毛玻璃全绿）；⑤ **Sensors 全链路降频与 HID 静置死区门控（`1e45e51`）**（`boot-sensors-throttle-20261218-1706.img` 实机 `uptime=27.9 min` 全绿：`polls=10/s`、`temp=每3s`、`als=每10s`、静置总 HID 上报 `~59→4.89 份/s`、SLPI `drop=0 err=0`）。
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ 7a4c12b+`（含 S3-2 本地提交，待用户确认后 push；`../UniXNU/` 零改动） |
-| **文档仓本地 HEAD** | `_work @ HEAD+`（本轮状态表与 `web-diag` 传感器卡片同步后本地提交） |
-| **最新真机黄金镜像** | `gen/img/boot-sensors-s32-live-v2-20261218-1035.img`（`169,926,656 B`，SHA-256 `b085e2f4460fd2f670940839edcb63f33a1d024428e8fe6c44eadd633dc46dcd`） |
-| **对应 `kernel.macho`** | SHA-256 `ae13c6c000866d2b7df72615142deb71261f109cbe47ae8da3b28697af9407ed`（`dagu-sensors=1663`，SLPI 持续流 + `sensor.accel.vec` / `gyro.vec` / `als.rear_lux`） |
-| **Payload / TrustCache / Addon** | `trust_cache_sha256` `bcfceb96…` / `gpu_addon` `b7559317…`（29 项含 `hooks.manifest`）/ `data_ramdisk_sha256=null`（单 47 GiB APFS 无 seed 模式）/ `[ui] scale=4` |
-| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（`macho_gate`、`dagu-cc`、`check-modules` 19/19 `build.mk`、**31/31 host 套件全绿**，自动跳过 `package/_NO_USE/`） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ 1e45e51`（本地 ahead 15，待用户确认后 push；`../UniXNU/` 零改动） |
+| **文档仓本地 HEAD** | `_work @ HEAD`（本地 ahead 5，已同步横屏与 Sensors 降频实机验收现状） |
+| **最新真机黄金镜像（已实测）** | `gen/img/boot-sensors-throttle-20261218-1706.img`（`169,926,656 B`，SHA-256 `b8a385d399b2ff0c8595fae3e1816e9b6fe0a8271b7bdd59500a6e0bbb690287`，`1e45e51`，`kernel.macho` `1548a0e2…`） |
+| **上一真机黄金基线** | `gen/img/boot-landscape-backdrop-fix-20261218-1519.img`（`169,926,656 B`，SHA-256 `2f88f0528c404bc66ef07ae5e039ff96da1572aa75b2d2cc4f85c32ce8617a5e`，`fbdc322`） |
+| **Payload / TrustCache / Addon** | `trust_cache_sha256` `25bdbb4f…` / `gpu_addon` `47f3becf…`（含 `AdrenoMetal` 旋转影子补丁）/ `data_ramdisk_sha256=null`（单 47 GiB APFS 无 seed 模式）/ `dagu-sensors=1663` |
+| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、3958 强符号 0 重复、Sensors 11 组 host 单测全绿） |
 
 ---
 
@@ -30,11 +30,11 @@
 | **Core 系统 Hook** | `package/core/SysHook/` + `scripts/dagu/compose-hooks.py` | ✅ Phase 1–3 | `mode=manifest records=6 failed=0`；4 个用户态脚本瘦身 −1,231 行；`build-boot.sh` 自动加载 `hooks-build.env` | `knowledge/syshook-architecture.md` |
 | **SoC SM8250 单主权** | `package/soc/Qcom/`（`clk/pinctrl/geni/spmi/rpmh/scm/ipc/smmu`） | ✅ | 单一硬件主权；`apps_smmu` `gfsr=0x0`、`kept_fw=1`；SPMI 共享锁 `perr=0` | `knowledge/soc-architecture-refactor.md` |
 | **存储 (UFS / 单 APFS)** | `package/drivers/UfsDisk/`（→ `libUfsDisk.a`） | ✅ Wave 2 | 单 47 GiB 动态 APFS 整盘容器（OS+Data 共享空间，无 Data seed）+ 33 预装系统应用叠挂自愈（旧 `NativeUfs` 归档 `package/_NO_USE/`） | `../package/drivers/UfsDisk/ARCHITECTURE.md`、`modules/storage/single-apfs-design.md` |
-| **显示 & 背光** | `package/drivers/Display/`、`package/drivers/Backlight/` | ✅ | DPU 零拷贝 `dpu_state=0x80000004`、`60/120 Hz`；双 KTZ8866 `0..2047` | `modules/display/status.md` |
-| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录，单 `.a`） | ✅ 收底 | `670 MHz`、SPI 300 真中断、`errs=0 hangs=0`、`CP_SMMU_TABLE_UPDATE(0x53)` `drain=0`、cache 跳过率 `99.2%` | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
+| **显示 & 背光** | `package/drivers/Display/`、`package/drivers/Backlight/` | ✅ | DPU 零拷贝 `dpu_state=0x80000004`、`60/120 Hz`；D1 `DaguDisplayMode` 单一真源 + stride 诊断；双 KTZ8866 `0..2047` | `modules/display/status.md` |
+| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 含横屏 | `670 MHz`、SPI 300 真中断、`errs=0 hangs=0`、`CP_SMMU_TABLE_UPDATE(0x53)` `drain=0`、cache 跳过率 `99.2%`；**90°/270° 横屏旋转 + `CABackdropLayer` 物理平面采样已实机验收** | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
 | **CPU 调频 (EPSS)** | `package/drivers/Performance/`（`epss/`） | ✅ | 8 核真调频 `1517 / 1766 / 1978 MHz`（`mode 1`），`cpu.*` 节点与 `cpu.freq` 热调正常 | `knowledge/dagu-roadmap.md` §M4 |
 | **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ | 双 BQ27Z561 1S2P；SMB5 `2500mA` + SW JEITA `errs=0`；PM8150 RTC 2026 年正常 | `modules/charging/status.md` |
-| **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ S3-2 全通 | HX83121A 110 Hz；PM8150 按键；TSENS/ADC5/4 路霍尔；SLPI FastRPC+SEE 开机自启（LSM6DSO 加速度/陀螺仪 25 Hz、AK0991x 磁力计 10 Hz、TCS3701 前光感、BU27030 后光感，22 个 `HWMonitor` 节点 + `web-diag`，0 错） | `modules/sensors/design.md` |
+| **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ S3-2 全通 | HX83121A 110 Hz（共享 `DaguHidStage.h`）；PM8150 按键；TSENS/ADC5/4 路霍尔；SLPI FastRPC+SEE 开机自启（5 颗物理传感器 + 15 s watchdog + 22 个 `HWMonitor` 节点 + `web-diag`，0 错）；最新 `1e45e51` 降频与 HID 静置死区门控已实机验收（`polls=10/s`、静置总 HID `4.89 份/s`、`drop=0`） | `modules/sensors/design.md` |
 | **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ 全双工 | ADSP ping `6 ms`；4×CS35L41 `mask=0xf`；CoreAudio HAL 放音 + 4×WCD938x 录音全通 | `modules/audio/design.md`、`s0-facts.md` |
 | **视频 (Video IRIS2)** | `package/drivers/Video/`（`core/hfi/codec/services` 单 `.a`） | ✅ 解编全通 | `AppleD5500` 硬解（H.264/HEVC 4K60 + 零拷贝 + 动态 4 档 OPP）+ `VtParavirt` `,ver=3` 硬编全绿 | `../package/drivers/Video/PLAN.md`、`ARCHITECTURE.md` |
 | **蓝牙 (QCA6390)** | `package/drivers/Bluetooth/` | ✅ | SE6 SPI 607 + Skywalk `ok=1`、`bluetoothd` 0 丢包、真实蓝牙音箱配对连接通过 | `modules/bluetooth/status.md` |
@@ -60,11 +60,11 @@
 
 ### 2.2 已有模块的已知尾项与顺延观察（不阻塞）
 
-1. **远端推送**：待用户确认后将 `UniXNU-dagu` 与 `_work` 推送至 `origin/main`。
-2. **显示/横屏**：90°/270° 横屏渲染（传感器方向/迟滞已实机验通，卡在用户态 `AdrenoMetal` `NativeMetalTexture.rs` 拒 `rotation != 0` 纹理）。
-3. **电源/休眠（M0 遗留）**：长按物理电源键无响应、设置页滑动关机卡灰屏、整机深睡（Suspend-to-RAM）。
-4. **Sensors/亮度微调**：CoreBrightness 自动亮度下限 `_L_minimum=1.0` 曲线解锁；后置光感 `BU27030` 如需参与自动亮度可再按 `0xFF00/0x08` 接入 `CBRearALSModule`。
-5. **其余观察项**：蓝牙 A2DP 音箱实播验证、软键盘 `.?123` 宽度与数字键、WebCodecs `latencyMode:'realtime'`（`ftvc`）与长时 VideoDecoder Jetsam 观察。
+1. **远端推送**：待用户确认后将 `UniXNU-dagu`（ahead 15）与 `_work`（ahead 5）推送至 `origin/main`。
+2. **电源/休眠（M0 遗留）**：长按物理电源键无响应、设置页滑动关机卡灰屏、整机深睡（Suspend-to-RAM）。
+3. **GPU 用户态 120 Hz 冲刺 & DCVS**：内核 GPU 已收底（~2.6% 单核），剩余 4.7–6.3 ms 在用户态合成/编码；当前 `board.toml` 为 `vsync=60`。
+4. **Sensors/亮度微调**：CoreBrightness 自动亮度下限 `_L_minimum=1.0` 曲线解锁；后置光感 `BU27030` 如需参与自动亮度可再按 `0xFF00/0x08` 接入 `CBRearALSModule`；实测原厂 `sm8250_lsm6dso_0.json` 设 `min_odr=20` 导致 Accel/Gyro 硬件最低跑 26 Hz（SLPI 0 丢包，仅 `glink iref ~4.4/s`），后续若要进一步省电可用 SEE `batch_period` 或适当放宽磁力计死区。
+5. **其余观察项**：Display 槽 242 `installDefaultSurface` 真实现、蓝牙 A2DP 音箱实播验证、软键盘 `.?123` 宽度与数字键、WebCodecs `latencyMode:'realtime'`（`ftvc`）与长时 VideoDecoder Jetsam 观察。
 
 ---
 
@@ -72,7 +72,8 @@
 
 | 日期 | 里程碑 | 关键提交 / 黄金镜像（`gen/img/`） | 核心成果 |
 |---|---|---|---|
-| **2026-12-18** | **Sensors 全栈 S1–S3-2（SLPI FastRPC + SEE 5 颗物理传感器开机自启 + `web-diag` 22 节点）** | `UniXNU-dagu@307fda4`..`7a4c12b+`<br>`boot-sensors-s32-live-v2-20261218-1035.img`（`b085e2f4…`） | 统一 Sensor Hub 仲裁 + AP TSENS/ADC5/WEST 霍尔 + CoreBrightness ALS 桥；SM8250 SLPI PAS-12、SMMU `0x541..43`、SCM `HYP_ASSIGN`、GLINK 延迟认领、FastRPC 反向 `apps_std`（含 `SC_METHOD==31` 扩展方法 `33=frename`）+ 512 KiB `HexFs`；开机 6 s 异步自启实时订阅 LSM6DSO（Accel/Gyro 25 Hz + 硬件自动旋转迟滞）、AK0991x（Mag 10 Hz）、TCS3701（前光感）、BU27030（后光感），全部直喂 HID/`HWMonitor` 22 节点/`web-diag`，与 Audio ADSP 共存零错 |
+| **2026-12-18（下午）** | **Display D1 + GPU 90°/270° 横屏旋转（含 `CABackdropLayer` 修复）+ 四层重构 + Sensors 降频** | `UniXNU-dagu@09e6f44`..`1e45e51` / `_work@b09d912`<br>`boot-sensors-throttle-20261218-1706.img`（`b8a385d3…`，✅ 已实测）<br>`boot-landscape-backdrop-fix-20261218-1519.img`（`2f88f052…`，✅ 已实测） | ① Common/Qcom/Audio/HID/Sensors 四层重构（空闲唤醒降 ~90%、SLPI 15 s watchdog、`DaguHidStage.h`）；② Display D1（`DaguDisplayMode` 单一真源 + stride 诊断）；③ `AdrenoMetal` bridge 逻辑影子纹理（`NativeMetalRotation.rs` + `rotate_convert.ll` + Apple 20/20 oracle）与 `PlaneBinding::physical_texture()` 修复横屏小组件四角与时钟/Dock 毛玻璃错位（实机全绿）；④ `1e45e51` Sensors 降频 + HID 静置死区门控实机验收通过（`polls=10/s`、`temp=每3s`、`als=每10s`、静置 HID `~59→4.89 份/s`、`drop=0 err=0`） |
+| **2026-12-18（上午）** | **Sensors 全栈 S1–S3-2（SLPI FastRPC + SEE 5 颗物理传感器开机自启 + `web-diag` 22 节点）** | `UniXNU-dagu@307fda4`..`2c16fe6`<br>`boot-sensors-s32-live-v2-20261218-1035.img`（`b085e2f4…`） | 统一 Sensor Hub 仲裁 + AP TSENS/ADC5/WEST 霍尔 + CoreBrightness ALS 桥；SM8250 SLPI PAS-12、SMMU `0x541..43`、SCM `HYP_ASSIGN`、GLINK 延迟认领、FastRPC 反向 `apps_std`（含 `SC_METHOD==31` 扩展方法 `33=frename`）+ 512 KiB `HexFs`；开机 6 s 异步自启实时订阅 LSM6DSO（Accel/Gyro + 硬件自动旋转迟滞）、AK0991x（Mag）、TCS3701（前光感）、BU27030（后光感），全部直喂 HID/`HWMonitor` 22 节点/`web-diag`，与 Audio ADSP 共存零错 |
 | **2026-12-17** | **Wave 2 单 47 GiB APFS + 33 应用自愈 + `package/` 四层重组 + SysHook Phase 3** | `UniXNU-dagu@3da895d`..`61f3cdb` / `_work@709fab5`..`8bdf5b5`<br>`boot-staged-apps-selfheal-20261217-0845.img`（`761b8dff…`） | 自研 `UfsDisk` 单 47 GiB 动态 APFS 容器 + 无 seed `boot.img` + `owner-staged-apps=1` 33 应用叠挂与 `IconState.plist` 自愈；`package/{core,soc,drivers,_NO_USE}` 重组 + `scripts/dagu/macho_gate.py` + `scripts/dagu/userland/`；`DaguBoardInit::dagu_board_init_run_bsd()` 统一早启，全仓补丁收敛至 18 条；`check-device.sh` 31/31 与真机全绿 |
 | **2026-12-16** | **GNU Make `build.mk` + 19 目录 = 19 `.a` 统一重构** | `UniXNU-dagu@72b02b3` / `_work@31009a4`<br>`boot-mk-build-20261216-1721.img`（`a916a69f…`） | 删 17 个重复 Python 构建脚本，落地 `dagu.mk`+`module.mk`+`dagu-cc.py`+19 `build.mk`；`Media/{Audio,Video}` 归一；31/31 host 全绿，实机全子系统零异常 |
 | **2026-12-16** | **SysHook Phase 1–2 落地** | `UniXNU-dagu@712bdce` / `_work@0b919e7`<br>`boot-syshook-20261216-0606.img` | 4 条 `dagu-*-mount.patch` 收口为 `dagu-syshook-mount.patch`；`SysHook` + `compose-hooks.py` 单趟编排 `addon.bin`/`hooks.manifest`/`owner-trust.bundle`；实机 `mode=manifest records=6 failed=0` |

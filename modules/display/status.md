@@ -74,14 +74,18 @@ screen.snapshot -> 先 native_legacy_direct_snapshot() 把在屏面拷回 frameb
 | 零拷贝覆盖面 | **已验证 120 Hz**（`v55b`：面板原生 120 Hz + `INTF1` 硬扫铁证）、单平面、双 VIG 拓扑；60 Hz（`v52`–`v54`）与 120 Hz（`v55b`）两档均有实证 | 换拓扑（如旋转目标）仍需重新回读 `DAGU-DPU: ready` 的几何；跨刷新率验证已于 `v55b` 完成 |
 | 直扫下截屏时效 | 靠 `native_legacy_direct_snapshot()` 把在屏面回拷，与 DPU 存在一帧级竞态 | 实测肉眼无撕裂；需逐像素精确定格时再加同步 |
 
-## 横屏专题（90°/270°，延后）
+## 横屏专题（90°/270°，✅ 2026-12-18 已实机验收通过）
 
-`sensor.orient p`/`ud` 正常；`ll`/`lr` 能触发 iPadOS 旋转事务（`SpringBoard` `0.09 s` 完成 `SBRotateScenesWorkspaceTransaction`），但画面不转。真因：用户态 `AdrenoMetal` 对 `rotation != 0` 的 texture 硬拒（`NativeBridgeMetalFrontend.mm:6269-6295` → `bridge/NativeMetalTexture.rs:73-75`），`backboardd` 连 `[740×1600]`/`[2560×1600]` BGRA framebuffer 都 `Failed to allocate`，内核侧对其零 `BoAlloc`/`BoImport` ⇒ **需在用户态实现旋转渲染目标**（动扫描器/DPU 无效）。完整取证见 [`notes.md`](notes.md) §2.3；用户拍板主线性能优先，专题延后。
+- **Display D1 重构（`d7b3e0b`）**：`DaguDisplayGlue.cpp` 收敛为单一 POD 真源 `DaguDisplayMode`，移除伪 boot 描述符回退，核实 `10240-B` padded `1600×2560` stride 并补齐 `SWAP-GEOM` / stride 诊断。
+- **GPU 用户态旋转渲染（`5cfd5c3` + `fbdc322`）**：不改 `UniXNU/`，通过 `patches/dagu-gpu-metal-rotation-shadow.patch`（`NativeMetalRotation.rs`）+ `package/drivers/Adreno650/shaders/rotate_convert.ll` 为 `framebufferOnly` 旋转纹理建立逻辑影子纹理（经 `_work/modules/gpu/scripts/verify_rotation_oracle.py` 验证 Apple 20/20 `rotated-planes-*.json` 逐字节通过）；针对 21H461 `QuartzCore` `setRotation: 3` 的读写不对称契约（`capture_backdrop` 对同一 `MTLTexture` 传物理竖屏 UV），经 `PlaneBinding::physical_texture()` + `CommandState::take_dirty_except()` 修复横屏小组件四角与时钟/Dock 毛玻璃错位。回退开关：`DAGU_METAL_ROTATION=0` / `dagu-metal-rotation=0`。
+- **实机验收**：`gen/img/boot-landscape-backdrop-fix-20261218-1519.img`（SHA-256 `2f88f052…617a5e`）左右横屏旋转、小组件圆角、时钟与 Dock 毛玻璃全部正常。
 
 ## 最近镜像
 
 | 镜像 | sha256 | 结果 |
 |---|---|---|
+| `gen/img/boot-landscape-backdrop-fix-20261218-1519.img` | `2f88f0528c404bc66ef07ae5e039ff96da1572aa75b2d2cc4f85c32ce8617a5e` | **Display D1 + 90°/270° 横屏 & `CABackdropLayer` 验收版**（`d7b3e0b`+`5cfd5c3`+`fbdc322`）：左右横屏旋转、小组件四角与毛玻璃全绿 |
+| `gen/img/boot-landscape-rotation-d1-20261218-1312.img` | `e440a9eb8e3f7390926be4f80711f64dcee9b76f706c1566168cf504277d60e3` | 横屏首通版：横屏点亮，暴露 `CABackdropLayer` 采样方向错位（已在 `1519` 根治） |
 | `gen/img/boot-v55b-display-120hz-datawait-20261210.img` | `7dfe3247e48930e0a5698be5677b6a553cb2486da3b2909f091ad57d3907b180` | **M4-A3 120 Hz 零拷贝验收版**：`disp_hz=120`、`disp_cp=0`、`INTF1 per=427×2742`、`log.screen=0`；同版含 `46a81ef` 的 Data 卷 10 s 退避等待 |
 | `gen/img/boot-v54-epss-mode1-20261210.img` | `8d3de472943f741a6630bc315ec404c9d9460c617f143f9cae160b91644b11bc` | M4-B EPSS 调频版（CPU 侧事项，`dagu-epss=1`）；**显示侧回归**：零拷贝 `disp_cp=0` 不变、自动 `log.screen=0` 同步通过 |
 | `gen/img/boot-v52-dpu-scanout-20261210.img` | `8cec362bba31df060ef3c6544d93a3858cf334da935f090650fa8d5d59359cd6` | DPU 直扫一次验收：`disp_cp=0`、`disp_dir`/`disp_ret` 1:1、`backboardd` `1.46%`；`usbmux list` 与 `audio.survey` 回归正常 |
@@ -91,7 +95,7 @@ screen.snapshot -> 先 native_legacy_direct_snapshot() 把在屏面拷回 frameb
 
 1. **本模块收尾**：用真实 `installDefaultSurface` 替换槽 242 stub；在 `v55b`（120 Hz）下复验 `IOMFBDisplayRefresh` 与 vsync 回调计数；核对 `screen.start` 连续流在直扫下的帧率/撕裂，必要时给 `native_legacy_direct_snapshot()` 加 DPU 同步。
 2. **M4-A3（`v55b`）✅ 已验收**：零拷贝直扫已切到面板原生 120 Hz，`INTF1`/`INTF2` 只读回读证实物理扫描 120 Hz（`per=0x11dd92 = 427 × 2742`）、`disp_hz=120`/`disp_cp=0`/`log.screen=0`，**时序常量无需改动**。显示主线当时移交 M4-C GPU M6 真中断（GIC SPI 300 / INTID 332）——**该事项后续已由 `v56b` 真机一次验收通过**（`gpu_fence == count == wakes` 1:1:1、`sleeps` 同步上升、`errs=0 hangs=0`），显示侧无需再跟进；EPSS CPU 调频（M4-B）已于 `v54` 验收、不属本模块。
-3. **横屏专题**：等用户重新排期后，在用户态 `AdrenoMetal` 做旋转渲染目标（先补 consumer 侧坐标变换），不回内核/stackshot 方向。
+3. **横屏专题 ✅ 已收口（2026-12-18）**：Display D1（`d7b3e0b`）+ 用户态 `AdrenoMetal` 逻辑影子纹理与 `CABackdropLayer` 物理平面采样（`5cfd5c3` + `fbdc322`）已于 `boot-landscape-backdrop-fix-20261218-1519.img` 实机全绿通过。
 
 ## 历史
 
