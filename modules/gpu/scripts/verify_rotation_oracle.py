@@ -12,10 +12,15 @@ texel for texel.
 This script decodes those recordings and checks the transform the bridge implements
 (`package/drivers/Adreno650/shaders/rotate_convert.ll`, `NativeMetalRotation.rs`) against them:
 
-    store (rotate_out)  rot 1: (sx, sy) = (H - 1 - y, x)
-                        rot 2: (sx, sy) = (W - 1 - x, H - 1 - y)
-                        rot 3: (sx, sy) = (y, W - 1 - x)
-                        rot 4: (sx, sy) = (H - 1 - y, x)
+    store (rotate_out)  the kernel is dispatched over the physical plane (sx, sy) and samples the
+                        logical shadow at the inverse map below (the forward map is what Apple's
+                        recordings show it stores):
+                        rot 1: x = sy,         y = H - 1 - sx
+                        rot 2: x = W - 1 - sx, y = H - 1 - sy
+                        rot 3: x = W - 1 - sy, y = sx
+                        rot 4: x = sy,         y = H - 1 - sx
+                        forward: rot 1/4 (H - 1 - y, x), rot 2 (W - 1 - x, H - 1 - y),
+                                 rot 3 (y, W - 1 - x)
 
     load  (rotate_in)   rot 1: (sx, sy) = (H - 1 - y, x)
                         rot 2: (sx, sy) = (W - 1 - x, H - 1 - y)
@@ -126,7 +131,9 @@ def case_inputs(recording: dict) -> dict[str, bytes]:
 
 
 def check_store(name: str, recording: dict) -> tuple[bool, str, dict]:
-    """Every plane texel holds the pass texel the transform says it stored, and no other byte moved."""
+    """Every physical plane texel (sx, sy) holds what the physical-scan `rotate_out` kernel stores
+    there: the kernel inverts the forward map with `store_inverse` to sample logical (x, y), so
+    this iterates the plane, not the frame, and checks the inverse map against Apple's bytes."""
     info = case_inputs(recording)
     width, height, rotation = info['width'], info['height'], info['rotation']
     plane_w, plane_h = plane_extent(rotation, width, height)
@@ -134,13 +141,16 @@ def check_store(name: str, recording: dict) -> tuple[bool, str, dict]:
     plane = plane_bytes(recording)
     if len(plane) != row_pitch * plane_h:
         return False, f'{len(plane)} bytes for a {plane_w}x{plane_h} plane at {row_pitch}', {}
-    # What the transform says each pass texel stored, then what the plane holds where no texel went.
+    # The physical-scan kernel: each plane texel's inverse map picks the logical texel sampled.
     expected = bytearray([PAD]) * len(plane)
-    for y in range(height):
-        for x in range(width):
-            sx, sy = store_coord(rotation, x, y, width, height)
-            if not (0 <= sx < plane_w and 0 <= sy < plane_h):
-                return False, f'store ({x}, {y}) -> ({sx}, {sy}) leaves the plane', {}
+    for sy in range(plane_h):
+        for sx in range(plane_w):
+            x, y = store_inverse(rotation, sx, sy, width, height)
+            if not (0 <= x < width and 0 <= y < height):
+                return False, f'plane ({sx}, {sy}) inverse maps to ({x}, {y}) outside the frame', {}
+            if store_coord(rotation, x, y, width, height) != (sx, sy):
+                return False, (f'plane ({sx}, {sy}) inverse maps to ({x}, {y}) whose forward '
+                               f'store is not ({sx}, {sy})'), {}
             at = sy * row_pitch + sx * TEXEL
             expected[at:at + 4] = bytes([x & 0xFF, y & 0xFF, *SRC_MARK])
     bad = [i for i in range(len(plane)) if plane[i] != expected[i]]
@@ -150,8 +160,8 @@ def check_store(name: str, recording: dict) -> tuple[bool, str, dict]:
         return False, (f'{len(bad)} byte(s) differ: first at plane texel ({sx // TEXEL}, {sy}) '
                        f'byte {at % TEXEL}: {plane[at]:#04x} != {expected[at]:#04x}'), {}
     return True, (f'{width}x{height} -> {plane_w}x{plane_h} plane at {row_pitch} B a row, '
-                  f'{width * height} texels placed, {len(plane) - width * height * TEXEL} '
-                  f'padding bytes untouched'), {'texels': width * height}
+                  f'{width * height} texels placed through the physical-scan inverse, '
+                  f'{len(plane) - width * height * TEXEL} padding bytes untouched'), {'texels': width * height}
 
 
 def check_load(name: str, recording: dict) -> tuple[bool, str, dict]:
