@@ -2,8 +2,8 @@
  *
  * 一次 /api/nodes（HWMonitor）拉取 → 一次性分割成标准硬件域，所有模块直接复用：
  *   sys / cpu(+cpuInfo) / mem / gpu / vpu / disp / power / sensor
- *   sensor = { hall{lid,tablet,wcover3,wcover4} / motion{orient,reports} /
- *              hub{alsLux,magVec,tempSocMc,proxNear,baroPa} /
+ *   sensor = { hall{lid,tablet,wcover3,wcover4} / motion{orient,reports,accelVec,gyroVec} /
+ *              hub{alsLux,rearAlsLux,magVec,tempSocMc,proxNear,baroPa} /
  *              tsens{cpuMc,gpuMc,ddrMc,wlanMc} / adc{skinMc,quietMc,pmicDieMc,chgTempMc} }
  *   groups：按 nd.group 自动归组，内核新增任何新组零改动即可 getDomain('新组名') / on('新组名')
  *
@@ -206,8 +206,8 @@
       power.charging.icl_ma, power.charging.fcc_ma, power.charging.active)) power = null;
 
     /* ---- sensor：霍尔 / 运动 / Hub 有效值 / TSENS 片上温感 / PMIC ADC5 热敏 ----
-     * 全部 19 个节点同属 group "sensor"：BASIC 2 个（hall.lid / hall.tablet），
-     * DETAIL 17 个（motion 2 + hub 5 + tsens 4 + adc 4 + west 霍尔 2）。
+     * 全部 22 个节点同属 group "sensor"：BASIC 2 个（hall.lid / hall.tablet），
+     * DETAIL 20 个（motion 4 + hub 6 + tsens 4 + adc 4 + west 霍尔 2）。
      * 子域结构固定、字段缺数据即 null：消费方不需要判断"节点在不在"，只要看 null。 */
     var sensor = {
       hall: {
@@ -218,10 +218,13 @@
       },
       motion: {
         orient: strOf(map['sensor.motion.orient']),
-        reports: numOf(map['sensor.motion.reports'])
+        reports: numOf(map['sensor.motion.reports']),
+        accelVec: strOf(map['sensor.accel.vec']),
+        gyroVec: strOf(map['sensor.gyro.vec'])
       },
       hub: {
         alsLux: numOf(map['sensor.als.lux']),
+        rearAlsLux: numOf(map['sensor.als.rear_lux']),
         magVec: strOf(map['sensor.mag.vec']),
         tempSocMc: numOf(map['sensor.temp.soc']),
         proxNear: numOf(map['sensor.prox.near']),
@@ -243,7 +246,8 @@
     if (!anyVal(
       sensor.hall.lid, sensor.hall.tablet, sensor.hall.wcover3, sensor.hall.wcover4,
       sensor.motion.orient, sensor.motion.reports,
-      sensor.hub.alsLux, sensor.hub.magVec, sensor.hub.tempSocMc,
+      sensor.motion.accelVec, sensor.motion.gyroVec,
+      sensor.hub.alsLux, sensor.hub.rearAlsLux, sensor.hub.magVec, sensor.hub.tempSocMc,
       sensor.hub.proxNear, sensor.hub.baroPa,
       sensor.tsens.cpuMc, sensor.tsens.gpuMc, sensor.tsens.ddrMc, sensor.tsens.wlanMc,
       sensor.adc.skinMc, sensor.adc.quietMc, sensor.adc.pmicDieMc, sensor.adc.chgTempMc)) sensor = null;

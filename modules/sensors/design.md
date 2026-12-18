@@ -123,7 +123,7 @@ package/drivers/Sensors/
 - `qcom/adc/`：复用 `DaguSpmiV5` + 驱动级整次转换互斥锁读取 PM8150/B/L 热敏通道；
 - `qcom/hall/`：新增 WEST tile GPIO 136/138 独立去抖状态（仅报监控/配件态，绝不进合盖熄屏）。
 
-### S3 — SLPI 物理传感器（探针先行，严格止损；S3-0/S3-1 已实机验收，下一步 S3-FastRPC）
+### S3 — SLPI 物理传感器（S3-0 / S3-1 / S3-FastRPC / S3-2 已全部实机验收通过）
 - **S3-0 止损探针**：复用 `QcomPas`/`QcomGlink`/`QcomSmp2p`/`QcomQmp`，从 UFS `modem` 读 `slpi.mdt`，一轮实机测齐 6 项仪表（PAS rc / SMP2P READY / SMEM host 3 478-480 / GLINK `IPCRTR` / QRTR 原始帧 / `NEW_SERVER` 与 SUID 列表）。
   - SUID 含物理芯片 → 进 S3-1/S3-2（`package/soc/Qcom/ipc/QcomQrtr` + `qcom/slpi/` SEE 客户端回灌 LSM6DSO / TCS3701 / BU27030 / AK0991x）；
   - SUID 为空/仅虚拟 → 触发止损，保留 S1/S2 成果，另行评估 `SNS_REG_SVC` 静态回放。
@@ -163,3 +163,24 @@ package/drivers/Sensors/
 - `23/23` RESP（`qmi=0/0`、`sns=0`）、`drop=0`，但 `ind=0`。
 - 已证实 SM8250 SLPI 的 Sensors PD 依赖 GLINK `"fastrpcglink-apps-dsp"` 通道上的 FastRPC `INIT_ATTACH_SNS` + 反向 `apps_std` 文件服务（提供 Android `/vendor/etc/sensors/config/` 与 `/mnt/vendor/persist/sensors/registry/` 配置）；据此转入下一阶段 **S3-FastRPC**。
 
+### S3-FastRPC — 反向 `apps_std` + 全量 4 颗物理传感器实采：已实机通关（v7）
+- 镜像：`gen/img/boot-sensors-s3-fastrpc-v7-20261218-0914.img`（已分两笔本地提交 `29464fb` + `7a4c12b`）。
+- 关键突破：
+  - `apps_smmu@15000000` 附着 `0x541/0x542/0x543` BYPASS、`qcomScmAssignMem` (`HYP_ASSIGN` `0x42000C16`) 共享 DMA 池给 `[HLOS=0x3, SSC_Q6=0x5]`、`QcomGlink` 延迟认领早到 `OPEN`；
+  - `DaguSlpiFastRpc` 跑通 `INIT_ATTACH_SNS (v2=1, pd=2)` → `adsp_default_listener` → `init2` → `next2` 反向 `apps_std` 服务（`DaguSlpiHexFs` 内嵌 40 份 dagu JSON + `soc0` + 512 KiB RAM 覆写层）；
+  - 对照 AOSP `external/fastrpc` `src/apps_std_skel.c` 实现 `SC_METHOD(sc)==31` 扩展方法解包（`31=stat / 32=ftrunc / 33=frename`）、修正 `8=ftell / 10=flen / 24=fremove` 并补齐 `dagu_hexfs_canon_` 的 `.`/`..` 折叠。
+- 真机数据（`stage=6 next2=1349 opens=244 reads=186 writes=548 errs=11`，0 shape/unknown 错误；SEE `ep=9:11 req=12 resp=12 err=0 ind=446 ev=446`）：
+  - **Accel** (LSM6DSO): `9a418d19f8d7ba44:1fbb6afc01727ea6`，`182` 样本，`(-364, -579, 9866)` milli-m/s²（平放 ~1g）；
+  - **Gyro** (LSM6DSO): `b9418a10491511c1:97d3c48969f972a0`，`179` 样本，`(-2, -11, 2)` milli-rad/s；
+  - **Mag** (AK0991x): `a54dcf30ec041e0f:ebd5604d09d379bc`，`69` 样本，`(-4255, -94284, 73117)` milli-µT；
+  - **ALS** (ams TCS3701): `3733534354736d61:5f5f5f534c413130` (`amsTCS3701ALS___`)，on-change，`57600` milli-lux（57.6 lux）。
+
+### S3-2 — 持续实时流接入 `DaguSensorHub` → iPadOS + `web-diag` 22 节点（✅ 已实机验收通过，v2）
+- **纯整数桥接（`DaguSlpiBridgeCore.h`）**：SEE `accel` 三轴反号并按 `-(v*1000)/9807` 转 Apple HID milli-g，`gyro`（milli-rad/s）与 `mag`（milli-µT）1:1 直通限幅，`ambient_light` 四舍五入转整数 `lux`。
+- **Motion 源仲裁与硬件自动旋转**：`DaguSensorHub` 新增 `DAGU_SENSOR_KIND_MOTION`（`sensor.src motion <auto|hw|sim|off>`）；`DaguSensorHidSink` 在 `HW` 模式下直喂 Accel/Gyro HID 并通过 `DaguOrientHysteresis`（`max(|x|,|y|) >= 600 mg`、主轴差 `>= 200 mg`、连续 5 拍 200 ms 去抖）事件式驱动 Report 5 自动旋转；ALS/Mag 复用既有 `dagu_sensor_hub_update_{als,compass}_hw()` 直达 `CoreBrightness` 与 Compass HID。
+- **持续订阅与启动序护栏**：`DaguSlpiProbe` 新增异步 `dagu_slpi_live_start/stop/running`（`sensor.slpi live|stop`），订阅 `accel/gyro @ 25 Hz`、`mag @ 10 Hz`、`ambient_light @ on-change` 并每秒刷新状态快照；`DaguSensorHubProbe` 去掉同步阻塞并改为 `tick=600`（6 s 后异步拉起，避开 `prio 70` `DaguAudioProbe` 的 AOSS QMP 初始化），`board.toml` 切至 `dagu-sensors=1663`。
+- **真机验收（v2：`gen/img/boot-sensors-s32-live-v2-20261218-1035.img`，`dagu-sensors=1663`）**：
+  - 开机 6 s 后自动异步拉起 SLPI，与 Audio ADSP（`phaseb stage=7 rc=0 live=1`, `apr alive=1`）共存零回归；
+  - `sensor.slpi`：`live=1`、`fastrpc stage=6 next2=1349 errs=11`、`glink rx=25046 drop=0`、`see ep=9:12 req=27 resp=27 err=0 ind=25010 ev=25010`；
+  - **5 颗 SLPI 物理传感器全在线**：`accel` (`n=10330`)、`gyro` (`n=10327`)、`mag` (`n=4020`)、`ambient_light` 前置 TCS3701 (`n=237`, `74.9 lux`)、**`rear_als` 后置 Rohm BU27030 (`id=147aee96..2a2aa3a2`, `n=66`, `st=3`)**；
+  - **22 个 `HWMonitor` 传感器节点全通**（含新增 `sensor.accel.vec`、`sensor.gyro.vec`、`sensor.als.rear_lux`），`web-diag` 极简卡片实时可见；物理旋转方向与前置光感均经实机确认正常（横屏常驻受 GPU `NativeMetalTexture.rs` 限制，非传感器问题）。

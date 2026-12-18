@@ -1563,6 +1563,24 @@
         return out.join(', ') + ' µT';
       }
 
+      /* 内核向量统一 "x,y,z" 文本；单位 milli-g（加速度）/ milli-rad/s（角速度） */
+      function fmtVec3(raw, scale, digits, unit) {
+        if (raw == null) return '—';
+        var p = String(raw).split(',');
+        if (p.length < 3) return '—';
+        var out = [];
+        for (var i = 0; i < 3; i++) {
+          var n = Number(p[i]);
+          if (!isFinite(n)) return '—';
+          out.push((n / scale).toFixed(digits));
+        }
+        return out.join(', ') + ' ' + unit;
+      }
+
+      function fmtAccel(raw) { return fmtVec3(raw, 1000, 2, 'g'); }
+
+      function fmtGyro(raw) { return fmtVec3(raw, 1000, 3, 'rad/s'); }
+
       function hhmmss() {
         var d = new Date();
         function p2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1599,12 +1617,15 @@
       var cWc4 = card(hallGrid, '无线盖 2');
       var cOrient = card(hallGrid, '方向');
       var cRep = card(hallGrid, '报告数');
+      var cAccel = card(hallGrid, '加速度');
+      var cGyro = card(hallGrid, '陀螺仪');
       add(root, hallGrid);
 
       /* 3) 环境 */
       add(root, el('div', 'hw-sub', '环境'));
       var envGrid = el('div', 'hw-metric');
       var cAls = card(envGrid, '环境光');
+      var cRearAls = card(envGrid, '后置光感');
       var cMag = card(envGrid, '磁力计', true);
       var cProx = card(envGrid, '接近');
       var cBaro = card(envGrid, '气压');
@@ -1678,8 +1699,11 @@
         setTxt(cWc4, hall.wcover4 == null ? '—' : String(hall.wcover4));
         setTxt(cOrient, mo.orient == null ? '—' : String(mo.orient));
         setTxt(cRep, mo.reports == null ? '—' : String(mo.reports));
+        setTxt(cAccel, fmtAccel(mo.accelVec));
+        setTxt(cGyro, fmtGyro(mo.gyroVec));
 
         setTxt(cAls, hub.alsLux == null ? '—' : (String(hub.alsLux) + ' lx'));
+        setTxt(cRearAls, hub.rearAlsLux == null ? '—' : (String(hub.rearAlsLux) + ' lx'));
         setTxt(cMag, fmtMag(hub.magVec));
         setTxt(cProx, hub.proxNear == null ? '—' : (hub.proxNear ? '近' : '远'));
         setTxt(cBaro, hub.baroPa == null ? '—' : ((hub.baroPa / 100).toFixed(1) + ' hPa'));
@@ -1687,8 +1711,8 @@
         var detailVals = [
           ts.cpuMc, ts.gpuMc, ts.ddrMc, ts.wlanMc,
           adc.skinMc, adc.quietMc, adc.pmicDieMc, adc.chgTempMc,
-          hub.tempSocMc, hub.alsLux, hub.magVec, hub.proxNear, hub.baroPa,
-          hall.wcover3, hall.wcover4, mo.orient, mo.reports
+          hub.tempSocMc, hub.alsLux, hub.rearAlsLux, hub.magVec, hub.proxNear, hub.baroPa,
+          hall.wcover3, hall.wcover4, mo.orient, mo.reports, mo.accelVec, mo.gyroVec
         ];
         var vals = [hall.lid, hall.tablet].concat(detailVals);
         var live = anyVal(vals);
