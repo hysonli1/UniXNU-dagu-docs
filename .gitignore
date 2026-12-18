@@ -3,3 +3,5 @@
 __pycache__/
 scratch/
 tmp/
+
+tools/dagu-diag-app/build/

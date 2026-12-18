@@ -1,6 +1,6 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-> 更新：**2026-12-18**
+> 更新：**2026-12-19**
 > 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（`dagu`，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 > 本文件只放**全局现状、子系统状态表、里程碑索引与路由指针**，长正文与细节归各自权威文档。
 
@@ -8,31 +8,31 @@
 
 ## 0. 当前现状与最新黄金基线
 
-**当前状态（2026-12-18 晚 ✅ Wave 1 120 Hz 帧率冲刺实机验收通过）**：在本日完成 Sensors 全栈 S1–S3-2、四层重构、Display D1、90°/270° 横屏旋转与 Sensors 降频（`1e45e51`，已推 `origin/main`）基础上，晚间完成 **GPU & 屏幕 120 Hz 帧率优化 Wave 1**（`22753bc`..`1861227`）：① `A650UserClient` 门控 `boot_log_step`（消除每 ioctl 2 次阻塞 UFS `SYNCHRONIZE CACHE`）、延迟 `snprintf`、无锁 `recordMethod`、`perf_index=7`/`ubwc_version=4`；② `AdrenoMetal` 前端补丁关闭 iOS 17 冗余整面 16 MiB×2 `sys_dcache_flush`；③ `Performance/epss` 新增 8 核 busy% 差分采样、`cpu.load` 与 `cpu.<0..7>.busy_pct`；④ `board.toml` 开启 `armcpu-edge=1` 解锁大核调度并恢复 `vsync=120`。实机 `boot-fps-w1-20261218-2221.img` 量化对比 `v119`：**`Swap→Retire` p50 `9.17→4.00 ms`、`Retire` p50 `8.74→8.38 ms`、`Swap ≤ 9 ms` `30.7%→69.9%`、`Retire ≤ 9 ms` `80.8%`、平均 `106.9 FPS`（峰值 `114.4 FPS`）、8 核大核均衡吃满负载、0 故障**。
+**当前状态（2026-12-19 ✅ Wave 2/3 120 Hz 帧率优化 & Plan-2 动态 TrustCache + USB 装 App + 通用诊断 App 实机全通）**：在 Wave 1（`22753bc`..`1861227`）基础上完成两大战线并经 `r4` 真机验收：① **Wave 2 + Wave 3 帧率与动态调频闭环**（`8da9792`..`7a14394`）—— 主板 5 颗 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控 + 50 ms EPSS 动态 DVFS（`dagu-epss=4`）、A650 HFI msg 30 运行期 DCVS（`dagu-gpu-dcvs=1`，空闲自动回落 305 MHz）、横屏 `Path::F32` 3D 图形管线（TPL1+RB + 保留 shadow UBWC + 4 槽强引用 LRU 池）、无阻塞 `kMethodBoFree`（per-BO 原子 `free_fence`，`BoFree` 总耗时 −97.9%，嵌套 `FenceWait` 0/25）及前端延迟 `trimHeldImports`；实机验收竖屏 **`Retire` p50 `8.35 ms`、`≤9 ms` `86.6%`（226/261）、`Swap→Retire` p50 `2.17 ms`、GPU 256 帧 0 帧 >8.33 ms**，横屏 **`17.0→75+ FPS`、`BoFree` `0.205 ms` 均耗、`0` 故障**；② **Plan-2 零 XNU 补丁动态 TrustCache + USB 装 App + 通用 SwiftUI JSON 诊断 App**（`bbe1830`..`24c15e7`）—— 内核 `kern.dagu_tc_{add,list,query,del}` 直接挂接 `_trust_cache_mut_rt->loadableTCHead`、`dagu-diagd` 新增 `/api/app/{install,uninstall,list}` + `dagu-tcrestore` 开机自动恢复、宿主机 `_work/tools/dagu-install/dagu-install.py` 一键签名安装与 `_work/tools/dagu-diag-app/` 跨端 JSON 驱动 App（已实机免刷机装入 iPadOS 17.7.11 通过 AMFI 并实时拉取遥测）。
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ 1861227`（本地 ahead 4，待用户确认后 push；`../UniXNU/` 零改动） |
-| **文档仓本地 HEAD** | `_work @ HEAD`（本地 ahead 1，已同步 Wave 1 120 Hz 实机验收现状） |
-| **最新真机黄金镜像（已实测）** | `gen/img/boot-fps-w1-20261218-2221.img`（`169,926,656 B`，SHA-256 `2af038771b38df3cbbfe6d690fa79492e93dbd8a673e98991bdd7d525aa6efa7`，`1861227`，`kernel.macho` `df3ddb0f…`） |
-| **上一真机黄金基线** | `gen/img/boot-sensors-throttle-20261218-1706.img`（`169,926,656 B`，SHA-256 `b8a385d399b2ff0c8595fae3e1816e9b6fe0a8271b7bdd59500a6e0bbb690287`，`1e45e51`） |
-| **Payload / TrustCache / Addon** | `trust_cache_sha256` `8858040f…` / `gpu_addon` 含 `AdrenoMetal` 旋转影子 + iOS17 关冗余 flush / `vsync=120` + `armcpu-edge=1` / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
-| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（31 suites）；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、3960 强符号 0 重复、EPSS 808 checks & Adreno650 单测全绿） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ 24c15e7`（本地 ahead 13，待用户确认后 push；`../UniXNU/` 零改动） |
+| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 Wave 2/3 & Plan-2 实机验收现状与新工具） |
+| **最新真机黄金镜像（已实测）** | `gen/img/boot-w3-tc-install-r4-20261219-0540.img`（`169,926,656 B`，SHA-256 `e368abddd9744a4f574e6e6a7e69e1538cad28fc9498b29fc6c3734bcc8053b0`，`24c15e7`，`kernel.macho` `fa62b2d3…`） |
+| **上一真机黄金基线** | `gen/img/boot-fps-w1-20261218-2221.img`（`169,926,656 B`，SHA-256 `2af038771b38df3cbbfe6d690fa79492e93dbd8a673e98991bdd7d525aa6efa7`，`1861227`） |
+| **Payload / TrustCache / Addon** | `dagu-epss=4` + `dagu-gpu-dcvs=1` + `vsync=120` + `armcpu-edge=1` / `gpu_addon` 含 3D 图形横屏旋转 + 4 槽强引用影子池 + 延迟 `trimHeldImports` / `dagu-diagd` + `dagu-tcrestore` 4K 签名 / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
+| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（33/33 suites）；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、3979 强符号 0 重复、0 静态构造器） |
 
 ---
 
-## 1. 全机子系统现状一览（`2026-12-18` 实机核验）
+## 1. 全机子系统现状一览（`2026-12-19` 实机核验）
 
 | 层级 / 模块 | 代码路径（19 模块 = 19 `.a`） | 状态 | 关键实测 | 权威文档 |
 |---|---|---|---|---|
-| **Core 公共底座 / 观测** | `package/core/Common/`（`debug`/`hwmonitor`/`mmio`/`fs`/`init`/`bootlog`/`types.h`） | ✅ | `HWMonitor` v3 83 节点在线、`STATS v=3`；`dagu-diagd` 仅耗 `0.04%` CPU | `knowledge/soc-architecture-refactor.md`、`../package/core/Common/README.md` |
-| **Core 板级真源与编排** | `package/core/Board/`（5 张真源表 + `DaguBoardInit` L0–L6 + `DaguBoardCmds`） | ✅ | `dagu_board_init_run_bsd()` 统一收口 L0–L3 早启（18 项注册表），XNU 早启补丁 3→1 | `knowledge/soc-architecture-refactor.md` |
-| **Core 系统 Hook** | `package/core/SysHook/` + `scripts/dagu/compose-hooks.py` | ✅ Phase 1–3 | `mode=manifest records=6 failed=0`；4 个用户态脚本瘦身 −1,231 行；`build-boot.sh` 自动加载 `hooks-build.env` | `knowledge/syshook-architecture.md` |
+| **Core 公共底座 / 观测** | `package/core/Common/`（`debug`/`hwmonitor`/`mmio`/`fs`/`init`/`bootlog`/`types.h`） | ✅ | `HWMonitor` v3 85+ 节点在线、`STATS v=3`；`dagu-diagd` 新增 `/api/app/{install,uninstall,list}` + `dagu-tcrestore` 开机恢复；宿主机 `dagu-install.py` + `DaguDiag` App 实机全通 | `knowledge/soc-architecture-refactor.md`、`../package/core/Common/README.md` |
+| **Core 板级真源与编排** | `package/core/Board/`（5 张真源表 + `DaguBoardInit` L0–L6 + `DaguBoardCmds`） | ✅ | `dagu_board_init_run_bsd()` 统一收口 L0–L3 早启（含 L2 动态 TrustCache），XNU 早启补丁 3→1 | `knowledge/soc-architecture-refactor.md` |
+| **Core 系统 Hook** | `package/core/SysHook/` + `scripts/dagu/compose-hooks.py` | ✅ 动态 TC | `mode=manifest` + 零 XNU 补丁动态 TrustCache（`kern.dagu_tc_{add,list,query,del}`，已过 iPadOS 17.7.11 AMFI 实机执行门禁） | `knowledge/syshook-architecture.md` |
 | **SoC SM8250 单主权** | `package/soc/Qcom/`（`clk/pinctrl/geni/spmi/rpmh/scm/ipc/smmu`） | ✅ | 单一硬件主权；`apps_smmu` `gfsr=0x0`、`kept_fw=1`；SPMI 共享锁 `perr=0` | `knowledge/soc-architecture-refactor.md` |
 | **存储 (UFS / 单 APFS)** | `package/drivers/UfsDisk/`（→ `libUfsDisk.a`） | ✅ Wave 2 | 单 47 GiB 动态 APFS 整盘容器（OS+Data 共享空间，无 Data seed）+ 33 预装系统应用叠挂自愈（旧 `NativeUfs` 归档 `package/_NO_USE/`） | `../package/drivers/UfsDisk/ARCHITECTURE.md`、`modules/storage/single-apfs-design.md` |
 | **显示 & 背光** | `package/drivers/Display/`、`package/drivers/Backlight/` | ✅ | DPU 零拷贝 `dpu_state=0x80000004`、`60/120 Hz`；D1 `DaguDisplayMode` 单一真源 + stride 诊断；双 KTZ8866 `0..2047` | `modules/display/status.md` |
-| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 120 Hz Wave 1 | `670 MHz`、SPI 300 真中断、`errs=0 hangs=0`、`drain=0`、`SubmitIbs` 均 `6 µs`、关热路径 `boot_log_step` 与用户态冗余 flush；90°/270° 横屏 + `CABackdropLayer` 全绿；Wave 1 实测 `Swap→Retire` p50 `4.00 ms`、`Retire` p50 `8.38 ms`（80.8% ≤9 ms，均 `106.9 FPS`/峰值 `114.4 FPS`） | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
-| **CPU 调频 (EPSS)** | `package/drivers/Performance/`（`epss/`） | ✅ Wave 1 | `armcpu-edge=1` 解锁 8 核调度（Gold/Prime 吃满负载）；EPSS `mode 1` (`1517/1766/1978 MHz`)、`cpu.load` 8 核 busy% 采样与 `cpu.<0..7>.busy_pct` 正常；Wave 2 待接原厂曲线做动态 DVFS + TSENS 温控 | `knowledge/dagu-roadmap.md` §M4 |
+| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 120 Hz Wave 3 | `dagu-gpu-dcvs=1`（305–670 MHz HFI msg 30，165 次切频 0 错）、无阻塞 `BoFree`（−97.9%，嵌套 `FenceWait` 0/25）、3D 图形横屏旋转 + 4 槽强引用影子池；Wave 3 实测竖屏 `Retire` p50 `8.35 ms`（**86.6% ≤9 ms**、`Swap→Retire` p50 `2.17 ms`、GPU 0 帧 >8.33 ms），横屏 `75+ FPS`、`23,748` fences / 0 错 | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
+| **CPU 调频 & 温控** | `package/drivers/Performance/`（`epss/` + `thermal/` + `governor/`） | ✅ Wave 2 | `dagu-epss=4` 50 ms 动态 DVFS（2011 次写入 0 错，静置回落 `691/710/845 MHz`）+ 主板 5 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控闭环 + 1500 ms 触摸保底 | `knowledge/dagu-roadmap.md` §M4 |
 | **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ | 双 BQ27Z561 1S2P；SMB5 `2500mA` + SW JEITA `errs=0`；PM8150 RTC 2026 年正常 | `modules/charging/status.md` |
 | **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ S3-2 全通 | HX83121A 110 Hz（共享 `DaguHidStage.h`）；PM8150 按键；TSENS/ADC5/4 路霍尔；SLPI FastRPC+SEE 开机自启（5 颗物理传感器 + 15 s watchdog + 22 个 `HWMonitor` 节点 + `web-diag`，0 错）；最新 `1e45e51` 降频与 HID 静置死区门控已实机验收（`polls=10/s`、静置总 HID `4.89 份/s`、`drop=0`） | `modules/sensors/design.md` |
 | **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ 全双工 | ADSP ping `6 ms`；4×CS35L41 `mask=0xf`；CoreAudio HAL 放音 + 4×WCD938x 录音全通 | `modules/audio/design.md`、`s0-facts.md` |
@@ -125,7 +125,7 @@
 | `knowledge/repo-placement.md` | living | 落点/禁止清单变化 |
 | `knowledge/hardware.md` | living | 硬件事实增补 |
 | `knowledge/project-mechanics.md`、`unixnu-official-flow.md` | living | 构建机制 / 官方流程变化 |
-| `tools/README.md`、`tools/forensics/bootlog-tools/README.md`、`tools/web-diag/README.md` | living | `_work/tools/` 用法变化 |
+| `tools/README.md`、`tools/forensics/bootlog-tools/README.md`、`tools/web-diag/README.md`、`tools/dagu-install/README.md`、`tools/dagu-diag-app/README.md` | living | `_work/tools/` 用法变化 |
 | `modules/storage/single-apfs-design.md` | living | 单 47 GiB APFS 容器与预装应用叠挂规范 |
 | `modules/bringup/status.md`、`notes.md` | living / 追加 | 真机启动状态与备忘 |
 | `modules/display/status.md`、`notes.md` | living / 追加 | 显示子系统状态、零拷贝直扫与横屏专题 |
