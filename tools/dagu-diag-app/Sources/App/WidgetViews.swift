@@ -107,7 +107,7 @@ enum WidgetGroup: Identifiable {
         }
         for (index, widget) in widgets.enumerated() {
             let item = IndexedWidget(index: index, config: widget)
-            if widget.type == .card {
+            if widget.type == .card || widget.type == .sparkCard {
                 pendingCards.append(item)
             } else {
                 flushCards()
@@ -132,6 +132,11 @@ struct WidgetView: View {
         case .action: ActionWidgetView(config: widget)
         case .log: LogWidgetView(config: widget)
         case .grid: GridWidgetView(config: widget)
+        case .cpuCores: CpuCoresWidgetView(config: widget)
+        case .sparkCard: SparkCardWidgetView(config: widget)
+        case .powerBrief: PowerBriefWidgetView(config: widget)
+        case .autoGroup: AutoGroupWidgetView(config: widget)
+        case .unknown(let raw): UnknownWidgetView(config: widget, rawType: raw)
         }
     }
 }
@@ -1087,6 +1092,583 @@ struct NodeRow: View {
         case 6: return "DETAIL+DEBUG"
         case 7: return "ALL"
         default: return "lvl \(level)"
+        }
+    }
+}
+
+// MARK: - 9. dagu.app/2 overview widgets (cpu_cores / spark_card / power_brief / unknown)
+
+/// 4×2 grid of CPU 0..7 with cluster tag, frequency, busy percent and mC temperature.
+struct CpuCoresWidgetView: View {
+    let config: WidgetConfig
+    @EnvironmentObject private var store: HwStore
+
+    var body: some View {
+        let count = config.resolvedCoreCount
+        let busies: [Double] = (0..<count).compactMap { store.doubleValue("cpu.\($0).busy_pct") }
+        let average = busies.isEmpty ? nil : busies.reduce(0, +) / Double(busies.count)
+        let shell = store.doubleValue(config.resolvedShellTempPath,
+                                      scale: config.resolvedShellTempScale)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(config.title ?? "CPU 0..\(count - 1)")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text("平均 \(CpuCoreInfo.percentText(average))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                Text("壳温 \(CpuCoreInfo.degreesText(shell))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(shellColor(shell))
+                    .lineLimit(1)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: 4),
+                      alignment: .leading,
+                      spacing: 8) {
+                ForEach(0..<count, id: \.self) { index in
+                    CpuCoreCellView(index: index,
+                                    frequency: store.doubleValue("cpu.\(index).freq_mhz"),
+                                    busy: store.doubleValue("cpu.\(index).busy_pct"),
+                                    temperature: store.doubleValue("sensor.tsens.cpu\(index)"))
+                }
+            }
+        }
+        .daguCard()
+    }
+
+    private func shellColor(_ value: Double?) -> Color {
+        guard let value = value else { return Color.secondary }
+        if let crit = config.critAbove, value >= crit { return Color.red }
+        if let warn = config.warnAbove, value >= warn { return Color.orange }
+        return Color.secondary
+    }
+}
+
+struct CpuCoreCellView: View {
+    let index: Int
+    let frequency: Double?
+    let busy: Double?
+    let temperature: Double?
+
+    var body: some View {
+        let cluster = CpuCoreInfo.clusterLabel(for: index)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(CpuCoreInfo.name(for: index))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Text(cluster)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(clusterColor(cluster))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(clusterColor(cluster).opacity(0.16)))
+                    .accessibilityLabel(CpuCoreInfo.clusterName(for: index))
+                Spacer(minLength: 0)
+            }
+            Text(CpuCoreInfo.frequencyText(mhz: frequency))
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+            HStack(spacing: 4) {
+                Text(CpuCoreInfo.percentText(busy))
+                    .font(.caption.monospacedDigit())
+                    .lineLimit(1)
+                Text(CpuCoreInfo.temperatureText(millidegrees: temperature))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DaguTheme.panelFill))
+    }
+
+    private func clusterColor(_ cluster: String) -> Color {
+        switch cluster {
+        case "S": return Color(red: 0.30, green: 0.76, blue: 1.00)
+        case "G": return Color(red: 1.00, green: 0.71, blue: 0.33)
+        default: return Color(red: 0.49, green: 0.89, blue: 0.55)
+        }
+    }
+}
+
+/// GPU / Video card: big value + secondary metric + mini sparkline (+ optional on/off badge).
+struct SparkCardWidgetView: View {
+    let config: WidgetConfig
+    @EnvironmentObject private var store: HwStore
+
+    private var metrics: [MetricSpec] { config.resolvedCardMetrics }
+
+    private var mainValue: String {
+        store.formattedValue(config.path ?? "", scale: config.scale, unit: config.unit)
+    }
+
+    private var hasMainValue: Bool {
+        guard let path = config.path else { return false }
+        return store.rawValue(path) != nil
+    }
+
+    private var sparkValues: [Double] {
+        let path = config.resolvedSparkChartPath
+        guard !path.isEmpty else { return [] }
+        let factor = config.scale ?? 1
+        return store.history(for: path, window: config.resolvedSparkWindow).map { $0 * factor }
+    }
+
+    private var badge: (text: String, active: Bool)? {
+        guard let path = config.statusPath else { return nil }
+        guard let raw = store.rawValue(path)?.lowercased() else { return ("—", false) }
+        let active = raw == "1" || raw == "true"
+        return (active ? "活跃" : "空闲", active)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(config.title ?? (config.path ?? "—"))
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if let badge = badge {
+                    StatusBadgeView(text: badge.text, active: badge.active)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(mainValue)
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(hasMainValue ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                ForEach(Array(metrics.indices), id: \.self) { index in
+                    MetricCellView(spec: metrics[index])
+                }
+                Spacer(minLength: 0)
+            }
+            MiniSparklineView(values: sparkValues,
+                              color: Color.daguHex(config.color, fallback: DaguTheme.palette[0]))
+                .frame(height: 46)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DaguTheme.panelFill))
+        }
+        .daguCard()
+    }
+}
+
+struct StatusBadgeView: View {
+    let text: String
+    let active: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(active ? Color.green : Color.gray.opacity(0.6))
+                .frame(width: 6, height: 6)
+            Text(text)
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(active ? Color.green : Color.secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Capsule().fill((active ? Color.green : Color.gray).opacity(0.12)))
+    }
+}
+
+/// Minimal Canvas sparkline shared by the GPU/Video cards and Auto-Page gauges.
+struct MiniSparklineView: View {
+    let values: [Double]
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            if values.isEmpty {
+                Text("—")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Canvas { context, size in
+                    guard let low = values.min(), let high = values.max() else { return }
+                    let plot = CGRect(x: 2,
+                                      y: 4,
+                                      width: Swift.max(size.width - 4, 1),
+                                      height: Swift.max(size.height - 8, 1))
+                    let span = high - low
+                    let count = values.count
+                    var path = Path()
+                    var lastPoint = CGPoint(x: plot.maxX, y: plot.midY)
+                    for (index, value) in values.enumerated() {
+                        let ratio: CGFloat = count <= 1 ? 1 : CGFloat(index) / CGFloat(count - 1)
+                        let normalized: CGFloat = span > 0 ? CGFloat((value - low) / span) : 0.5
+                        let x = plot.minX + plot.width * ratio
+                        let y = plot.maxY - plot.height * normalized
+                        let point = CGPoint(x: x, y: y)
+                        if index == 0 {
+                            path.move(to: point)
+                        } else {
+                            path.addLine(to: point)
+                        }
+                        lastPoint = point
+                    }
+                    if count > 1 {
+                        context.stroke(path,
+                                       with: .color(color),
+                                       style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    }
+                    let dotRect = CGRect(x: lastPoint.x - 2, y: lastPoint.y - 2, width: 4, height: 4)
+                    context.fill(Path(ellipseIn: dotRect), with: .color(color))
+                }
+            }
+        }
+    }
+}
+
+/// One-row power briefing: battery SOC, derived wattage (voltage × current) and battery temperature.
+struct PowerBriefWidgetView: View {
+    let config: WidgetConfig
+    @EnvironmentObject private var store: HwStore
+
+    private var socText: String {
+        guard let value = store.doubleValue(config.resolvedSocPath) else { return "—" }
+        return "\(HwStore.formatNumber(value))%"
+    }
+
+    private var powerText: String {
+        if let path = config.resolvedPowerPath {
+            return store.formattedValue(path)
+        }
+        let watts = PowerMath.watts(voltageMillivolts: store.doubleValue(config.resolvedVoltagePath),
+                                    currentMilliamps: store.doubleValue(config.resolvedCurrentPath))
+        guard let watts = watts else { return "—" }
+        return HwStore.withUnit(HwStore.formatNumber(watts), "W")
+    }
+
+    private var temperatureText: String {
+        store.formattedValue(config.resolvedTempPath, scale: config.resolvedTempScale, unit: "°C")
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let title = config.title, !title.isEmpty {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+            }
+            PowerBriefCellView(label: "电量", value: socText)
+            Divider().frame(height: 28)
+            PowerBriefCellView(label: "功率", value: powerText)
+            Divider().frame(height: 28)
+            PowerBriefCellView(label: "电池温度", value: temperatureText)
+        }
+        .daguCard()
+    }
+}
+
+struct PowerBriefCellView: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Soft degradation card for a `widget.type` this build does not know (forward compatibility).
+struct UnknownWidgetView: View {
+    let config: WidgetConfig
+    let rawType: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "questionmark.square.dashed")
+                .font(.title2)
+                .foregroundStyle(Color.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(config.title ?? "未知组件")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text("当前版本不支持组件类型「\(rawType)」，已降级为占位卡；其他组件不受影响。")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .daguCard()
+    }
+}
+
+// MARK: - 10. Auto-Page (renders one /api/list group by metadata)
+
+struct AutoGroupWidgetView: View {
+    let config: WidgetConfig
+    @EnvironmentObject private var store: HwStore
+
+    private var group: String { config.group ?? "" }
+    private var controls: [AutoControl] {
+        AutoPageBuilder.controls(in: group, catalog: store.catalog)
+    }
+    private var readOnlyControls: [AutoControl] {
+        controls.filter { $0.kind.isReadOnly }
+    }
+    private var writableControls: [AutoControl] {
+        controls.filter { !$0.kind.isReadOnly }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(config.title ?? AutoPageBuilder.displayName(for: group))
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                Text("group=\(group)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                Text("\(controls.count) 节点")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.secondary)
+            }
+            if controls.isEmpty {
+                Text(store.connected ? "该分组暂无节点" : "离线：暂无节点目录")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                if !readOnlyControls.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 10, alignment: .top)],
+                              alignment: .leading,
+                              spacing: 10) {
+                        ForEach(readOnlyControls) { control in
+                            switch control.kind {
+                            case .counter:
+                                AutoCounterView(control: control)
+                            default:
+                                AutoGaugeView(control: control)
+                            }
+                        }
+                    }
+                }
+                ForEach(writableControls) { control in
+                    autoEditor(for: control)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func autoEditor(for control: AutoControl) -> some View {
+        switch control.kind {
+        case .toggle:
+            ToggleWidgetView(config: WidgetConfig(type: .toggle,
+                                                  title: control.label,
+                                                  path: control.path))
+        case .slider(let lower, let upper, let step):
+            SliderWidgetView(config: WidgetConfig(type: .slider,
+                                                  title: control.label,
+                                                  path: control.path,
+                                                  min: lower,
+                                                  max: upper,
+                                                  step: step,
+                                                  debounceMs: 180))
+        case .segmented(let choices):
+            SegmentedWidgetView(config: WidgetConfig(type: .segmented,
+                                                     title: control.label,
+                                                     path: control.path,
+                                                     target: "node",
+                                                     options: choices.map {
+                                                         SegmentOption(label: $0.label, value: .string($0.value))
+                                                     }))
+        default:
+            AutoValueEditorView(control: control)
+        }
+    }
+}
+
+/// Read-only gauge/value card; tap anywhere to expand the realtime mini sparkline.
+struct AutoGaugeView: View {
+    let control: AutoControl
+    @EnvironmentObject private var store: HwStore
+    @State private var expanded = false
+
+    private var samples: [Double] { store.history(for: control.path, window: 60) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(control.label)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(store.formattedValue(control.path))
+                        .font(.title3.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: expanded ? "chevron.up" : "chart.line.uptrend.xyaxis")
+                    .font(.caption)
+                    .foregroundStyle(Color.secondary)
+            }
+            if expanded {
+                if samples.isEmpty {
+                    Text("暂无历史采样")
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                } else {
+                    MiniSparklineView(values: samples, color: DaguTheme.palette[0])
+                        .frame(height: 44)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(DaguTheme.panelFill))
+                }
+            }
+        }
+        .daguCard()
+        .contentShape(Rectangle())
+        .onTapGesture { expanded.toggle() }
+        .accessibilityLabel("\(control.label) \(store.formattedValue(control.path))")
+        .accessibilityHint(expanded ? "点按收起折线" : "点按展开实时折线")
+    }
+}
+
+/// Read-only counter card: accumulated value plus the `/s` rate from consecutive samples.
+struct AutoCounterView: View {
+    let control: AutoControl
+    @EnvironmentObject private var store: HwStore
+
+    var body: some View {
+        let rate = store.counterRate(for: control.path)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(control.label)
+                .font(.caption)
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(store.formattedValue(control.path))
+                .font(.title3.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Text("速率 \(AutoPageBuilder.rateText(rate: rate, unit: control.unit))")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+        }
+        .daguCard()
+    }
+}
+
+/// Lightweight value editor for a writable node without range/enum/bool metadata.
+struct AutoValueEditorView: View {
+    let control: AutoControl
+    @EnvironmentObject private var store: HwStore
+    @State private var text = ""
+    @State private var pending = false
+    @State private var errorText: String?
+    @State private var resultText: String?
+    @FocusState private var focused: Bool
+
+    private var available: Bool { store.rawValue(control.path) != nil }
+
+    private var trimmedInput: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var validInput: Bool { DaguFields.isWritable(trimmedInput) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(control.label)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    Text("POST /api/node · \(control.path)")
+                        .font(.caption2)
+                        .foregroundStyle(Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Text("当前 \(store.formattedValue(control.path))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 8) {
+                TextField("新值（1..48 字节，无空白）", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.callout, design: .monospaced))
+                    .autocorrectionDisabled(true)
+                    .focused($focused)
+                    .onSubmit { submit() }
+                Button("写入") { submit() }
+                    .disabled(pending || !available || !validInput)
+                if pending { ProgressView().controlSize(.small) }
+            }
+            if !available {
+                Text("节点不可用或缺失").font(.caption).foregroundStyle(Color.secondary)
+            } else if let errorText = errorText {
+                Text(errorText).font(.caption).foregroundStyle(Color.red).lineLimit(2)
+            } else if let resultText = resultText {
+                Text(resultText).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
+            }
+        }
+        .daguCard()
+        .onAppear { text = store.rawValue(control.path) ?? "" }
+        .onChange(of: store.rawValue(control.path)) { _, newValue in
+            if !focused && !pending {
+                text = newValue ?? ""
+            }
+        }
+    }
+
+    private func submit() {
+        guard available, !pending else { return }
+        let value = trimmedInput
+        guard DaguFields.isWritable(value) else {
+            errorText = "值必须为 1..48 字节且不含空白"
+            resultText = nil
+            return
+        }
+        pending = true
+        errorText = nil
+        resultText = nil
+        let path = control.path
+        Task { @MainActor in
+            let result = await store.postNode(path: path, value: value)
+            pending = false
+            switch result {
+            case .success:
+                resultText = "已写入"
+            case .failure(let error):
+                errorText = error.localizedDescription
+            }
         }
     }
 }

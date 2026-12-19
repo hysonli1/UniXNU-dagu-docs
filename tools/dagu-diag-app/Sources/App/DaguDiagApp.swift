@@ -38,7 +38,11 @@ struct RootView: View {
     private var usesSplitLayout: Bool { true }
     #endif
 
-    private var tabs: [TabConfig] { configStore.loaded.config.tabs }
+    /// Configured tabs followed by one Auto-Page per `/api/list` group not claimed by the config.
+    private var tabs: [TabConfig] {
+        AutoPageBuilder.tabs(configuredTabs: configStore.loaded.config.tabs,
+                             catalog: store.catalog)
+    }
 
     var body: some View {
         Group {
@@ -52,13 +56,15 @@ struct RootView: View {
             configStore.startWatching()
             store.configure(agent: configStore.loaded.config.agent)
             store.start()
+            // Priority ②: only hits the network when no local CLI/push-config file parses.
+            await configStore.refreshRemoteIfNeeded()
         }
         .onChange(of: configStore.loaded) { _, newValue in
             store.configure(agent: newValue.config.agent)
-            let count = newValue.config.tabs.count
-            if selectedIndex >= count {
-                selectedIndex = max(0, count - 1)
-            }
+            clampSelection()
+        }
+        .onChange(of: tabs.count) { _, _ in
+            clampSelection()
         }
         .sheet(isPresented: $showSettings) {
             SettingsView()
@@ -118,6 +124,13 @@ struct RootView: View {
     #else
     private var compactLayout: some View { splitLayout }
     #endif
+
+    private func clampSelection() {
+        let count = tabs.count
+        if selectedIndex >= count {
+            selectedIndex = max(0, count - 1)
+        }
+    }
 
     private var selectionBinding: Binding<Int?> {
         Binding(get: { selectedIndex }, set: { newValue in
@@ -181,7 +194,7 @@ struct StatusBarView: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 8)
                 Button {
-                    configStore.reloadFromSources()
+                    Task { await configStore.reloadFromSourcesAsync() }
                 } label: {
                     Label("重载配置", systemImage: "arrow.clockwise")
                         .labelStyle(.iconOnly)
@@ -256,7 +269,7 @@ struct TabContentView: View {
                                 GridItem(.adaptive(minimum: 260), spacing: 12, alignment: .top),
                             ], alignment: .leading, spacing: 12) {
                                 ForEach(items) { item in
-                                    CardWidgetView(config: item.config)
+                                    WidgetView(widget: item.config)
                                 }
                             }
                         case .single(let item):

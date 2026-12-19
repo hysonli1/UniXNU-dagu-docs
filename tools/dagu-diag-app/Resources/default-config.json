@@ -1,5 +1,5 @@
 {
-  "schema": "dagu.app/1",
+  "schema": "dagu.app/2",
   "title": "DaguDiag",
   "agent": {
     "base": "http://127.0.0.1:8766",
@@ -14,87 +14,55 @@
       "icon": "gauge",
       "widgets": [
         {
-          "type": "card",
-          "title": "GPU",
-          "path": "gpu.model",
-          "metrics": [
-            "gpu.freq_mhz|MHz",
-            "gpu.dcvs_switches"
-          ]
-        },
-        {
-          "type": "card",
-          "title": "CPU",
-          "path": "cpu.model",
-          "metrics": [
-            "cpu.0.freq_mhz|MHz",
-            "cpu.4.freq_mhz|MHz",
-            "cpu.7.freq_mhz|MHz"
-          ]
-        },
-        {
-          "type": "card",
-          "title": "CPU 负载",
-          "path": "cpu.0.busy_pct",
-          "unit": "%",
-          "warnAbove": 80,
-          "critAbove": 95,
-          "metrics": [
-            "cpu.4.busy_pct|%",
-            "cpu.7.busy_pct|%"
-          ]
-        },
-        {
-          "type": "card",
-          "title": "整机壳温 / 传感器",
-          "path": "perf.vskin_mc",
-          "scale": 0.001,
-          "unit": "°C",
+          "type": "cpu_cores",
+          "title": "CPU 0..7",
+          "cores": 8,
+          "shellTempPath": "perf.vskin_mc",
+          "shellTempScale": 0.001,
           "warnAbove": 40,
-          "critAbove": 45,
+          "critAbove": 45
+        },
+        {
+          "type": "spark_card",
+          "title": "GPU · Adreno 650",
+          "path": "gpu.freq_mhz",
+          "unit": "MHz",
+          "color": "#4CC2FF",
+          "chartPath": "gpu.freq_mhz",
+          "window": 60,
           "metrics": [
-            "sensor.adc.skin|0.001|°C",
-            "sensor.adc.wifi|0.001|°C",
-            "sensor.adc.quiet|0.001|°C",
-            "sensor.tsens.cpu|0.001|°C",
             "sensor.tsens.gpu|0.001|°C"
           ]
         },
         {
-          "type": "card",
-          "title": "电池与充电",
-          "path": "power.battery.soc",
-          "unit": "%",
+          "type": "spark_card",
+          "title": "Video · Iris2 编解码",
+          "path": "video.freq_mhz",
+          "unit": "MHz",
+          "color": "#FFB454",
+          "chartPath": "video.freq_mhz",
+          "statusPath": "video.active",
+          "window": 60,
           "metrics": [
-            "power.battery.voltage_mv|mV",
-            "power.battery.current_ma|mA",
-            "power.battery.temp_deci_c|0.1|°C"
+            "sensor.tsens.video|0.001|°C"
           ]
         },
         {
-          "type": "chart",
-          "title": "CPU 三簇频点",
-          "window": 120,
-          "height": 170,
-          "unit": "MHz",
-          "series": [
-            {
-              "path": "cpu.0.freq_mhz",
-              "label": "CPU0 小核",
-              "color": "#4CC2FF"
-            },
-            {
-              "path": "cpu.4.freq_mhz",
-              "label": "CPU4 大核",
-              "color": "#FFB454"
-            },
-            {
-              "path": "cpu.7.freq_mhz",
-              "label": "CPU7 超大核",
-              "color": "#7DE28B"
-            }
-          ]
-        },
+          "type": "power_brief",
+          "title": "电源简报",
+          "socPath": "power.battery.soc",
+          "voltagePath": "power.battery.voltage_mv",
+          "currentPath": "power.battery.current_ma",
+          "tempPath": "power.battery.temp_deci_c",
+          "tempScale": 0.1
+        }
+      ]
+    },
+    {
+      "id": "control",
+      "title": "控制",
+      "icon": "slider.horizontal.3",
+      "widgets": [
         {
           "type": "slider",
           "title": "背光 (disp.bl.level)",
@@ -104,14 +72,7 @@
           "maxPath": "disp.bl.max",
           "step": 1,
           "debounceMs": 180
-        }
-      ]
-    },
-    {
-      "id": "control",
-      "title": "控制",
-      "icon": "slider.horizontal.3",
-      "widgets": [
+        },
         {
           "type": "segmented",
           "title": "sensor HWMonitor 掩码",
@@ -164,22 +125,6 @@
           "confirm": true,
           "confirmTitle": "停止 dagu-diagd？",
           "confirmText": "将向 /api/stop 发送 POST，dagu-diagd 会删除使能文件并退出；本 App 的实时数据将变为离线。"
-        }
-      ]
-    },
-    {
-      "id": "klog",
-      "title": "内核日志",
-      "icon": "doc.text",
-      "widgets": [
-        {
-          "type": "log",
-          "title": "klog",
-          "source": "klog",
-          "max": 16384,
-          "pollMs": 800,
-          "maxLines": 2000,
-          "height": 380
         }
       ]
     },

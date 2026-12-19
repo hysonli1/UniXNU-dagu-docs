@@ -10,7 +10,14 @@
 import Foundation
 
 public enum DaguSchema {
-    public static let version = "dagu.app/1"
+    /// The version emitted by the bundled default config.  `dagu.app/1` remains accepted so an
+    /// older `push-config` override keeps loading unchanged.
+    public static let version = "dagu.app/2"
+    public static let versions = ["dagu.app/1", "dagu.app/2"]
+    public static let supportedVersions: Set<String> = Set(versions)
+    public static func isSupported(_ schema: String) -> Bool {
+        supportedVersions.contains(schema)
+    }
 }
 
 /// The only endpoints a config (or a widget) may POST to.  Everything else is rejected before
@@ -328,8 +335,77 @@ public struct AgentConfig: Codable, Equatable {
     }
 }
 
-public enum WidgetKind: String, Codable, CaseIterable {
+/// Declarative widget kinds.  `unknown` carries the raw `type` string so a config authored for a
+/// newer app still decodes (rendered as one placeholder card) instead of failing the whole document.
+public enum WidgetKind: Equatable, Hashable {
     case card, chart, segmented, slider, toggle, action, log, grid
+    /// Compact 4x2 CPU 0..7 grid with per-core frequency / busy / temperature (dagu.app/2).
+    case cpuCores
+    /// Value card with a mini sparkline (GPU / Video on the overview).
+    case sparkCard
+    /// One-row power briefing (battery / power / battery temperature).
+    case powerBrief
+    /// Auto-page container: renders the nodes of `group` from `/api/list` metadata.
+    case autoGroup
+    case unknown(String)
+
+    public static let allCases: [WidgetKind] = [
+        .card, .chart, .segmented, .slider, .toggle, .action, .log, .grid,
+        .cpuCores, .sparkCard, .powerBrief, .autoGroup,
+    ]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "card": self = .card
+        case "chart": self = .chart
+        case "segmented": self = .segmented
+        case "slider": self = .slider
+        case "toggle": self = .toggle
+        case "action": self = .action
+        case "log": self = .log
+        case "grid": self = .grid
+        case "cpu_cores", "core_grid": self = .cpuCores
+        case "spark_card": self = .sparkCard
+        case "power_brief": self = .powerBrief
+        case "auto_group": self = .autoGroup
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .card: return "card"
+        case .chart: return "chart"
+        case .segmented: return "segmented"
+        case .slider: return "slider"
+        case .toggle: return "toggle"
+        case .action: return "action"
+        case .log: return "log"
+        case .grid: return "grid"
+        case .cpuCores: return "cpu_cores"
+        case .sparkCard: return "spark_card"
+        case .powerBrief: return "power_brief"
+        case .autoGroup: return "auto_group"
+        case .unknown(let raw): return raw
+        }
+    }
+
+    public var isUnknown: Bool {
+        if case .unknown = self { return true }
+        return false
+    }
+}
+
+extension WidgetKind: Codable {
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = WidgetKind(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 public struct WidgetConfig: Codable, Equatable {
@@ -374,6 +450,24 @@ public struct WidgetConfig: Codable, Equatable {
     public var maxLines: Int?
     public var pollMs: Int?
 
+    // cpu_cores (dagu.app/2)
+    public var cores: Int?
+    public var shellTempPath: String?
+    public var shellTempScale: Double?
+
+    // spark_card (dagu.app/2)
+    public var chartPath: String?
+    public var statusPath: String?
+    public var color: String?
+
+    // power_brief (dagu.app/2)
+    public var socPath: String?
+    public var voltagePath: String?
+    public var currentPath: String?
+    public var tempPath: String?
+    public var tempScale: Double?
+    public var powerPath: String?
+
     public init(id: String? = nil,
                 type: WidgetKind,
                 title: String? = nil,
@@ -401,7 +495,19 @@ public struct WidgetConfig: Codable, Equatable {
                 label: String? = nil,
                 source: String? = nil,
                 maxLines: Int? = nil,
-                pollMs: Int? = nil) {
+                pollMs: Int? = nil,
+                cores: Int? = nil,
+                shellTempPath: String? = nil,
+                shellTempScale: Double? = nil,
+                chartPath: String? = nil,
+                statusPath: String? = nil,
+                color: String? = nil,
+                socPath: String? = nil,
+                voltagePath: String? = nil,
+                currentPath: String? = nil,
+                tempPath: String? = nil,
+                tempScale: Double? = nil,
+                powerPath: String? = nil) {
         self.id = id
         self.type = type
         self.title = title
@@ -430,6 +536,18 @@ public struct WidgetConfig: Codable, Equatable {
         self.source = source
         self.maxLines = maxLines
         self.pollMs = pollMs
+        self.cores = cores
+        self.shellTempPath = shellTempPath
+        self.shellTempScale = shellTempScale
+        self.chartPath = chartPath
+        self.statusPath = statusPath
+        self.color = color
+        self.socPath = socPath
+        self.voltagePath = voltagePath
+        self.currentPath = currentPath
+        self.tempPath = tempPath
+        self.tempScale = tempScale
+        self.powerPath = powerPath
     }
 
     // Resolved conveniences used by the views.
@@ -441,6 +559,32 @@ public struct WidgetConfig: Codable, Equatable {
     public var resolvedGridTitle: String { title ?? "全部节点" }
 
     public var resolvedLogSource: String { source ?? "klog" }
+
+    public var resolvedCoreCount: Int { Swift.min(Swift.max(cores ?? 8, 1), 32) }
+
+    public var resolvedShellTempPath: String { shellTempPath ?? "perf.vskin_mc" }
+
+    public var resolvedShellTempScale: Double { shellTempScale ?? 0.001 }
+
+    public var resolvedSparkChartPath: String { chartPath ?? path ?? "" }
+
+    public var resolvedSparkWindow: Int { Swift.max(2, window ?? 60) }
+
+    public var resolvedSocPath: String { socPath ?? "power.battery.soc" }
+
+    public var resolvedVoltagePath: String { voltagePath ?? "power.battery.voltage_mv" }
+
+    public var resolvedCurrentPath: String { currentPath ?? "power.battery.current_ma" }
+
+    public var resolvedTempPath: String { tempPath ?? "power.battery.temp_deci_c" }
+
+    public var resolvedTempScale: Double { tempScale ?? 0.1 }
+
+    public var resolvedPowerPath: String? {
+        guard let path = powerPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !path.isEmpty else { return nil }
+        return path
+    }
 
     public var resolvedChartWindow: Int { Swift.max(2, window ?? 60) }
 
@@ -459,6 +603,11 @@ public struct WidgetConfig: Codable, Equatable {
         case .action: return "action(\(path ?? "?"))"
         case .log: return "log(\(resolvedLogSource))"
         case .grid: return "grid"
+        case .cpuCores: return "cpu_cores(\(resolvedCoreCount))"
+        case .sparkCard: return "spark_card(\(path ?? "?"))"
+        case .powerBrief: return "power_brief"
+        case .autoGroup: return "auto_group(\(group ?? "?"))"
+        case .unknown(let raw): return "unknown(\(raw))"
         }
     }
 }
@@ -468,12 +617,27 @@ public struct TabConfig: Codable, Equatable {
     public var title: String
     public var icon: String?
     public var widgets: [WidgetConfig]
+    /// Groups explicitly claimed by this page (e.g. a hand-curated Touch page).  Auto-Page never
+    /// synthesizes a second page for a group claimed here (via `group`, `groups` or the tab `id`).
+    public var group: String?
+    public var groups: [String]?
+    /// True only for pages synthesized from `/api/list` by AutoPageBuilder.
+    public var auto: Bool?
 
-    public init(id: String? = nil, title: String, icon: String? = nil, widgets: [WidgetConfig] = []) {
+    public init(id: String? = nil,
+                title: String,
+                icon: String? = nil,
+                widgets: [WidgetConfig] = [],
+                group: String? = nil,
+                groups: [String]? = nil,
+                auto: Bool? = nil) {
         self.id = id
         self.title = title
         self.icon = icon
         self.widgets = widgets
+        self.group = group
+        self.groups = groups
+        self.auto = auto
     }
 }
 
@@ -509,9 +673,9 @@ public struct AppConfig: Codable, Equatable {
     }
 
     public func validate() throws {
-        guard schema == DaguSchema.version else {
+        guard DaguSchema.isSupported(schema) else {
             throw ConfigError.invalidSchema(
-                "不支持的 schema \(schema.isEmpty ? "(缺失)" : schema)，需要 \(DaguSchema.version)")
+                "不支持的 schema \(schema.isEmpty ? "(缺失)" : schema)，需要 \(DaguSchema.versions.joined(separator: " 或 "))")
         }
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ConfigError.invalid("title 不能为空")
@@ -686,6 +850,74 @@ public struct AppConfig: Codable, Equatable {
             }
 
         case .grid:
+            break
+
+        case .cpuCores:
+            if let cores = widget.cores, !(1...32).contains(cores) {
+                throw ConfigError.invalid("\(location).cores 必须在 1..32 之间")
+            }
+            if let shellPath = widget.shellTempPath, !DaguFields.isNodePath(shellPath) {
+                throw ConfigError.invalid("\(location).shellTempPath 缺失或非法")
+            }
+            if let scale = widget.shellTempScale, !scale.isFinite || scale == 0 {
+                throw ConfigError.invalid("\(location).shellTempScale 必须是非零有限数")
+            }
+            if let warn = widget.warnAbove, let crit = widget.critAbove, warn > crit {
+                throw ConfigError.invalid("\(location).warnAbove 不能大于 critAbove")
+            }
+
+        case .sparkCard:
+            guard let path = widget.path, DaguFields.isNodePath(path) else {
+                throw ConfigError.invalid("\(location).path 缺失或非法")
+            }
+            if let chartPath = widget.chartPath, !DaguFields.isNodePath(chartPath) {
+                throw ConfigError.invalid("\(location).chartPath 非法")
+            }
+            if let statusPath = widget.statusPath, !DaguFields.isNodePath(statusPath) {
+                throw ConfigError.invalid("\(location).statusPath 非法")
+            }
+            if let scale = widget.scale, !scale.isFinite || scale == 0 {
+                throw ConfigError.invalid("\(location).scale 必须是非零有限数")
+            }
+            if let window = widget.window, window < 2 {
+                throw ConfigError.invalid("\(location).window 至少为 2")
+            }
+            if let metrics = widget.metrics {
+                for raw in metrics {
+                    guard MetricSpec(raw: raw) != nil else {
+                        throw ConfigError.invalid("\(location).metrics 项非法: \(raw)")
+                    }
+                }
+            }
+
+        case .powerBrief:
+            let paths: [(String, String?)] = [
+                ("socPath", widget.socPath),
+                ("voltagePath", widget.voltagePath),
+                ("currentPath", widget.currentPath),
+                ("tempPath", widget.tempPath),
+                ("powerPath", widget.powerPath),
+            ]
+            for (label, value) in paths {
+                if let value = value, !DaguFields.isNodePath(value) {
+                    throw ConfigError.invalid("\(location).\(label) 非法")
+                }
+            }
+            if let scale = widget.tempScale, !scale.isFinite || scale == 0 {
+                throw ConfigError.invalid("\(location).tempScale 必须是非零有限数")
+            }
+
+        case .autoGroup:
+            guard let group = widget.group, DaguFields.isMaskGroup(group) else {
+                throw ConfigError.invalid("\(location).group 缺失或非法（auto_group 需要 1..31 字节 group）")
+            }
+            if let title = widget.title, title.isEmpty {
+                throw ConfigError.invalid("\(location).title 不能为空")
+            }
+
+        case .unknown:
+            // Forward compatibility: a type this build does not know is rendered as a soft
+            // placeholder card by WidgetViews, never rejected as a whole-config error.
             break
         }
     }

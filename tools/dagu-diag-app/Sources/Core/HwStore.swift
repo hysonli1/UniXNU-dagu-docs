@@ -188,6 +188,40 @@ public enum DaguAPI {
 
 // MARK: - Model types
 
+/// Optional self-description published by dagu-diagd on `/api/list`.
+public enum NodeSemantic: String, Equatable {
+    case gauge
+    case counter
+    case bool
+    case range
+    case enumeration = "enum"
+    case unknown
+
+    /// Case-insensitive decode; an unrecognized value degrades to `.unknown` (never fails the list).
+    public init(raw: String) {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "gauge": self = .gauge
+        case "counter": self = .counter
+        case "bool", "boolean": self = .bool
+        case "range": self = .range
+        case "enum", "enumeration": self = .enumeration
+        default: self = .unknown
+        }
+    }
+}
+
+/// One selectable value of an `enum` node (`/api/list` `choices[]`).
+public struct NodeChoice: Equatable {
+    public let label: String
+    public let value: String
+
+    public init(label: String, value: String) {
+        self.label = label
+        self.value = value
+    }
+}
+
 public struct NodeCatalogEntry: Equatable, Identifiable {
     public let path: String
     public let group: String
@@ -196,8 +230,42 @@ public struct NodeCatalogEntry: Equatable, Identifiable {
     public let perms: String
     public let level: Int
     public let enabled: Bool
+    /// Optional metadata (all default to nil/empty for an older dagu-diagd).
+    public let semantic: NodeSemantic?
+    public let min: Double?
+    public let max: Double?
+    public let step: Double?
+    public let choices: [NodeChoice]
 
     public var id: String { path }
+
+    public var isWritable: Bool { perms.contains("w") }
+
+    public init(path: String,
+                group: String = "",
+                unit: String = "",
+                kind: String = "",
+                perms: String = "",
+                level: Int = 0,
+                enabled: Bool = true,
+                semantic: NodeSemantic? = nil,
+                min: Double? = nil,
+                max: Double? = nil,
+                step: Double? = nil,
+                choices: [NodeChoice] = []) {
+        self.path = path
+        self.group = group
+        self.unit = unit
+        self.kind = kind
+        self.perms = perms
+        self.level = level
+        self.enabled = enabled
+        self.semantic = semantic
+        self.min = min
+        self.max = max
+        self.step = step
+        self.choices = choices
+    }
 }
 
 /// `/api/logs/kernel` response (dagu-diagd `diagd_log_json`).
@@ -323,6 +391,8 @@ public final class HwStore: ObservableObject {
     /// Recent numeric samples per node (oldest first).  Not @Published: `values`/`tick` invalidate
     /// views on every snapshot, and charts read this directly.
     public private(set) var history: [String: [Double]] = [:]
+    /// Sample timestamps (seconds since 1970), aligned 1:1 with `history`; used by counter rates.
+    public private(set) var historyTimes: [String: [Double]] = [:]
     public private(set) var nodeUnits: [String: String] = [:]
     public var historyLimit = 240
 
@@ -489,6 +559,13 @@ public final class HwStore: ObservableObject {
         if let rows = object["nodes"] as? [[String: Any]] {
             for row in rows {
                 guard let path = row["path"] as? String, DaguFields.isNodePath(path) else { continue }
+                let semantic: NodeSemantic?
+                if let rawSemantic = row["semantic"] as? String,
+                   !rawSemantic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    semantic = NodeSemantic(raw: rawSemantic)
+                } else {
+                    semantic = nil
+                }
                 let entry = NodeCatalogEntry(
                     path: path,
                     group: row["group"] as? String ?? "",
@@ -496,13 +573,48 @@ public final class HwStore: ObservableObject {
                     kind: row["kind"] as? String ?? "",
                     perms: row["perms"] as? String ?? "",
                     level: (row["level"] as? NSNumber)?.intValue ?? 0,
-                    enabled: row["enabled"] as? Bool ?? true)
+                    enabled: row["enabled"] as? Bool ?? true,
+                    semantic: semantic,
+                    min: HwStore.optionalNumber(row["min"]),
+                    max: HwStore.optionalNumber(row["max"]),
+                    step: HwStore.optionalNumber(row["step"]),
+                    choices: HwStore.parseChoices(row["choices"]))
                 newCatalog[path] = entry
             }
         }
-        catalog = newCatalog
+        if catalog != newCatalog { catalog = newCatalog }
         tick += 1
         return true
+    }
+
+    /// Number or numeric string from `/api/list` metadata (`min` / `max` / `step`).
+    private static func optionalNumber(_ raw: Any?) -> Double? {
+        let value: Double?
+        if let number = raw as? NSNumber {
+            value = number.doubleValue
+        } else if let text = raw as? String {
+            value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        } else {
+            value = nil
+        }
+        guard let value = value, value.isFinite else { return nil }
+        return value
+    }
+
+    /// `choices` is normally `[{"label": "...", "value": ...}]`; bare scalars are accepted too.
+    private static func parseChoices(_ raw: Any?) -> [NodeChoice] {
+        guard let items = raw as? [Any] else { return [] }
+        var result: [NodeChoice] = []
+        for item in items {
+            if let object = item as? [String: Any] {
+                guard let value = stringify(object["value"]), !value.isEmpty else { continue }
+                let label = (object["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                result.append(NodeChoice(label: (label?.isEmpty == false) ? label! : value, value: value))
+            } else if let value = stringify(item), !value.isEmpty {
+                result.append(NodeChoice(label: value, value: value))
+            }
+        }
+        return result
     }
 
     @discardableResult
@@ -549,15 +661,48 @@ public final class HwStore: ObservableObject {
         }
     }
 
-    public func appendHistory(path: String, value: Double) {
-        guard value.isFinite else { return }
+    public func appendHistory(path: String, value: Double,
+                              at timestamp: Double = Date().timeIntervalSince1970) {
+        guard value.isFinite, timestamp.isFinite else { return }
         let limit = max(1, historyLimit)
         var samples = history[path] ?? []
+        var times = historyTimes[path] ?? []
         samples.append(value)
+        times.append(timestamp)
         if samples.count > limit {
             samples.removeFirst(samples.count - limit)
         }
+        if times.count > limit {
+            times.removeFirst(times.count - limit)
+        }
         history[path] = samples
+        historyTimes[path] = times
+    }
+
+    /// Pure rate computation for a monotonic counter: `(current - previous) / elapsed seconds`.
+    /// Returns nil for non-finite input, a non-positive interval, or a counter reset/wrap.
+    public static func counterRate(previousValue: Double,
+                                   previousTime: Double,
+                                   currentValue: Double,
+                                   currentTime: Double) -> Double? {
+        guard previousValue.isFinite, currentValue.isFinite,
+              previousTime.isFinite, currentTime.isFinite else { return nil }
+        let elapsed = currentTime - previousTime
+        guard elapsed > 0 else { return nil }
+        let delta = currentValue - previousValue
+        guard delta >= 0 else { return nil }
+        return delta / elapsed
+    }
+
+    /// Rate (`/s`) from the two newest numeric samples of a counter node.
+    public func counterRate(for path: String) -> Double? {
+        guard let samples = history[path], let times = historyTimes[path],
+              samples.count >= 2, samples.count == times.count else { return nil }
+        let last = samples.count - 1
+        return HwStore.counterRate(previousValue: samples[last - 1],
+                                   previousTime: times[last - 1],
+                                   currentValue: samples[last],
+                                   currentTime: times[last])
     }
 
     // MARK: Read helpers
@@ -637,8 +782,7 @@ public final class HwStore: ObservableObject {
     }
 
     public func isWritable(_ path: String) -> Bool {
-        guard let entry = catalog[path] else { return false }
-        return entry.perms.contains("w")
+        catalog[path]?.isWritable ?? false
     }
 
     // MARK: Mutations (all gated by DaguAPI.validatePOST)
