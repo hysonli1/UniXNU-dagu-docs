@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, sign and test DaguDiag — the JSON-config-driven dagu diagnostics app.
+"""Build, sign and test DaguDiag v3 — the native SwiftUI dagu diagnostics app.
 
 Products (all written under this directory's build/, nothing else is touched):
 
@@ -19,8 +19,10 @@ Usage:
     python3 build.py --test --target all   # everything
 
 The iOS signature is ad-hoc with 4 KiB pages (the kernel's AMFI / trust-cache requirement on
-dagu) and carries exactly one entitlement, com.apple.private.security.no-container, so the app
-can read /var/mobile/Media/diag/app-config.json.  After signing, the script reads the CDHash
+dagu) and carries exactly two pinned entitlements: com.apple.private.security.no-container (run
+outside an app data container) and com.apple.QuartzCore.displayable-context (in-process CAContext
+OSD fallback). dagu-install.py injects extra entitlements on install.
+After signing, the script reads the CDHash
 back out of the Mach-O CodeDirectory, cross-checks it with `codesign --display --verbose=4`,
 requires `Page size=4096`, and writes the bundle CDHash to build/ios/manifest.json.
 
@@ -47,11 +49,12 @@ from pathlib import Path
 
 APP_ROOT = Path(__file__).resolve().parent
 CORE_DIR = APP_ROOT / "Sources" / "Core"
+ENGINES_DIR = APP_ROOT / "Sources" / "Engines"
 APP_SRC_DIR = APP_ROOT / "Sources" / "App"
 TESTS_DIR = APP_ROOT / "Tests"
 RES_DIR = APP_ROOT / "Resources"
+VIDEOS_DIR = RES_DIR / "Videos"
 BUILD = APP_ROOT / "build"
-DEFAULT_CONFIG = RES_DIR / "default-config.json"
 ENTITLEMENTS = RES_DIR / "DaguDiag.entitlements"
 
 BUNDLE_NAME = "DaguDiag"
@@ -61,7 +64,7 @@ IOS_MIN = "17.0"
 MACOS_DEPLOYMENT = "14.0"
 PAGE_SIZE = 4096
 
-ENTITLEMENT_KEYS = ("com.apple.private.security.no-container",)
+ENTITLEMENT_KEYS = ("com.apple.private.security.no-container", "com.apple.QuartzCore.displayable-context")
 
 MH_MAGIC_64 = 0xFEEDFACF
 MH_EXECUTE = 0x2
@@ -129,14 +132,19 @@ def macos_target() -> str:
 
 
 def swift_sources(include_app: bool) -> list[Path]:
-    core = sorted(CORE_DIR.glob("*.swift"))
+    """Recursively collect Core sources, plus Engines and App when building the app."""
+    core = sorted(CORE_DIR.rglob("*.swift"))
     if not core:
         die("missing Core sources under %s" % CORE_DIR)
     sources = list(core)
     if include_app:
-        app = sorted(APP_SRC_DIR.glob("*.swift"))
+        engines = sorted(ENGINES_DIR.rglob("*.swift"))
+        if not engines:
+            die("missing Engine sources under %s" % ENGINES_DIR)
+        app = sorted(APP_SRC_DIR.rglob("*.swift"))
         if not app:
             die("missing App sources under %s" % APP_SRC_DIR)
+        sources.extend(engines)
         sources.extend(app)
     return sources
 
@@ -151,6 +159,22 @@ def compile_swift(target: str, sdk: Path, binary: Path, sources: list[Path],
     for framework in frameworks:
         command.extend(["-framework", framework])
     run(command)
+
+
+def copy_videos(destination: Path) -> list[Path]:
+    """Copy the bundled test clips into the app bundle under a `Videos/` subdirectory."""
+    if not VIDEOS_DIR.is_dir():
+        die("missing video resources under %s" % VIDEOS_DIR)
+    sources = sorted(path for path in VIDEOS_DIR.glob("*.mp4") if path.is_file())
+    if not sources:
+        die("no .mp4 video resources under %s" % VIDEOS_DIR)
+    destination.mkdir(parents=True, exist_ok=True)
+    copied: list[Path] = []
+    for source in sources:
+        target = destination / source.name
+        shutil.copy2(source, target)
+        copied.append(target)
+    return copied
 
 
 def clean_dir(path: Path) -> None:
@@ -225,6 +249,9 @@ def ios_info_plist() -> dict:
             "NSAllowsLocalNetworking": True,
         },
         "NSLocalNetworkUsageDescription": "DaguDiag reads dagu HWMonitor data from the local diagd on 127.0.0.1:8766.",
+        "NSMicrophoneUsageDescription": "DaguDiag 使用麦克风进行 5 秒录音与实时电平（Peak / 底噪）测试。",
+        "NSMotionUsageDescription": "DaguDiag 使用 CoreMotion 读取加速度计、陀螺仪、磁力计与设备姿态，用于传感器测试。",
+        "NSBluetoothAlwaysUsageDescription": "DaguDiag 使用蓝牙扫描附近的 BLE 外设以测试蓝牙功能。",
     }
 
 
@@ -249,6 +276,8 @@ def macos_info_plist() -> dict:
             "NSAllowsLocalNetworking": True,
         },
         "NSLocalNetworkUsageDescription": "DaguDiag reads dagu HWMonitor data from the local or LAN diagd.",
+        "NSMicrophoneUsageDescription": "DaguDiag 使用麦克风进行 5 秒录音与实时电平（Peak / 底噪）测试。",
+        "NSBluetoothAlwaysUsageDescription": "DaguDiag 使用蓝牙扫描附近的 BLE 外设以测试蓝牙功能。",
     }
 
 
@@ -421,9 +450,13 @@ def build_macos() -> dict:
     print("[macos] compiling %s (%s)" % (target, swiftc_version()))
     compile_swift(target, sdk, executable,
                   swift_sources(include_app=True), optimize=True,
-                  frameworks=["SwiftUI", "AppKit", "Foundation", "Combine", "UniformTypeIdentifiers"])
+                  frameworks=["SwiftUI", "AppKit", "Foundation", "Combine", "AVFAudio",
+                              "Metal", "MetalKit", "VideoToolbox", "CoreMedia", "CoreVideo",
+                              "AVFoundation", "QuartzCore", "UniformTypeIdentifiers",
+                              "Network", "CoreBluetooth", "UserNotifications"])
     resources.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(DEFAULT_CONFIG, resources / "default-config.json")
+    videos = copy_videos(resources / "Videos")
+    print("[macos] videos: %d files under Contents/Resources/Videos" % len(videos))
     write_plist(app / "Contents" / "Info.plist", macos_info_plist(), binary=True)
     os.chmod(executable, 0o755)
     run(["codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(app)])
@@ -480,13 +513,19 @@ def build_macos() -> dict:
 # iOS / iPadOS (4 KiB-signed)
 # --------------------------------------------------------------------------------------------------
 def make_ipa(app: Path, ipa_path: Path) -> None:
+    # Already-compressed video containers are stored verbatim: deflating 659 MB of H.264/HEVC
+    # costs minutes for ~0 % gain. Everything else keeps the verified DEFLATED path.
+    stored_suffixes = {".mp4", ".mov", ".webm", ".mkv"}
     with zipfile.ZipFile(ipa_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in sorted(app.rglob("*")):
             if not path.is_file():
                 continue
             arcname = "Payload/" + app.name + "/" + path.relative_to(app).as_posix()
             info = zipfile.ZipInfo(arcname, date_time=time.localtime(path.stat().st_mtime)[:6])
-            info.compress_type = zipfile.ZIP_DEFLATED
+            if path.suffix.lower() in stored_suffixes:
+                info.compress_type = zipfile.ZIP_STORED
+            else:
+                info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             info.external_attr = (stat.S_IFREG | (path.stat().st_mode & 0o777)) << 16
             archive.writestr(info, path.read_bytes())
@@ -503,7 +542,7 @@ def make_ipa(app: Path, ipa_path: Path) -> None:
             die("IPA executable is not marked executable")
 
 
-def build_ios() -> dict:
+def build_ios(bundle_videos: bool = False) -> dict:
     sdk = sdk_path("iphoneos")
     work = BUILD / "ios"
     clean_dir(work)
@@ -516,9 +555,14 @@ def build_ios() -> dict:
     print("[ios] compiling %s (%s)" % (IOS_TARGET, swiftc_version()))
     compile_swift(IOS_TARGET, sdk, executable,
                   swift_sources(include_app=True), optimize=True,
-                  frameworks=["SwiftUI", "UIKit", "Foundation", "Combine", "UniformTypeIdentifiers"])
-    shutil.copy2(DEFAULT_CONFIG, app / "default-config.json")
+                  frameworks=["SwiftUI", "UIKit", "Foundation", "Combine", "AVFAudio",
+                              "Metal", "MetalKit", "VideoToolbox", "CoreMedia", "CoreVideo",
+                              "AVFoundation", "QuartzCore", "CoreGraphics", "CoreText",
+                              "UniformTypeIdentifiers", "Network", "CoreBluetooth", "CoreMotion",
+                              "UserNotifications"])
     write_plist(app / "Info.plist", ios_info_plist(), binary=True)
+    videos = copy_videos(app / "Videos") if bundle_videos else []
+    print("[ios] videos: %d files under Videos/" % len(videos) + ("" if bundle_videos else " (decoupled; sync over Wi-Fi)"))
     chmod_files(app, executable)
 
     run(["codesign", "--force", "--sign", "-", "--pagesize", str(PAGE_SIZE),
@@ -558,7 +602,7 @@ def build_ios() -> dict:
     # Modes must survive signing.
     if (executable.stat().st_mode & 0o777) != 0o755:
         die("executable mode is not 0755 after signing")
-    for name in ("Info.plist", "default-config.json"):
+    for name in ("Info.plist",):
         mode = (app / name).stat().st_mode & 0o777
         if mode != 0o644:
             die("%s mode is 0%o, expected 0644" % (name, mode))
@@ -581,7 +625,6 @@ def build_ios() -> dict:
                 "sha256": sha256((app / "Info.plist").read_bytes()),
                 "format": "binary1",
             },
-            "default_config": {"sha256": sha256((app / "default-config.json").read_bytes())},
         },
         "target": {"triple": IOS_TARGET, "sdk": str(sdk), "swiftc": swiftc_version(),
                    "page_size": PAGE_SIZE},
@@ -637,6 +680,7 @@ def main() -> None:
         epilog=__doc__)
     parser.add_argument("--target", choices=["macos", "ios", "all"],
                         help="build the macOS app, the iOS app, or both")
+    parser.add_argument("--bundle-videos", action="store_true", help="Embed 660 MiB videos in iOS IPA.")
     parser.add_argument("--test", action="store_true",
                         help="compile, ad-hoc sign and run Tests/CoreTests.swift")
     args = parser.parse_args()
@@ -644,7 +688,7 @@ def main() -> None:
         parser.print_help()
         raise SystemExit(2)
 
-    for required in (DEFAULT_CONFIG, ENTITLEMENTS):
+    for required in (ENTITLEMENTS,):
         if not required.is_file():
             die("missing resource %s" % required)
 
@@ -653,7 +697,7 @@ def main() -> None:
     if args.target in ("macos", "all"):
         build_macos()
     if args.target in ("ios", "all"):
-        build_ios()
+        build_ios(bundle_videos=args.bundle_videos)
 
 
 if __name__ == "__main__":

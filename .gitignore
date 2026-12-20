@@ -5,3 +5,6 @@ scratch/
 tmp/
 
 tools/dagu-diag-app/build/
+
+# Embedded test videos (large local resources; never checked in).
+tools/dagu-diag-app/Resources/Videos/
