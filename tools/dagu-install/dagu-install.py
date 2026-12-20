@@ -177,14 +177,32 @@ async def op_stage(afc, job):
             remote_root, relative.replace(os.sep, "/"))
         await ensure_dir(afc, remote_dir)
         for name in sorted(filenames):
-            data = (Path(dirpath) / name).read_bytes()
-            await afc.set_file_contents(posixpath.join(remote_dir, name), data)
+            local_file = Path(dirpath) / name
+            remote_file = posixpath.join(remote_dir, name)
+            size = local_file.stat().st_size
+            h = await afc.fopen(remote_file, "w")
+            try:
+                with local_file.open("rb") as fh:
+                    while True:
+                        chunk = fh.read(65536)
+                        if not chunk:
+                            break
+                        await afc.fwrite(h, chunk, chunk_size=65536)
+            finally:
+                await afc.fclose(h)
             files += 1
-            total += len(data)
+            total += size
+            if size >= 1048576:
+                print(f"  staged {name} ({size / 1048576:.1f} MiB)", file=sys.stderr, flush=True)
     extras = 0
     for entry in job.get("extra_files") or []:
         data = Path(entry["local"]).read_bytes()
-        await afc.set_file_contents(entry["remote"], data)
+        h = await afc.fopen(entry["remote"], "w")
+        try:
+            for off in range(0, len(data), 65536):
+                await afc.fwrite(h, data[off:off + 65536], chunk_size=65536)
+        finally:
+            await afc.fclose(h)
         extras += 1
         total += len(data)
     return {"ok": True, "remote": remote_root, "files": files, "extra": extras,
@@ -1168,7 +1186,7 @@ def cmd_install(args):
                          args.udid)
         body, body_bytes = install_body(bundle_id, stage, not args.no_overwrite, tc_type)
         status, response, _raw = http_request(args.port, 'POST', '/api/app/install', body,
-                                              timeout=120.0)
+                                              timeout=300.0)
         if status != 200 or not isinstance(response, dict) or response.get('ok') is False:
             detail = response_error(response) or 'HTTP %s without a JSON body' % status
             say('error', 'device refused the install: %s' % detail)
