@@ -1,6 +1,6 @@
 # `dagu` 音频子系统（扬声器 + 麦克风）设计底账
 
-> 状态：**M2 全部完成 —— Phase A / B / C / D / E 全部真机验收通过（2026-12-08，`v13`→`v14b`→`v15d`→`v16c`→`v18d`/`v18e`），M2 收口**——`v15d` 四扬声器 440/554/659/880 Hz 逐颗发声（`BR/BL/TL/TR` 四角声道全部确认）；`v16c` **CoreAudio HAL 系统出声 DONE & LIVE-VERIFIED**（`hal mount stage=5 status=0`、`host_clock 19200000 Hz`、`audio.ping 5 ms`，Settings → Sound 与音量键/控制中心滑块全部平滑）；**Phase E 麦克风录音与真全双工亦已真机验收通过**（2026-12-08，`v18d`/`v18e`，见 §2.3）：硬件结论已从「Bolero LPI DMIC」订正为「4× WCD938x 模拟麦经 `swr2` 进 Bolero TX Macro」，CoreAudio HAL 输入通路与真全双工同窗验证通过（`audio.cap 0 2000` → `gained_peak=932`；与 `audio.tone` 并发 `periods=347(+148) gained_peak=428`）。**S0 实证事实冻结在 [`s0-facts.md`](s0-facts.md)**（含两处 S0 订正：`NON-HLOS.bin` 实为 FAT16、TDM 必须发 `CLOCK_SET`；另有 Phase E 对 §3.4 DMIC 结论的订正）；Phase A/B/C 实测值见 §2.1、Phase D 见 §2.2、Phase E 见 §2.3；代码进度看仓库根 `package/drivers/Audio/`（`kernel/`、`userland/`、`dsp/`、`amp/`、`ipc/`、`board/`；原 `package/Audio/`）。**2026-12-17 路径同步**：模块已迁入四层 `package/{core,soc,drivers}` 布局；CoreAudio HAL 的用户态件在 `package/drivers/Audio/userland/`（`DaguAudioPlugIn.c` + `Info.plist`），构建/叠挂由 SysHook 声明式 Hook 编排（`package/core/SysHook/hooks/ipados-17.7.11-21H461/audio-hal.toml` + `scripts/dagu/userland/build-dagu-media-audio-hal.py`）。本文件不跟踪代码，避免双写。
+> 状态：**M2（Phase A–E）与 Phase F（4×CS35L41 Halo DSP 功放保护 + 高通 ACDB 扬声器/2ch 双麦校准）全部真机验收通过（2026-12-08 → 2026-12-21）**——`v15d` 四扬声器逐颗标定、`v16c` CoreAudio HAL 出声、`v18d`/`v18e` WCD938x 模拟麦与真全双工闭环；**2026-12-21 Phase F 收口**（黄金镜像 `gen/img/boot-audio-halo-acdb-20261221-0018.img`，SHA-256 `ce9c2989…`）：4×CS35L41 全部解包原厂 OTP（98 项）并拉起 Halo DSP `0x400a4 v0.43.1`（`halo=2`、`fs=48000`、`dac=0x32`、4 颗阻抗校准 `cal_set_status=2`、热恢复零重载），高通 Q6ADM/AVCS ACDB 扬声器（`dev=15 / 0x10010314`）与 2ch 双麦（`dev=15002 / 0x10010316`）双端实装生效、零回退（见 §2.4）。**S0 实证事实冻结在 [`s0-facts.md`](s0-facts.md)**；代码在 `package/drivers/Audio/`（`kernel/`、`userland/`、`dsp/`、`amp/`、`ipc/`、`board/`、`usb/`、`tests/`），SysHook 声明式编排在 `package/core/SysHook/hooks/ipados-17.7.11-21H461/audio-hal.toml`。本文件不逐行跟踪源码，避免双写。
 > 证据来源：真机 stock FDT（`.cache/device-dump-20261201/fdt.dts`）、`partition.xml` / `rawprogram4.xml` / `NON-HLOS.bin` / `super.img` 离线解析、同代参考机 `j716f`（SM8250 + iPadOS 17.7.11 21H461 实机四声道出声 + 全双工已验证）。※ 工作区 `refs/dagu/Xiaomi_Kernel_OpenSource/techpack/` **不含 `audio`**（只有 `camera`/`display`/`video`）⇒ 音频 ASOC 常量取自 `j716f` 项目与离线取证，**勿按该路径回查**。
 
 ---
@@ -183,3 +183,30 @@ periods=347(+148) gained_peak=428
 | 原验收口径不可用的原因 | 该设备 iOS 上**没有「语音备忘录」App**（原口径「语音备忘录可录得清晰人声」不成立），因此改以 `audio.cap` 命令行自检验证，`v18e` 已通过 |
 
 **验收口径（本阶段）**：内核侧以 `audio.wcd` 全绿 + `audio.mic 0..3` 四路 `rc=0` 且有真实本底噪声/对称波形为零；HAL 输入侧以 `audio.cap` 的 `gained_peak` 非零 + 与 `audio.tone` 并发时 ASM session 1（播放）与 session 2（采集）同时 `rc=0` 为零。`v18e` 两侧均已达成。
+
+---
+
+### 2.4 Phase F：CS35L41 Halo DSP 固件/OTP 校准与高通 ACDB 调音闭环（2026-12-21 真机验收通过）
+
+#### 2.4.1 架构与打包流水线
+- **离线打包器**：`scripts/dagu/userland/build-dagu-audio-fw.py` 由 `audio-hal.toml` 编排，自动打包两份固件至 `/private/var/ngpu/audio-fw/`：
+  - `cs35l41-fw.bin`（`CSFW` 容器，55,500 B）：含原厂 `cs35l41-dsp1-spk-prot.wmfw`（`0x400a4 v0.43.1`）、4 颗 `{BR,BL,TL,TR}-cs35l41-dsp1-spk-prot.bin` 与出厂 `cal_spk1..4` 阻抗校准记录。
+  - `acdb-fw.bin`（`ACFP` 容器）：含 `Forte_Speaker_cal.acdb`、`Forte_Handset_cal.acdb`、`Forte_Global_cal.acdb`、`adsp_avs_config.acdb`（AMDB）。
+- **纯 C 可单测内核核 + 驱动接入**：
+  - `package/drivers/Audio/amp/DaguCs35l41DspCore.{h,c}` + `DaguCs35l41Dsp.{h,cpp}`：解析 CSFW/WMFW/WMDR、推导 CSPL 校准地址、执行原厂 `cs35l41_otp_unpack()`（`otp_map_1`/`otp_map_2` 99 项表）与 Halo 冷启/热恢复状态机，任何异常安全回落至 ASPRX1 直通旁路。
+  - `package/drivers/Audio/dsp/DaguAcdbParser.{h,c}` + `DaguAcdb.{h,cpp}` + `DaguQ6Apr.{h,c}`：解析 QCMSNDDB 容器、抽取 `GPROP 0x132ac`（AVCS v2 自定义拓扑表，148 B）经 `AVCS_CMD_REGISTER_TOPOLOGIES (0x12923)` 注册，再按方向通过 `ADM_CMD_DEVICE_OPEN_V5` + `ADM_CMD_SET_PP_PARAMS_V6 (0x1035D)` OOB 下发 `param_hdr_v3` 校准参数，任何失败自动回退 NULL COPP `0x10312`。
+  - USB 调试命令扩展：`audio.amp dsp [status|on|off|reload|reset]`、`audio.acdb [status|mask <0..3>]`、`audio.mic gain <0..20>`（WCD938x 1.5 dB/code，默认 code 12 = +18.0 dB）。
+
+#### 2.4.2 关键真机排障与对齐结论
+1. **CS35L41 Rev B2 冷启 `HALO_STATE=3` + 心跳 36.6 kHz（24.4× 异常）根治**：
+   - 排查误区：`IRQ1_MASK1..4=0xFFFFFFFF` 导致 `IRQ1_STATUS1` 恒为 0；`PLL_LOCK`/`PLL_UNLOCK`/`OTP_BOOT_ERR` 实际位于 `IRQ1_RAW_STATUS3 (0x10098)`，`OTP_BOOT_DONE` 位于 `IRQ1_RAW_STATUS4 (0x1009C)`。
+   - 对齐原厂 `cs35l41_k81` 的 4 项修复后 4 颗一次拉起：① 每颗首次冷启执行 `cs35l41_otp_unpack()`（解包 98 项至 `0x2030 TRIM_OSC=0x88`、`0x300C PLL_LDOA=0x40a6` 等模拟/时钟 trim）；② 删除冷启路径非标准的 `HALO_CORE_SOFT_RESET` 脉冲；③ 清除 `PLL_FORCE_EN`（`PLL_CLK_CTRL=0x510`）并补齐 `SP_TX_WL=16`；④ 启核前使能 `SP_ENABLES.ASP_RX1_EN`（对齐 DAPM 顺序）。
+2. **2ch 双麦 ACDB 录音 `0 periods` 根治**：
+   - SM8250 ADSP 自定义拓扑必须走 Q6CORE `AVCS_CMD_REGISTER_TOPOLOGIES (0x12923)`（`GPROP 0x132ac`），旧 `ADM_CMD_ADD_TOPOLOGIES (0x10335)` 返回不支持。
+   - 原先 `dev=4 (HANDSET_MIC / 0x1000a000)` 全模块绑定 instance `0x8000`、`dev=34 (RECORDER_DMIC_FVSAM / 0x10010316)` 实为 **4 通道**设备（`0x113b7[2]=4`）且启用 FVSAM（`0x1000a006=1`），两者下发到 2ch COPP 均返回 `rc=0` 但 `0 periods`。
+   - 切换至同拓扑真正 2ch 录音设备 **`dev=15002`（`RECORDER_DMIC_DXO` / `app=0x11132` / `topo=0x10010316`，21 params / 3,416 B，0 dB MIC_GAIN，FVSAM 关，DXO EQ/HPF 开）** 后立即恢复全速双麦采集。
+
+#### 2.4.3 实机验收证据（2026-12-21，`boot-audio-halo-acdb-20261221-0018.img`，SHA-256 `ce9c2989…`）
+- **CS35L41 OTP & Halo DSP**：4 颗均 `OTP unpacked: id=0x8 devid=0x35a40 n=98 osc=0x88 ldoa=0x40a6`、`halo=2`、`fs=48000`、`dac=0x32`、`pll=0x00000510`、`cal=1(sel=9738/9556/9509/9610, set=2)`、`ld=1 res=3 fb=0 rc=0`（冷启 3.50 s，热恢复 0.99 s）。
+- **Qualcomm ACDB**：`topos=148B reg=1(rc=0)`；扬声器 `dev=15 / 0x10010314`（13 params / 1,012 B，`ok=2 fb=0 rc=0`）；麦克风 `dev=15002 / 0x10010316`（21 params / 3,416 B，`ok=2 fb=0 rc=0`）。
+- **CoreAudio 实播与实录**：播放 `starts=5 stops=5 sent=8360 done=8352 rc=0`（~83.5 s）；录音 `starts=2 stops=2 done=1743 resync=0 peak=523 rc=0`（~17.4 s）；GLINK `tx=10241 rx=10241 link_rc=0`；Audio 12 组单测 **4,964 checks PASS**，`check-device.sh` **34/34 PASS**。

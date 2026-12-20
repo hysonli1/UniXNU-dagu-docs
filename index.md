@@ -1,6 +1,6 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-> 更新：**2026-12-19**
+> 更新：**2026-12-21**
 > 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（`dagu`，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 > 本文件只放**全局现状、子系统状态表、里程碑索引与路由指针**，长正文与细节归各自权威文档。
 
@@ -8,20 +8,20 @@
 
 ## 0. 当前现状与最新黄金基线
 
-**当前状态（2026-12-19 ✅ Wave 2/3 120 Hz 帧率优化 & Plan-2 动态 TrustCache + USB 装 App + 通用诊断 App 实机全通）**：在 Wave 1（`22753bc`..`1861227`）基础上完成两大战线并经 `r4` 真机验收：① **Wave 2 + Wave 3 帧率与动态调频闭环**（`8da9792`..`7a14394`）—— 主板 5 颗 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控 + 50 ms EPSS 动态 DVFS（`dagu-epss=4`）、A650 HFI msg 30 运行期 DCVS（`dagu-gpu-dcvs=1`，空闲自动回落 305 MHz）、横屏 `Path::F32` 3D 图形管线（TPL1+RB + 保留 shadow UBWC + 4 槽强引用 LRU 池）、无阻塞 `kMethodBoFree`（per-BO 原子 `free_fence`，`BoFree` 总耗时 −97.9%，嵌套 `FenceWait` 0/25）及前端延迟 `trimHeldImports`；实机验收竖屏 **`Retire` p50 `8.35 ms`、`≤9 ms` `86.6%`（226/261）、`Swap→Retire` p50 `2.17 ms`、GPU 256 帧 0 帧 >8.33 ms**，横屏 **`17.0→75+ FPS`、`BoFree` `0.205 ms` 均耗、`0` 故障**；② **Plan-2 零 XNU 补丁动态 TrustCache + USB 装 App + 通用 SwiftUI JSON 诊断 App**（`bbe1830`..`24c15e7`）—— 内核 `kern.dagu_tc_{add,list,query,del}` 直接挂接 `_trust_cache_mut_rt->loadableTCHead`、`dagu-diagd` 新增 `/api/app/{install,uninstall,list}` + `dagu-tcrestore` 开机自动恢复、宿主机 `_work/tools/dagu-install/dagu-install.py` 一键签名安装与 `_work/tools/dagu-diag-app/` 跨端 JSON 驱动 App（已实机免刷机装入 iPadOS 17.7.11 通过 AMFI 并实时拉取遥测）。
+**当前状态（2026-12-21 ✅ 音频 Phase F 全线闭环：4×CS35L41 Halo DSP 功放保护/OTP 解包 + 高通 Q6ADM/AVCS ACDB 扬声器 & 2ch 双麦校准真机全通）**：在 Wave 2/3 120 Hz 帧率优化与 Plan-2 动态 TrustCache + `dagu-osd` 全局悬浮窗的基础上，完成了音频子系统最后两块硬件 DSP 拼图并经 `boot-audio-halo-acdb-20261221-0018.img` 实机全链路验收（`UniXNU-dagu @ 33af9d1..1a7b6d4`）：① **4×CS35L41 Rev B2 Halo DSP（`0x400a4 v0.43.1`）** 补齐原厂 `cs35l41_otp_unpack()`（98 项 trim）、Rev B2 errata + `TST_FS_MON0`、去除非标准 `HALO_CORE_SOFT_RESET` 脉冲、清 `PLL_FORCE_EN`（`0x510`）+ `SP_TX_WL=16` 与启核前 `ASP_RX1_EN`，4 颗功放全部达到 `halo=2 / fs=48000 / dac=0x32 / cal_set=2 (9738/9556/9509/9610) / fb=0`，冷启 3.50 s、热恢复 0.99 s；② **高通 Q6ADM/AVCS ACDB 校准**经 `AVCS_CMD_REGISTER_TOPOLOGIES (0x12923, 148 B)` + `ADM_CMD_SET_PP_PARAMS_V6 (0x1035D)` 实装扬声器（`dev=15 / 0x10010314`，13 params / 1,012 B）与真正 2ch 录音设备（`dev=15002 RECORDER_DMIC_DXO / 0x10010316`，21 params / 3,416 B，0 dB，FVSAM 关），CoreAudio 实播 ~83.5 s + 双麦实录 ~17.4 s 双端 `ok=2 fb=0 rc=0`。
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ 24c15e7`（本地 ahead 13，待用户确认后 push；`../UniXNU/` 零改动） |
-| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 Wave 2/3 & Plan-2 实机验收现状与新工具） |
-| **最新真机黄金镜像（已实测）** | `gen/img/boot-w3-tc-install-r4-20261219-0540.img`（`169,926,656 B`，SHA-256 `e368abddd9744a4f574e6e6a7e69e1538cad28fc9498b29fc6c3734bcc8053b0`，`24c15e7`，`kernel.macho` `fa62b2d3…`） |
-| **上一真机黄金基线** | `gen/img/boot-fps-w1-20261218-2221.img`（`169,926,656 B`，SHA-256 `2af038771b38df3cbbfe6d690fa79492e93dbd8a673e98991bdd7d525aa6efa7`，`1861227`） |
-| **Payload / TrustCache / Addon** | `dagu-epss=4` + `dagu-gpu-dcvs=1` + `vsync=120` + `armcpu-edge=1` / `gpu_addon` 含 3D 图形横屏旋转 + 4 槽强引用影子池 + 延迟 `trimHeldImports` / `dagu-diagd` + `dagu-tcrestore` 4K 签名 / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
-| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（33/33 suites）；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、3979 强符号 0 重复、0 静态构造器） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ 1a7b6d4`（含 `33af9d1` Halo DSP + ACDB 闭环；`../UniXNU/` 零改动） |
+| **文档仓本地 HEAD** | `_work @ HEAD`（已同步音频 Phase F 实机验收与设计底账） |
+| **最新真机黄金镜像（已实测）** | `gen/img/boot-audio-halo-acdb-20261221-0018.img`（`169,926,656 B`，SHA-256 `ce9c2989b14d0a5f758fa8cdb267dcc66fa52fdc998f831b166f0077fef02975`，`kernel.macho` `2e489eeb…`） |
+| **上一真机黄金基线** | `gen/img/boot-w3-tc-install-r4-20261219-0540.img`（`169,926,656 B`，SHA-256 `e368abddd9744a4f574e6e6a7e69e1538cad28fc9498b29fc6c3734bcc8053b0`，`24c15e7`） |
+| **Payload / TrustCache / Addon** | `dagu-epss=4` + `dagu-gpu-dcvs=1` + `vsync=120` + `armcpu-edge=1` + `dagu-audio=3` / `audio-fw`（`cs35l41-fw.bin` + `acdb-fw.bin`）/ `gpu_addon` / `dagu-diagd` + `dagu-osd` + `dagu-tcrestore` / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
+| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（34/34 suites，含 Audio 12 套 4,963 checks）；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、4046 强符号 0 重复、0 静态构造器） |
 
 ---
 
-## 1. 全机子系统现状一览（`2026-12-19` 实机核验）
+## 1. 全机子系统现状一览（`2026-12-21` 实机核验）
 
 | 层级 / 模块 | 代码路径（19 模块 = 19 `.a`） | 状态 | 关键实测 | 权威文档 |
 |---|---|---|---|---|
@@ -35,7 +35,7 @@
 | **CPU 调频 & 温控** | `package/drivers/Performance/`（`epss/` + `thermal/` + `governor/`） | ✅ Wave 2 | `dagu-epss=4` 50 ms 动态 DVFS（2011 次写入 0 错，静置回落 `691/710/845 MHz`）+ 主板 5 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控闭环 + 1500 ms 触摸保底 | `knowledge/dagu-roadmap.md` §M4 |
 | **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ | 双 BQ27Z561 1S2P；SMB5 `2500mA` + SW JEITA `errs=0`；PM8150 RTC 2026 年正常 | `modules/charging/status.md` |
 | **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ S3-2 全通 | HX83121A 110 Hz（共享 `DaguHidStage.h`）；PM8150 按键；TSENS/ADC5/4 路霍尔；SLPI FastRPC+SEE 开机自启（5 颗物理传感器 + 15 s watchdog + 22 个 `HWMonitor` 节点 + `web-diag`，0 错）；最新 `1e45e51` 降频与 HID 静置死区门控已实机验收（`polls=10/s`、静置总 HID `4.89 份/s`、`drop=0`） | `modules/sensors/design.md` |
-| **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ 全双工 | ADSP ping `6 ms`；4×CS35L41 `mask=0xf`；CoreAudio HAL 放音 + 4×WCD938x 录音全通 | `modules/audio/design.md`、`s0-facts.md` |
+| **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ Halo DSP + ACDB | ADSP ping `6 ms`；4×CS35L41 Halo DSP `0x400a4 v0.43.1`（OTP 98 项 + `dac=0x32` + 4 颗阻抗校准 `set=2` + 热恢复零重载）；高通 AVCS/Q6ADM ACDB 扬声器（`dev=15/0x10010314`）& 2ch 双麦（`dev=15002/0x10010316`）双端 `fb=0`；WCD938x 模拟麦全双工 + CoreAudio HAL 全通 | `modules/audio/design.md`、`s0-facts.md` |
 | **视频 (Video IRIS2)** | `package/drivers/Video/`（`core/hfi/codec/services` 单 `.a`） | ✅ 解编全通 | `AppleD5500` 硬解（H.264/HEVC 4K60 + 零拷贝 + 动态 4 档 OPP）+ `VtParavirt` `,ver=3` 硬编全绿 | `../package/drivers/Video/PLAN.md`、`ARCHITECTURE.md` |
 | **蓝牙 (QCA6390)** | `package/drivers/Bluetooth/` | ✅ | SE6 SPI 607 + Skywalk `ok=1`、`bluetoothd` 0 丢包、真实蓝牙音箱配对连接通过 | `modules/bluetooth/status.md` |
 | **Wi-Fi (QCA6390)** | `package/drivers/Wifi/` | ✅ | `ath11k` + DW MSI + `en0` 已连 5 GHz Wi-Fi（支持 `DoWork.app` `MCInstall` 下发配置） | `modules/wifi/status.md` |
@@ -72,6 +72,7 @@
 
 | 日期 | 里程碑 | 关键提交 / 黄金镜像（`gen/img/`） | 核心成果 |
 |---|---|---|---|
+| **2026-12-21** | **音频 Phase F：4×CS35L41 Halo DSP 功放保护/OTP 解包 + 高通 ACDB 扬声器 & 2ch 双麦校准闭环** | `UniXNU-dagu@33af9d1`..`1a7b6d4`<br>`boot-audio-halo-acdb-20261221-0018.img`（`ce9c2989…`，✅ 已实测） | 离线打包 `cs35l41-fw.bin` + `acdb-fw.bin`；4×CS35L41 补齐 `cs35l41_otp_unpack()`（98 项 `osc=0x88/ldoa=0x40a6`）、Rev B2 errata、去 `HALO_CORE_SOFT_RESET` 脉冲、清 `PLL_FORCE_EN`（`0x510`）与启核前 `ASP_RX1_EN`，4 颗全达 `halo=2 / fs=48000 / dac=0x32 / cal_set=2 / fb=0`；高通 ACDB 经 `AVCS_CMD_REGISTER_TOPOLOGIES (0x12923)` + `SET_PP_PARAMS_V6` 实装扬声器 `dev=15/0x10010314` 与 2ch 双麦 `dev=15002/0x10010316`，CoreAudio 实播 ~83.5 s + 双麦实录 ~17.4 s 零回退 |
 | **2026-12-18（晚）** | **GPU & 屏幕 120 Hz 帧率优化 Wave 1** | `UniXNU-dagu@22753bc`..`1861227`<br>`boot-fps-w1-20261218-2221.img`（`2af03877…`，✅ 已实测） | 拆掉四大手刹：`boot_log_step` 门控去每 ioctl 2× UFS 同步刷盘 + 无锁 `recordMethod`；iOS 17 `AdrenoMetal` 关冗余 16 MiB×2 `sys_dcache_flush`；EPSS 新增 8 核 busy% 采样/`cpu.load`；`board.toml` 开 `armcpu-edge=1` 解锁大核调度 + 恢复 `vsync=120`。实测 `Swap→Retire` p50 `9.17→4.00 ms`、`Retire` p50 `8.38 ms`、`Swap ≤ 9 ms` `30.7%→69.9%`（均 `106.9 FPS`/峰值 `114.4 FPS`），8 核大核吃满负载、0 故障 |
 | **2026-12-18（下午）** | **Display D1 + GPU 90°/270° 横屏旋转（含 `CABackdropLayer` 修复）+ 四层重构 + Sensors 降频** | `UniXNU-dagu@09e6f44`..`1e45e51` / `_work@b09d912`<br>`boot-sensors-throttle-20261218-1706.img`（`b8a385d3…`，✅ 已实测）<br>`boot-landscape-backdrop-fix-20261218-1519.img`（`2f88f052…`，✅ 已实测） | ① Common/Qcom/Audio/HID/Sensors 四层重构（空闲唤醒降 ~90%、SLPI 15 s watchdog、`DaguHidStage.h`）；② Display D1（`DaguDisplayMode` 单一真源 + stride 诊断）；③ `AdrenoMetal` bridge 逻辑影子纹理（`NativeMetalRotation.rs` + `rotate_convert.ll` + Apple 20/20 oracle）与 `PlaneBinding::physical_texture()` 修复横屏小组件四角与时钟/Dock 毛玻璃错位（实机全绿）；④ `1e45e51` Sensors 降频 + HID 静置死区门控实机验收通过（`polls=10/s`、`temp=每3s`、`als=每10s`、静置 HID `~59→4.89 份/s`、`drop=0 err=0`） |
 | **2026-12-18（上午）** | **Sensors 全栈 S1–S3-2（SLPI FastRPC + SEE 5 颗物理传感器开机自启 + `web-diag` 22 节点）** | `UniXNU-dagu@307fda4`..`2c16fe6`<br>`boot-sensors-s32-live-v2-20261218-1035.img`（`b085e2f4…`） | 统一 Sensor Hub 仲裁 + AP TSENS/ADC5/WEST 霍尔 + CoreBrightness ALS 桥；SM8250 SLPI PAS-12、SMMU `0x541..43`、SCM `HYP_ASSIGN`、GLINK 延迟认领、FastRPC 反向 `apps_std`（含 `SC_METHOD==31` 扩展方法 `33=frename`）+ 512 KiB `HexFs`；开机 6 s 异步自启实时订阅 LSM6DSO（Accel/Gyro + 硬件自动旋转迟滞）、AK0991x（Mag）、TCS3701（前光感）、BU27030（后光感），全部直喂 HID/`HWMonitor` 22 节点/`web-diag`，与 Audio ADSP 共存零错 |
