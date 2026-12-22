@@ -22,12 +22,12 @@
 | XNU 板级补丁 | `patches/xnu/{core,fixes,debug,build}/*.patch` + 登记进 `patches/xnu/series`（全仓补丁清单见 `patches/README.md`） |
 | 显示组件 / Metal 前端补丁 | `patches/display/dagu-display-*.patch`（`scripts/dagu/dagu-gop-display.py` 应用）、`patches/gpu/dagu-gpu-metal*.patch`（`scripts/dagu/userland/dagu-gpu-metal-{plugin,bridge}-variant.py` 应用） |
 | 脚本补丁 | `patches/scripts/dagu-ufs-archive-path.patch`（`dagu.mk` → `dagu-cc.py apply-patches` 幂等应用） |
-| 构建、编排与门禁脚本 | `scripts/`（`build-arm-driver.py`、`check-device.sh`）+ `scripts/dagu/`（GNU Make 核心 `dagu.mk`/`module.mk`/`dagu-cc.py`/`dagu-make.py`/`macho_gate.py` + 4 个特异内核脚本 + `build-single-apfs-image.py` + `compose-hooks.py` + `check-modules.py`）+ `scripts/dagu/userland/`（7 个手工用户态/GPU 脚本） |
+| 构建、编排与门禁脚本 | `scripts/`（`build-arm-driver.py`、`check-device.sh`）+ `scripts/dagu/`（GNU Make 核心 `dagu.mk`/`module.mk`/`dagu-cc.py`/`dagu-make.py`/`macho_gate.py`，19 个模块全部统一走 `module.mk` + `dagu-gop-display.py` ABI/报告辅助器 + `build-single-apfs-image.py` + `compose-hooks.py` + `check-modules.py`）+ `scripts/dagu/userland/`（7 个手工用户态/GPU 脚本） |
 | **Core 通用底座**（`libCommon.a`） | `package/core/Common/`（`types.h`、`mmio/`、`debug/`+`DaguCmdRegistry`、`hwmonitor/` v3、`bootlog/`、`fs/`、`init/DaguInitTable`） |
 | **Core 板级真源与编排**（`libBoard.a`） | `package/core/Board/`（5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit` L0–L6 含 `dagu_board_init_run_bsd()` + `DaguBoardCmds`） |
 | **Core 系统 Hook**（`libSysHook.a`） | `package/core/SysHook/`（内核声明式挂载/白名单驱动 + `hooks/<os-profile>/*.toml`，由 `scripts/dagu/compose-hooks.py` 单趟编排） |
 | **SoC SM8250 单一主权层**（`libQcom.a`） | `package/soc/Qcom/`（`rpmh/`、`spmi/`、`clk/`、`pinctrl/`、`geni/`、`scm/`、`ipc/`、`smmu/`） |
-| **Drivers 存储（UFS / 单 APFS）** | `package/drivers/UfsDisk/`（`build.mk` + `scripts/dagu/dagu-ufs-disk.py` → `libUfsDisk.a`；架构见 `package/drivers/UfsDisk/ARCHITECTURE.md`；旧三容器 `NativeUfs` 归档于 `package/_NO_USE/`） |
+| **Drivers 存储（UFS / 单 APFS）** | `package/drivers/UfsDisk/`（`build.mk` + `dagu-cc.py prepare-ufs-abi` → `libUfsDisk.a`；架构见 `package/drivers/UfsDisk/ARCHITECTURE.md`；旧三容器 `NativeUfs` 归档于 `package/_NO_USE/`） |
 | **Drivers GPU（Adreno 650）** | `package/drivers/Adreno650/`（5 块分层目录 + `build.mk` → 单 `libAdreno650.a`；权威在 `package/drivers/Adreno650/{ARCHITECTURE,PLAN}.md`，硬件事实/取证在 `_work/modules/gpu/`） |
 | **Drivers 其余外设与媒体（严格 1 模块 = 1 `.a`）** | `package/drivers/{Audio(kernel/+userland/),Backlight,Bluetooth,Buttons,Display,KeyStore,Performance(epss/),Power(platform/battery/charging/rtc),Sensors(qcom/dagu/simulated/hub),Touch,Usb(libUsb.a),Video(core/hfi/codec/services),Wifi}/` |
 | 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`、`package/core/Common/bootlog/BootLog.cpp` |
