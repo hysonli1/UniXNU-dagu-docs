@@ -19,8 +19,8 @@
 |---|---|
 | 板级开关 / 组件 / archives / ADT / 存储几何 / 内核参数 | `board.toml`、`configs/dagu_defconfig` |
 | 设备树 | `dts/dagu.dts`（**只放内存节点**；加 `&ufs` 会冻死启动） |
-| XNU 板级补丁 | `patches/xnu/*.patch`（USB 控制台在 `patches/xnu/usb-console/`）+ 登记进 `patches/xnu/series`（全仓补丁清单见 `patches/README.md`） |
-| 显示组件 / Metal 前端补丁 | `patches/dagu-display-*.patch`（`scripts/dagu/dagu-gop-display.py` 应用）、`patches/dagu-gpu-metal-*.patch`（`scripts/dagu/userland/dagu-gpu-metal-{plugin,bridge}-variant.py` 应用） |
+| XNU 板级补丁 | `patches/xnu/{core,fixes,debug,build}/*.patch` + 登记进 `patches/xnu/series`（全仓补丁清单见 `patches/README.md`） |
+| 显示组件 / Metal 前端补丁 | `patches/display/dagu-display-*.patch`（`scripts/dagu/dagu-gop-display.py` 应用）、`patches/gpu/dagu-gpu-metal*.patch`（`scripts/dagu/userland/dagu-gpu-metal-{plugin,bridge}-variant.py` 应用） |
 | 脚本补丁 | `patches/scripts/dagu-ufs-archive-path.patch`（`dagu.mk` → `dagu-cc.py apply-patches` 幂等应用） |
 | 构建、编排与门禁脚本 | `scripts/`（`build-arm-driver.py`、`check-device.sh`）+ `scripts/dagu/`（GNU Make 核心 `dagu.mk`/`module.mk`/`dagu-cc.py`/`dagu-make.py`/`macho_gate.py` + 4 个特异内核脚本 + `build-single-apfs-image.py` + `compose-hooks.py` + `check-modules.py`）+ `scripts/dagu/userland/`（7 个手工用户态/GPU 脚本） |
 | **Core 通用底座**（`libCommon.a`） | `package/core/Common/`（`types.h`、`mmio/`、`debug/`+`DaguCmdRegistry`、`hwmonitor/` v3、`bootlog/`、`fs/`、`init/DaguInitTable`） |
