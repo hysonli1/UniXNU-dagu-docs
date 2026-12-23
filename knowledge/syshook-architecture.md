@@ -17,11 +17,11 @@ iPadOS / iOS / macOS 的系统卷是只读加密 SSV，运行期受 AMFI 代码�
 
 ---
 
-## §2 运行期内核侧：`package/core/SysHook/`（`libSysHook.a`）
+## §2 运行期内核侧：`package/core/OsProfile/`（`libSysHook.a`）
 
 ### 2.1 落点与门禁
 
-独立一级模块目录 `core/SysHook/` → `build.mk` → `libSysHook.a`，在 `configs/dagu_defconfig` 的 `CONFIG_XNU_EXTRA_LD_ARCHIVES` 单独 `-Wl,-force_load`。**不并入 `libCommon.a`**，以保持 Layer 0「无 OS 策略通用底座」的纯度。
+独立一级模块目录 `core/OsProfile/`（原 `core/SysHook/`，保留输出归档名 `libSysHook.a` 以兼容 `configs/dagu_defconfig`，并新增 `PacCompat.h`、`OsIdentity.h`、`DaguHidStage.h` 与 `profiles/<os-profile>/OsAbiOffsets.h`）→ `build.mk` → `libSysHook.a`，在 `configs/dagu_defconfig` 的 `CONFIG_XNU_EXTRA_LD_ARCHIVES` 单独 `-Wl,-force_load`。**不并入 `libCommon.a`**，以保持 Layer 0「无 OS 策略通用底座」的纯度。
 
 门禁（与 `Common` / `Performance` 同规格，全部为硬性）：
 1. 仅 `#include "types.h"` 与 `"hwmonitor/HWMonitor.h"`，**零 XNU 私有头文件**（`build.mk` 的 `IQUOTES := core/Common`）；
@@ -30,7 +30,7 @@ iPadOS / iOS / macOS 的系统卷是只读加密 SSV，运行期受 AMFI 代码�
 4. 强符号导出检查：`_dagu_syshook_mount_all`、`_dagu_syshook_get_mount_status`、`_dagu_syshook_sandbox_clients`、`_dagu_syshook_handle_command`。
 
 ```text
-package/core/SysHook/
+package/core/OsProfile/
 ├── SysHook.h                  # 冻结 C ABI（纯 types.h，零 XNU 头）
 ├── core/
 │   ├── SysHookManifest.h      # hooks.manifest 无堆解析器（header/TU）
@@ -96,7 +96,7 @@ lockdown	-	/private/var/ngpu/lockdown	/usr/libexec	/usr/libexec/amfid	/usr/libex
 
 ### 5.1 目录与声明
 
-`package/core/SysHook/hooks/ipados-17.7.11-21H461/`（目录名必须与 `board.toml` `[board].os_profile` 逐字一致）内含 `profile.toml`（OS 身份校验：`os_name`、`page_size=4096`、stock `launchd.plist` 的 sha256/cdhash、`ipsw_os_dmg`）+ 7 个单元：`gpu-metal` / `audio-hal` / `lockdown-pairtrust` / `bluetooth` / `wifi-supplicant` / `wallpaper` / `diagd`。
+`package/core/OsProfile/hooks/ipados-17.7.11-21H461/`（目录名必须与 `board.toml` `[board].os_profile` 逐字一致）内含 `profile.toml`（OS 身份校验：`os_name`、`page_size=4096`、stock `launchd.plist` 的 sha256/cdhash、`ipsw_os_dmg`）+ 7 个单元：`gpu-metal` / `audio-hal` / `lockdown-pairtrust` / `bluetooth` / `wifi-supplicant` / `wallpaper` / `diagd`。
 
 每个单元声明 `[unit]`（`id`、`priority` — 决定确定性排序进而决定 CDHash、`builder`）+ `[[mounts]]`（`name`/`boot_arg`/`src`/`target`/`keeper`/`probe`）+ `[[files]]`（`src`/`dst`/`mode`/`trust`/`category`）+ `[[launchd.*]]` delta。**builder 只产出到 `build/hooks/stage/<unit_id>/`，绝不可读改 `addon.bin` 或 `launchd.plist`。**
 

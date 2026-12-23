@@ -32,9 +32,9 @@ package/
 ├── core/                                # Layer 0/2：芯片无关底座 + 板级真源 + Hook 底座
 │   ├── Common/        → libCommon.a   types.h / debug/ / hwmonitor/ / init/ / mmio/ / fs/ / bootlog/
 │   ├── Board/         → libBoard.a    五张真源表 + DaguBoardInit(L0..L6) + DaguBoardCmds
-│   └── SysHook/       → libSysHook.a  内核 Hook 底座 + hooks/ipados-17.7.11-21H461/*.toml
+│   └── OsProfile/     → libSysHook.a  OS 适配/Hook 底座 + PacCompat/OsIdentity/DaguHidStage/OsAbiOffsets + hooks/<os>/*.toml
 ├── soc/
-│   └── Qcom/          → libQcom.a     clk/ pinctrl/ geni/ spmi/ rpmh/ scm/ ipc/ smmu/（单一硬件主权）
+│   └── Qcom/          → libQcom.a     QcomSocConfig.h + 18 IP（adc/apr/clk/dpu/epss/geni/ipc/iris/pcie/pinctrl/rpmh/scm/slpi/smmu/spmi/tsens/ufs/usb）
 ├── drivers/           # Layer 3：15 个纯功能/外设驱动，只留器件协议、状态机与 IOKit 胶水
 │   ├── Adreno650/ Audio/ Backlight/ Bluetooth/ Buttons/ Display/ KeyStore/
 │   ├── Performance/ Power/ Sensors/ Touch/ UfsDisk/ Usb/ Video/ Wifi/

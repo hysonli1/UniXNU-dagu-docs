@@ -66,7 +66,7 @@
 
 | 文件 | 作用 | 被谁引用 |
 |---|---|---|
-| `dagu/compose-hooks.py` | SysHook 单趟编排器：读 `package/core/SysHook/hooks/<profile>/*.toml`，产出 `build/hooks/<profile>-addon.bin`（NGPUADD2 + `hooks.manifest`）、`hooks-trust.json`、`hooks-build.env`（导出 `GPU_ADDON` / `HOOKS_TRUST_MANIFEST` / `OWNER_TRUST_BUNDLE`） | `build-all.sh hooks` / 手工（改了 hooks 目录或 launchd delta 后） |
+| `dagu/compose-hooks.py` | OsProfile / SysHook 单趟编排器：读 `package/core/OsProfile/hooks/<profile>/*.toml`，产出 `build/hooks/<profile>-addon.bin`（NGPUADD2 + `hooks.manifest`）、`hooks-trust.json`、`hooks-build.env`（导出 `GPU_ADDON` / `HOOKS_TRUST_MANIFEST` / `OWNER_TRUST_BUNDLE`） | `build-all.sh hooks` / 手工（改了 hooks 目录或 launchd delta 后） |
 | `dagu/build-dagu-owner-trust.py` | 生成含 `category=7`（daemon）的自定义 AMFI TrustCache（`--manifest` 输出至 `build/hooks/owner-trust.bundle`） | `build-boot.sh` |
 | `dagu/seed-data-dagu-prefs.py` | `--skip-setup` 板级 wrapper，注入 `CAEnableDeepFramebuffer=False` 等首选项 | 无（旧三容器 Data seed `--skip-setup` 备用，2026-12-17 已从 `board.toml` 摘除） |
 
@@ -88,13 +88,13 @@
 | `dagu/userland/dagu-wifi-userland.py` | 编译签名 `unixnu-wpa_supplicant`、打包 Wi-Fi 覆盖层与壁纸叠加 |
 | `dagu/userland/dagu-diag-userland.py` | 编译签名板载诊断守护进程 `dagu-diagd`（`package/core/Common/hwmonitor/diagd/`） |
 
-> 这 7 个脚本**不进 `dagu.mk`**：用户态产物由 SysHook manifest（`package/core/SysHook/hooks/<profile>/*.toml`）声明挂载，改完后跑 `build-all.sh hooks` 重新编排，再 `build-boot.sh` 重打 payload/bootimg。
+> 这 7 个脚本**不进 `dagu.mk`**：用户态产物由 OsProfile / SysHook manifest（`package/core/OsProfile/hooks/<profile>/*.toml`）声明挂载，改完后跑 `build-all.sh hooks` 重新编排，再 `build-boot.sh` 重打 payload/bootimg。
 
 ## 2. 构建辅助入口（`_work/tools/build/`，6 个现役；人工跑，或互相调用）
 
 | 文件 | 作用 | 备注 |
 |---|---|---|
-| `build-all.sh` | 一键全量/单步编译：`kernel` / `package` / `firmware` / `payload` / `bootimg` / `verify`，内置 CA 根与 verified-root 归档路径，末尾跑 verify。**新增 `hooks` 子步骤**：只跑 `compose-hooks.py`，产出 `build/hooks/{<profile>-addon.bin,hooks-trust.json,hooks-build.env}`；默认全量链**不含**该步（只改内核/固件时不必重编 hooks），改了 `package/core/SysHook/` 才显式 `build-all.sh hooks payload bootimg`。`userdata` 子命令**已下线**：只打印 `build-single-apfs-image.py` 的完整命令并非 0 退出，绝不静默退回旧三容器路径 | 首推入口；`plan` 打印「改了什么 → 该跑什么」 |
+| `build-all.sh` | 一键全量/单步编译：`kernel` / `package` / `firmware` / `payload` / `bootimg` / `verify`，内置 CA 根与 verified-root 归档路径（`board.toml` 动态读取 `name`/`os_profile`），末尾跑 verify。**新增 `hooks` 子步骤**：只跑 `compose-hooks.py`，产出 `build/hooks/{<profile>-addon.bin,hooks-trust.json,hooks-build.env}`；默认全量链**不含**该步（只改内核/固件时不必重编 hooks），改了 `package/core/OsProfile/hooks/` 才显式 `build-all.sh hooks payload bootimg`。`userdata` 子命令**已下线**：只打印 `build-single-apfs-image.py` 的完整命令并非 0 退出，绝不静默退回旧三容器路径 | 首推入口；`plan` 打印「改了什么 → 该跑什么」 |
 | `build-boot.sh` | 内核→可刷 `boot.img` 的可复现路径：注入 `--owner-trust-cache`（默认 device `.cache/firmware/ipsw-21H461-trust.bundle`）、Data seed、`[ui] scale=4`，最后跑 verify。**自动加载 `build/hooks/hooks-build.env`**（优先级：显式 `HOOKS_ENV`/`HOOKS_TRUST_MANIFEST`/`GPU_ADDON` > 自动加载 > `NO_HOOKS=1` 裸 payload）；脚本自身**从不**编排 hooks | AMFI/菜单的必需环节 |
 | `defconfig-dagu.sh` | 唯一受支持的 `.config` 刷新入口：跑 `unixnu defconfig` 并记录输入 sha256 | 改 defconfig 后必须跑 |
 | `config-freshness.py` | 守卫：`.config` 的输入（defconfig/fragments/profile）变了就拒绝编译 | 被 `defconfig-dagu.sh`/`build-all.sh` 使用 |

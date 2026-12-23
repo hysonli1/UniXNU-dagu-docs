@@ -22,15 +22,37 @@ UX_ROOT="$PROJECT_ROOT/UniXNU"               # UniXNU/（官方，不动）
 UEFI_ROOT="$PROJECT_ROOT/uefi-dagu"          # uefi-dagu/
 
 # === 环境变量（不写 unixnu.local.toml，不碰 UniXNU/）===
-export UNIXNU_OUT="$DEV_ROOT/out"
+export UNIXNU_OUT="${UNIXNU_OUT:-$DEV_ROOT/out}"
 export UNIXNU_PROBE_CAVE_BASE=0xFFFFFFF0073F92D8
 export PATH="$HOME/llvm-env/bin:$HOME/.local/bin:$HOME/bin:$HOME/Library/Python/3.12/bin:$PATH"
+
+# === 板级标识（board.toml 唯一真源；BOARD_NAME / OS_PROFILE 可覆盖）===
+BOARD_TOML="${BOARD_TOML:-$DEV_ROOT/board.toml}"
+board_field() {
+    python3 - "$BOARD_TOML" "$1" <<'PY'
+import sys
+import tomllib
+
+path, key = sys.argv[1], sys.argv[2]
+try:
+    with open(path, 'rb') as handle:
+        board = tomllib.load(handle).get('board', {})
+except FileNotFoundError:
+    raise SystemExit(f'board.toml not found: {path}')
+value = board.get(key)
+if not value:
+    raise SystemExit(f'{path}: [board].{key} is missing')
+print(value)
+PY
+}
+BOARD_NAME="${BOARD_NAME:-$(board_field name)}"
+OS_PROFILE="${OS_PROFILE:-$(board_field os_profile)}"
 
 # === 构建参数 ===
 CHIP_ID="${CHIP_ID:-ac6ddcb54ddd360b}"
 TARGET="${TARGET:-RELEASE}"
 DTB="$UEFI_ROOT/Resources/DTBs/dagu.dtb"
-OUT="$UNIXNU_OUT/dagu/ipados-17.7.11-21H461/dagu"
+OUT="${DEVICE_DIR:-$UNIXNU_OUT/$BOARD_NAME/$OS_PROFILE/$BOARD_NAME}"
 # Inputs the kernel link and the XNU source prep otherwise expect from the shell.
 export XNU_VERIFIED_ROOT_ARCHIVE="${XNU_VERIFIED_ROOT_ARCHIVE:-$OUT/tree/build/verified-root-os-xnu-bundle/libVerifiedRootProbe.a}"
 export SSL_CERT_FILE="${SSL_CERT_FILE:-/etc/ssl/cert.pem}"
@@ -61,7 +83,7 @@ build_kernel() {
     cd "$UX_ROOT"
     python3 ./unixnu build kernel -D ../UniXNU-dagu --config "$DEV_ROOT/unixnu.local.toml"
     echo "== kernel provenance =="
-    local ufs="$OUT/tree/build/dagu/libNativeUfs.a"
+    local ufs="$OUT/tree/build/dagu/libUfsDisk.a"
     local gpu="$OUT/tree/build/dagu/libAdreno650.a"
     for f in "$OUT/kernel/kernel.macho" "$ufs" "$gpu"; do
         if [ -f "$f" ]; then
@@ -96,12 +118,12 @@ build_firmware() {
     echo "== firmware: $UEFI_ROOT/Build/daguPkg/${TARGET}_CLANGPDB/FV/SILICIUM_UEFI.fd =="
 }
 
-# ④ SysHook 编排：把 package/core/SysHook/hooks/<os-profile>/*.toml 一次性编成三个交付件
+# ④ SysHook 编排：把 package/core/OsProfile/hooks/<os-profile>/*.toml 一次性编成三个交付件
 #   build/hooks/<profile>-addon.bin   NGPUADD2 addon（所有单元 + hooks.manifest）
 #   build/hooks/hooks-trust.json      owner trust 清单（cdhash + constraintCategory）
 #   build/hooks/hooks-build.env       GPU_ADDON / HOOKS_TRUST_MANIFEST / OWNER_TRUST_BUNDLE
 # 默认全量链不含本步：build-boot.sh 会自动读上一次留下的 hooks-build.env，所以只改内核/固件时
-# 不必重编 hooks。改了 package/core/SysHook/hooks/ 或 launchd delta 才显式跑
+# 不必重编 hooks。改了 package/core/OsProfile/hooks/ 或 launchd delta 才显式跑
 #   build-all.sh hooks payload bootimg     （= 预设 hooks-boot）
 build_hooks() {
     echo "== ④ hooks（SysHook compose-hooks.py）=="
@@ -218,7 +240,7 @@ usage() {
   verify     只校验已有产物（trust cache / [ui] / 哈希）
 预设:
   boot        payload + bootimg + verify          （改 board.toml ADT/kernel_args/资产）
-  hooks-boot  hooks + payload + bootimg + verify   （改 package/core/SysHook/hooks/、launchd delta）
+  hooks-boot  hooks + payload + bootimg + verify   （改 package/core/OsProfile/hooks/、launchd delta）
   kernel-boot kernel + payload + bootimg + verify  （改内核/驱动/补丁）
   uefi-boot   package + firmware + bootimg + verify（改 uefi-dagu 固件）
   image/all   kernel + package + firmware + payload + bootimg + verify
@@ -240,7 +262,7 @@ plan() {
 -----------------------------------------------+--------------------------------
 package/、patches/xnu/、configs/、scripts/     →  kernel-boot
   （内核/驱动/补丁/defconfig/archive 脚本）
-package/core/SysHook/hooks/、launchd delta      →  hooks-boot
+package/core/OsProfile/hooks/、launchd delta     →  hooks-boot
   （SysHook 单元 → compose-hooks.py 重编 addon + 信任清单）
 board.toml 的 ADT / kernel_args / [payload]     →  boot
 Data seed / trust bundle / [ui]/skip-setup      →  boot

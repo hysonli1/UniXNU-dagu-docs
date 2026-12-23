@@ -47,8 +47,29 @@ ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"   # UniXNU-dagu (script lives in _wor
 UNIXNU="${UNIXNU:-$ROOT/../UniXNU}"
 OUT="${OUT:-$ROOT/out}"
 UEFI="${UNIXNU_UEFI:-$ROOT/../uefi-dagu}"
-BUNDLE="${TRUST_BUNDLE:-$ROOT/.cache/firmware/ipsw-21H461-trust.bundle}"
-DEVICE_DIR="${DEVICE_DIR:-$OUT/dagu/ipados-17.7.11-21H461/dagu}"
+
+# === 板级标识（board.toml 唯一真源；BOARD_NAME / OS_PROFILE 可覆盖）===
+BOARD_TOML="${BOARD_TOML:-$ROOT/board.toml}"
+board_field() {
+    python3 - "$BOARD_TOML" "$1" <<'PY'
+import sys
+import tomllib
+
+path, key = sys.argv[1], sys.argv[2]
+try:
+    with open(path, 'rb') as handle:
+        board = tomllib.load(handle).get('board', {})
+except FileNotFoundError:
+    raise SystemExit(f'board.toml not found: {path}')
+value = board.get(key)
+if not value:
+    raise SystemExit(f'{path}: [board].{key} is missing')
+print(value)
+PY
+}
+BOARD_NAME="${BOARD_NAME:-$(board_field name)}"
+OS_PROFILE="${OS_PROFILE:-$(board_field os_profile)}"
+DEVICE_DIR="${DEVICE_DIR:-$OUT/$BOARD_NAME/$OS_PROFILE/$BOARD_NAME}"
 UNIQUE_CHIP_ID="${UNIQUE_CHIP_ID:-ac6ddcb54ddd360b}"
 UI_SCALE="${UI_SCALE:-4}"
 DTB="$UEFI/Resources/DTBs/dagu.dtb"
@@ -63,6 +84,36 @@ cfg_data_ramdisk() {
     sed -nE 's/^[[:space:]]*data_ramdisk[[:space:]]*=[[:space:]]*"([^"]{1,})".*/\1/p' \
         "$ROOT/unixnu.local.toml" | head -n1
 }
+
+# First uncommented owner_trust_cache from the local config; prints nothing when unset.
+cfg_owner_trust_cache() {
+    [ -f "$ROOT/unixnu.local.toml" ] || return 0
+    python3 - "$ROOT/unixnu.local.toml" <<'PY'
+import sys
+import tomllib
+
+with open(sys.argv[1], 'rb') as handle:
+    build = tomllib.load(handle).get('build', {})
+value = build.get('owner_trust_cache')
+if isinstance(value, str) and value:
+    print(value)
+PY
+}
+
+# TRUST_BUNDLE wins; otherwise unixnu.local.toml's owner_trust_cache (relative to $ROOT),
+# falling back to the IPSW 21H461 trust bundle.
+BUNDLE="${TRUST_BUNDLE:-}"
+if [ -z "$BUNDLE" ]; then
+    BUNDLE="$(cfg_owner_trust_cache)"
+    if [ -n "$BUNDLE" ]; then
+        case "$BUNDLE" in
+            /*) ;;
+            *) BUNDLE="$ROOT/$BUNDLE" ;;
+        esac
+    else
+        BUNDLE="$ROOT/.cache/firmware/ipsw-21H461-trust.bundle"
+    fi
+fi
 
 usage() {
     cat <<'TXT'
