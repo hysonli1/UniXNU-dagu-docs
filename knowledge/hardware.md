@@ -91,7 +91,9 @@
 - **Nanosic NS803 磁吸键盘盖**：挂在 GENI I2C **SE2**（`0x988000`），7-bit 地址 **`0x4c`**；**无固件依赖**（HID 报文直接走 I2C 往返），可复用现有 `GeniI2c` + `DaguHidInput` 上报键盘/触控板 ⇒ **推荐作为 M5 首站**（链路最短、风险最低）。
 - **QCA6390 Bluetooth**：走 GENI UART **SE5**（`0x994000`；FDT IRQ **SPI 606**、GPIO **12–15**、reset GPIO **21**、sw-ctrl GPIO **124**）；固件不在 AP 分区，需从平板 `/vendor/firmware_mnt/image/` 提取 `qca/*`（否则控制器停在 ROM 下载态）。
 - **QCA6390 Wi-Fi**：`cnss-qca6390` + **PCIe0** 链路；依赖 `pil_wlan_fw_region@86700000`（no-map，1 MiB）、`amss.bin`、`m3.bin` 与**板级专属 BDF `bd_l81a.elf`**（`bd_l81a` 即本机 L81A 板型代号，通用 BDF 会因校准/电源表不匹配失败）。⚠️ 本仓 `dts/dagu.dts:44-57` 仍误写 `wcn6855`，**待修正为 QCA6390**（只影响节点描述与后续驱动匹配，不阻塞当前 bring-up）。
-- **AW8697 线性马达**：厂商 `dagu-sm8250.dtsi` 对该节点显式 `status = "disabled"`，本机**无该芯片**（无 I2C 应答 / 无振动反馈）⇒ 从 M5 清单**标为不存在并移除**，不要再为它做 S0 探针。
+- **AW8697 / PM8150B 线性马达（2026-12-23 真机 Android root + `fdt.dts` 实锤不存在）**：`aw8697_haptic@5A` 在 `dagu-sm8250.dtsi:580` 与真机 `fdt.dts:33568` 均显式 `status = "disabled"`，且原 `reset-gpio` GPIO 130 已改作屏幕 +5.5V 供电 `display_panel_enp`；`dagu_user_defconfig:363` 未编 `CONFIG_INPUT_QTI_HAPTICS`；真机 Android `dumpsys vibrator_manager` `mVibratorControllers` 为空、无 vibrator HAL 二进制、I2C 无 `0x5a` 芯片。
+- **BCM4775 / Airoha GNSS（2026-12-23 真机 Android root + `fdt.dts` 实锤不存在）**：`dagu-sm8250.dtsi:837-844` 整段注释 `bcm4775`，原 `gps-ldo` GPIO 46 已改作磁吸键盘 `nanosic@4c` 的 `status_pin`；真机 `fdt.dts` 零 GNSS 节点；真机 Android `pm list features` 无 `android.hardware.location.gps`、无 GNSS HAL、`dumpsys location` 无 `gps` provider（原厂仅走 Wi-Fi 网络定位）。
+- **真机 Android 实测在线的 15 颗 I2C 设备全表（2026-12-23 `adb shell su` `/sys/bus/i2c/devices/`）**：已点亮 9 颗（`0-0055 bq27z561_slave`、`7-0055 bq27z561_master`、`1-0040/0041` & `3-0041/0043 cs35l41`、`5-0011 ktz8866b`、`6-0011 ktz8866a`）+ 未点亮 6 颗（`8-0066 bq2597x-master`、`9-0066 bq2597x-slave`、`8-0018 i2c-pmic`/`smb1390_slave`、`8-0042 fsa4480-i2c`、`10-0028 ps5169` + `i2c-11 sde_dp_aux`、`2-004c nanosic 803`、`4-003b idt p9418`）；67W 充电与 PD 真机现场 dump 已归档于 `refs/dagu/android-charging-dump/live-charging-pd-dump.txt`。
 
 ## 未覆盖章节（原文没有，别在这里找）
 

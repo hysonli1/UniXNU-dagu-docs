@@ -12,7 +12,7 @@
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ 45d84c9`（+ 本轮四层架构收尾提交；`../UniXNU/` 零改动） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ b01b897`（含 `45d84c9` Waves A–C + `b01b897` 四层架构收口；`../UniXNU/` 零改动） |
 | **文档仓本地 HEAD** | `_work @ HEAD`（已同步 Waves A–C 与 `OsProfile`/`Qcom` 四层架构收口） |
 | **最新真机黄金镜像（已实测）** | `gen/img/boot-video-d5500-touch-edge-20261223-0236.img`（`AppleD5500.allow-oold` 4B `OSData` + 四边 `FromEdgeTip` 验收通过，SHA-256 前缀 `c7de0e56`） |
 | **上一真机黄金基线** | `gen/img/boot-audio-halo-acdb-20261221-0018.img`（`169,926,656 B`，SHA-256 `ce9c2989b14d0a5f758fa8cdb267dcc66fa52fdc998f831b166f0077fef02975`） |
@@ -43,28 +43,31 @@
 
 ---
 
-## 2. 尚未点亮的外围器件清单 & 顺延待办（真源：`dagu-sm8250.dtsi`）
+## 2. Wave D 推进顺序 & 尚未点亮的外围器件清单（真源：实机 `fdt.dts` + Android root 核验）
 
-### 2.1 未点亮外围器件（按板载硬件归档）
+### 2.1 Wave D 实存外设与能力清单（按推进优先级排列）
 
-| 类别 | 外围器件 | 板载硬件（`dagu` 设备树） | 状态 | 备注 |
+| 优先级 / 类别 | 专题 / 外围器件 | 板载硬件（实机 `fdt.dts` & Android `i2c` 实证） | 状态 | 备注 |
 |---|---|---|---|---|
-| **配件 / 交互** | **磁吸键盘（Pogo-Pin）** | `nanosic,803`（Nanosic WN8030 MCU） | ⬜ 未开始 | 3-pin 磁吸官方键盘套，可经 HID 上报 |
-| **配件 / 交互** | **主动触控笔 + 侧边无线充笔** | Himax `HX83121A` 笔模式 + `idt,p9418` | ⬜ 未开始 | WEST 霍尔吸附检测（GPIO 136/138）已有，笔事件上报与 `p9418` 无线反向供电未做 |
-| **配件 / 交互** | **线性马达（触感反馈）** | `awinic,aw8697_haptic` | ⬜ 未开始 | I2C Haptics 器件，相对轻量 |
-| **电源 / 接口** | **67W 双电荷泵快充 & USB-PD** | `ti,bq2597x-master/slave` + `xiaomi,usbpd-pm` | ⬜ 未开始 | 当前仅走 PM8150B SMB5 常规充电（~2.5A + SW JEITA），2:1 电荷泵与 PD 协商未做 |
-| **电源 / 接口** | **USB Host (OTG) & DP 外接显示** | DWC3 Host + `mi,ps5169` Type-C 中继 + `sde-dp` | ⬜ 未开始 | 当前 USB 仅 Device 侧（CDC + usbmux）；外接 U 盘/键鼠与 Type-C DP 输出未做 |
+| **Wave D-1 · 系统能力** | **Wi-Fi 定位 + SPU 6 轴 CoreMotion & 指南针** | 复用现有 `en0`（QCA6390）+ SLPI LSM6DSO/AK0991x | 🟡 调研中 | 补齐 `locationd` Wi-Fi 定位与 `CLIoHidInterface` / `0xFF00/0x0A` 契约 |
+| **Wave D-2 · 电源快充** | **67W 双电荷泵快充 & USB-PD** | `bq2597x-master`（SE15 `0x66`）+ `bq2597x-slave`（SE16 `0x66`）+ `pm8150b_pdphy` | 🟡 调研中 | 同步修复充电时状态栏电量百分比不实时更新；已有真机 Android dump 归档 `refs/dagu/android-charging-dump/` |
+| **Wave D-3 · 电源/接口** | **USB Host (OTG) & DP 外接显示** | DWC3 Host + `mi,ps5169`（SE17 `0x28`）+ `sde_dp_aux`（`i2c-11`）+ `fsa4480`（SE15 `0x42`） | ⬜ 未开始 | 当前 USB 仅 Device 侧（CDC + usbmux）；外接 U 盘/键鼠与 Type-C DP 输出 |
+| **配件 / 交互** | **磁吸键盘（Pogo-Pin）** | `nanosic,803`（SE2 `0x4c`，GPIO 83/141/46/127/155） | ⬜ 暂缓（无实物） | 无固件依赖，有实体键盘套即可立项 |
+| **配件 / 交互** | **主动触控笔 + 侧边无线充笔** | Himax `HX83121A` 笔模式 + `idt,p9418`（SE8 `0x3b`） | ⬜ 暂缓（无实物） | WEST 霍尔吸附检测（GPIO 136/138）已有，需实体笔测试 |
 | **重型子系统** | **前后摄像头 & 闪光灯** | Spectra 480 ISP + `cam-sensor`/`actuator`/`flash` | ⬜ 未立项 | 工作量最大，需对接 iPadOS `CMIOExtension` / 相机框架 |
-| **低优先级** | **GNSS 定位芯片** | `bcm4775`（Broadcom GNSS） | ⬜ 未立项 | Wi-Fi 平板场景低优先级 |
-| **低优先级** | **SAR 人体接近电容感应** | `Semtech SX932x ×2`（挂 SLPI） | ⬜ 暂不做 | 仅用于无线电法规射频降功率（比吸收率保护），iPadOS 日常使用无感知 |
+| **低优先级** | **SAR 人体接近电容感应** | `Semtech SX932x ×2`（挂 SLPI） | ⬜ 暂不做 | 仅用于无线电法规射频降功率，iPadOS 日常使用无感知 |
+
+> **已证伪硬件不存在（2026-12-23 实机 Android root + `fdt.dts` 实锤，已移除）**：
+> - **线性马达（`aw8697` / `pm8150b_haptics`）**：`aw8697@5A` 显式 `disabled` 且原 GPIO 130 已作屏幕 ENP；`CONFIG_INPUT_QTI_HAPTICS` 未开；Android `mVibratorControllers` 为空、无 vibrator HAL 二进制。
+> - **GNSS 定位芯片（`bcm4775` / `airoha`）**：`dagu-sm8250.dtsi` 整段注释且原 GPIO 46 已作键盘 `status_pin`；真机 `fdt.dts` 零节点；Android 无 `android.hardware.location.gps`、无 GNSS HAL、无 `gps` provider（原厂仅走 Wi-Fi 网络定位）。
 
 ### 2.2 已有模块的已知尾项与顺延观察（不阻塞）
 
-1. **远端推送**：待用户确认后将 Wave 1 本地提交 `UniXNU-dagu`（ahead 4）与 `_work`（ahead 1）推送至 `origin/main`。
-2. **电源/休眠（M0 遗留）**：长按物理电源键无响应、设置页滑动关机卡灰屏、整机深睡（Suspend-to-RAM）。
-3. **GPU & 屏幕 120 Hz Wave 2（推进中）**：Wave 1 已达 `106.9 avg / 114.4 peak FPS`（80.8% ≤9 ms）；Wave 2 聚焦 EPSS 负载动态 DVFS + 原厂温控阶梯（规避静态 `mode 2` 80 °C 过热降频）、真 Per-Surface Fence、横屏旋转减拷贝/UBWC 恢复，以及剖析剩余 19% 掉帧。
-4. **Sensors/亮度微调**：CoreBrightness 自动亮度下限 `_L_minimum=1.0` 曲线解锁；后置光感 `BU27030` 如需参与自动亮度可再按 `0xFF00/0x08` 接入 `CBRearALSModule`；实测原厂 `sm8250_lsm6dso_0.json` 设 `min_odr=20` 导致 Accel/Gyro 硬件最低跑 26 Hz（SLPI 0 丢包，仅 `glink iref ~4.4/s`），后续若要进一步省电可用 SEE `batch_period` 或适当放宽磁力计死区。
-5. **其余观察项**：Display 槽 242 `installDefaultSurface` 真实现、蓝牙 A2DP 音箱实播验证、软键盘 `.?123` 宽度与数字键、WebCodecs `latencyMode:'realtime'`（`ftvc`）与长时 VideoDecoder Jetsam 观察。
+1. **远端推送**：所有本地提交均需经用户显式同意后推送至 `origin/main`（`UniXNU-dagu` 与 `_work` 独立仓库）。
+2. **电源/休眠（深睡遗留）**：自动息屏、电源键亮熄屏与原生 `AppleARMBacklight` 已闭环；长按物理电源键、设置页滑动关机与整机深睡（S2R）待后续评估。
+3. **显示与输入细节**：软键盘 `.?123` 宽度与自签 IPA 黑边适配；横屏 DPU 旋转/UBWC 减拷贝观察。
+4. **Sensors/亮度微调**：后置光感 `BU27030` 如需参与自动亮度可按 `0xFF00/0x08` 接入 `CBRearALSModule`；`sm8250_lsm6dso_0.json` `min_odr=20`（26 Hz）省电批处理观察。
+5. **视频与多媒体观察项**：WebCodecs `latencyMode:'realtime'`（`ftvc`）与超长循环回放 `videocodecd` 内存增长观察。
 
 ---
 
