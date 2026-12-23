@@ -8,13 +8,13 @@
 
 ## 0. 当前现状与最新黄金基线
 
-**当前状态（2026-12-23 ✅ Waves A–C 系统原生接口对齐 & 四层架构收口完毕）**：在 Wave 2/3 120 Hz 帧率优化、动态 TrustCache 与音频 Phase F（4×CS35L41 Halo DSP + ACDB）全通的基础上，已完成 Waves A–C 原生接口闭环（`AppleARMBacklight` 原生背光与自动息亮屏、GPU `busy%` 7 档无锯齿 DCVS、`AppleD5500.allow-oold` 4B LE `OSData`、触控四边 `FromEdgeTip` 兼容方向锁定）并经 `boot-video-d5500-touch-edge-20261223-0236.img` 实机验收；同步完成四层单向依赖架构收尾（`Display` DPU 直扫接线 `soc/Qcom/dpu/QcomDpuScanout`、`DaguHidStage.h` 下沉 `core/OsProfile/`、`dagu-gop-display.py` 内核锚点与 `_work/tools/build/` 动态读取 `OsProfile`/`board.toml`）。
+**当前状态（2026-12-23 ✅ Wave D-1 SPU 6 轴 CoreMotion/磁力计 + Wi-Fi 定位实机验通，进入 Wave D-2）**：在 Waves A–C 系统原生接口对齐与四层架构收口（`b01b897`）的基础上，Wave D-1（`bcd7f58`，`boot-waved1-spu-wifiloc-20261223-1257.img`）已在真机一次验通 **SPU 6 轴 CoreMotion / 磁力计**（`DaguDiag` Sensors 出数，SLPI 25/10 Hz 零错）与 **Wi-Fi 定位 / 自动时区**（`en0` 动态信道表 + `IOC 423` + 真实 `SCAN_CACHE_CLEAR`）。当前正收尾 `IOHIDFamily` `ReportInterval=8000` 息屏空闲回落并推进 **Wave D-2 Stage 1**（`DaguPowerSource` 完整属性审计 + QUPv3 wrap2 `0x52010` + `QcomSpmiV5` 外设 IRQ + 双 SC8551A / `0x217` 只读探针）。
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ b01b897`（含 `45d84c9` Waves A–C + `b01b897` 四层架构收口；`../UniXNU/` 零改动） |
-| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 Waves A–C 与 `OsProfile`/`Qcom` 四层架构收口） |
-| **最新真机黄金镜像（已实测）** | `gen/img/boot-video-d5500-touch-edge-20261223-0236.img`（`AppleD5500.allow-oold` 4B `OSData` + 四边 `FromEdgeTip` 验收通过，SHA-256 前缀 `c7de0e56`） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ bcd7f58`（Wave D-1 已验通，含 `b01b897` 四层收口；`../UniXNU/` 零改动） |
+| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 Wave D-1 验通与 Wave D-2 Stage 1 启动） |
+| **最新真机黄金镜像（已实测）** | `gen/img/boot-waved1-spu-wifiloc-20261223-1257.img`（Wave D-1 6 轴 CoreMotion/磁力计 + Wi-Fi 定位/自动时区 + `b01b897` 四层收尾全通，SHA-256 `a518d9be...`） |
 | **上一真机黄金基线** | `gen/img/boot-audio-halo-acdb-20261221-0018.img`（`169,926,656 B`，SHA-256 `ce9c2989b14d0a5f758fa8cdb267dcc66fa52fdc998f831b166f0077fef02975`） |
 | **Payload / TrustCache / Addon** | `dagu-epss=4` + `dagu-gpu-dcvs=1` + `vsync=120` + `armcpu-edge=1` + `dagu-audio=3` / `audio-fw` / `gpu_addon` / `dagu-diagd` + `dagu-osd` + `dagu-tcrestore` / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
 | **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（44/44 suites）；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、强符号 0 重复、0 静态构造器） |
@@ -34,11 +34,11 @@
 | **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 120 Hz Wave 3 | `dagu-gpu-dcvs=1`（305–670 MHz HFI msg 30，165 次切频 0 错）、无阻塞 `BoFree`（−97.9%，嵌套 `FenceWait` 0/25）、3D 图形横屏旋转 + 4 槽强引用影子池；Wave 3 实测竖屏 `Retire` p50 `8.35 ms`（**86.6% ≤9 ms**、`Swap→Retire` p50 `2.17 ms`、GPU 0 帧 >8.33 ms），横屏 `75+ FPS`、`23,748` fences / 0 错 | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
 | **CPU 调频 & 温控** | `package/drivers/Performance/`（`governor/` + `thermal/`；`epss/` 已下沉 `soc/Qcom/epss/`） | ✅ Wave 2 | `dagu-epss=4` 50 ms 动态 DVFS + Prime 核读回同步 + 主板 5 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控闭环 + 1500 ms 触摸保底 | `knowledge/dagu-roadmap.md` §M4 |
 | **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ | 双 BQ27Z561 1S2P；SMB5 `2500mA` + SW JEITA `errs=0`；PM8150 RTC 2026 年正常 | `modules/charging/status.md` |
-| **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ Waves B–C | HX83121A 110 Hz（9B 压力宽高 + 四边 `FromEdgeTip` 兼容方向锁定，共享 `core/OsProfile/DaguHidStage.h`）；PM8150 按键（Power 80 ms 脉宽）；SLPI FastRPC+SEE + ALS 4 s 短突发（`polls=10/s`、`drop=0`） | `modules/sensors/design.md` |
+| **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ Wave D-1 | HX83121A 110 Hz（9B 压力宽高 + 四边 `FromEdgeTip`）；PM8150 按键（80 ms 脉宽）；SLPI FastRPC+SEE（Accel/Gyro 25 Hz、Mag 10 Hz）+ 6 轴 CoreMotion/磁力计（`0xFF00` 双顶层 + `ReportInterval` 动态 10/50 Hz）+ ALS 4 s 短突发 | `modules/sensors/design.md` |
 | **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ Halo DSP + ACDB | ADSP ping `6 ms`；4×CS35L41 Halo DSP `0x400a4 v0.43.1`（OTP 98 项 + `dac=0x32` + 4 颗阻抗校准 `set=2` + 热恢复零重载）；高通 AVCS/Q6ADM ACDB 扬声器（`dev=15/0x10010314`）& 2ch 双麦（`dev=15002/0x10010316`）双端 `fb=0`；WCD938x 模拟麦全双工 + CoreAudio HAL 全通 | `modules/audio/design.md`、`s0-facts.md` |
 | **视频 (Video IRIS2)** | `package/drivers/Video/`（`codec/core/services` 单 `.a`；硬件层下沉 `soc/Qcom/iris/`） | ✅ 解编全通 | `AppleD5500` 硬解（`allow-oold` 4B LE `OSData` + `HEVCSupported=true` + 4K60 零拷贝 + 4 档 OPP）+ `VtParavirt` `,ver=3` 硬编全绿 | `../package/drivers/Video/PLAN.md`、`ARCHITECTURE.md` |
 | **蓝牙 (QCA6390)** | `package/drivers/Bluetooth/` | ✅ | SE6 SPI 607 + Skywalk `ok=1`、`bluetoothd` 0 丢包、真实蓝牙音箱配对连接通过 | `modules/bluetooth/status.md` |
-| **Wi-Fi (QCA6390)** | `package/drivers/Wifi/` | ✅ | `ath11k` + DW MSI + `en0` 已连 5 GHz Wi-Fi（支持 `DoWork.app` `MCInstall` 下发配置） | `modules/wifi/status.md` |
+| **Wi-Fi (QCA6390)** | `package/drivers/Wifi/` | ✅ Wave D-1 | `ath11k` + DW MSI + `en0` 5 GHz 联网 + 动态硬件信道表 / `IOC 423` / 真实 `SCAN_CACHE_CLEAR`；`locationd` Wi-Fi 定位与自动时区已验通 | `modules/wifi/status.md` |
 | **USB / usbmux** | `package/drivers/Usb/`（→ `libUsb.a`） | ✅ | Apple 复合身份（CDC 串口 + 原生 usbmux），`bad=0 tx_dropped=0 timeouts=0`，`pymobiledevice3` 全通 | `modules/usb/status.md` |
 
 ---
@@ -49,8 +49,8 @@
 
 | 优先级 / 类别 | 专题 / 外围器件 | 板载硬件（实机 `fdt.dts` & Android `i2c` 实证） | 状态 | 备注 |
 |---|---|---|---|---|
-| **Wave D-1 · 系统能力** | **Wi-Fi 定位 + SPU 6 轴 CoreMotion & 指南针** | 复用现有 `en0`（QCA6390）+ SLPI LSM6DSO/AK0991x | 🟡 调研中 | 补齐 `locationd` Wi-Fi 定位与 `CLIoHidInterface` / `0xFF00/0x0A` 契约 |
-| **Wave D-2 · 电源快充** | **67W 双电荷泵快充 & USB-PD** | `bq2597x-master`（SE15 `0x66`）+ `bq2597x-slave`（SE16 `0x66`）+ `pm8150b_pdphy` | 🟡 调研中 | 同步修复充电时状态栏电量百分比不实时更新；已有真机 Android dump 归档 `refs/dagu/android-charging-dump/` |
+| **Wave D-1 · 系统能力** | **Wi-Fi 定位 + SPU 6 轴 CoreMotion & 指南针** | 复用现有 `en0`（QCA6390）+ SLPI LSM6DSO/AK0991x | ✅ 已验通 | `bcd7f58` 真机确认 6 轴 CoreMotion/磁力计与 Wi-Fi 定位/自动时区全通；同步收尾 `ReportInterval=8000` 空闲回落 |
+| **Wave D-2 · 电源快充** | **67W 双电荷泵快充 & USB-PD** | 双南芯 `SC8551A`（`bq2597x-master/slave`，wrap2 SE15/16 `0x66`）+ `pm8150b_pdphy`（PPID `0x217`） | 🚧 Stage 1 | Stage 1：`DaguPowerSource` 完整属性审计 + QUPv3 wrap2 `0x52010` + `QcomSpmiV5` 外设 IRQ + 只读硬件探针 |
 | **Wave D-3 · 电源/接口** | **USB Host (OTG) & DP 外接显示** | DWC3 Host + `mi,ps5169`（SE17 `0x28`）+ `sde_dp_aux`（`i2c-11`）+ `fsa4480`（SE15 `0x42`） | ⬜ 未开始 | 当前 USB 仅 Device 侧（CDC + usbmux）；外接 U 盘/键鼠与 Type-C DP 输出 |
 | **配件 / 交互** | **磁吸键盘（Pogo-Pin）** | `nanosic,803`（SE2 `0x4c`，GPIO 83/141/46/127/155） | ⬜ 暂缓（无实物） | 无固件依赖，有实体键盘套即可立项 |
 | **配件 / 交互** | **主动触控笔 + 侧边无线充笔** | Himax `HX83121A` 笔模式 + `idt,p9418`（SE8 `0x3b`） | ⬜ 暂缓（无实物） | WEST 霍尔吸附检测（GPIO 136/138）已有，需实体笔测试 |
