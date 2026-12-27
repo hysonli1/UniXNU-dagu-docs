@@ -16,10 +16,10 @@
 | 设备仓 `scripts/build/`（**6 个现役**，2026-12-27 自 `_work/tools/build/` 迁入） | `build-all.sh`（新增 `hooks` 子步骤）、`build-boot.sh`（自动加载 `build/hooks/hooks-build.env`）、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`verify-boot-artifacts.py`。详见 §2 |
 | `_work/tools/{forensics,monitor,web-diag,dual_sys}/` | 性能取证（`dagu-trace.py`/`dagu-cdc.py`）、串口监控、Web 测试台与双系统工具 |
 
-**2026-12-17 归档/清理**（都能从 git 历史取回；`package/_NO_USE/` 不参与构建）：
+**2026-12-17 归档 / 2026-12-28 D-038（`9823260`）自工作树移除**（均可从 git 历史取回）：
 
-- `scripts/build-owner-systemos-policy.py` → `package/_NO_USE/scripts/`（旧三容器 owner 签名介质，Wave 2 单容器不再需要）。
-- `scripts/dagu/dagu-ufs-native.py` → `package/_NO_USE/scripts/`（旧 `NativeUfs` 三容器归档的构建器，由 `dagu-ufs-disk.py` 取代）。
+- `scripts/build-owner-systemos-policy.py`（原归档后已随 D-038 自工作树移除：旧三容器 owner 签名介质，Wave 2 单容器不再需要）。
+- `scripts/dagu/dagu-ufs-native.py`（原归档后已随 D-038 自工作树移除：旧 `NativeUfs` 三容器归档的构建器，由 `dagu-ufs-disk.py` 取代）。
 - 根目录 `package.sh`（`unixnu release` 的板级壳）已删除；它读的模板 `porting.toml` / `unixnu.local.toml.example` / `local.toml.example` 一并清理（现役只用 `unixnu.local.toml` + `unixnu.lock`）。
 - `_work/tools/build/build-userdata.sh` 与 `make-sparse.py` **随 Wave 2 退役**：单 47 GiB APFS 整盘镜像已不需要「9.4 GB raw 不能直接 flash」的三容器 userdata 路线，raw + Android sparse 编码与自检都由 `scripts/dagu/build-single-apfs-image.py` 自带（见 §1.4）。
 
@@ -30,7 +30,7 @@
 | 文件 | 作用 | 被谁引用 |
 |---|---|---|
 | `build-arm-driver.py` | **同名覆盖**官方脚本：prepend iOS `TargetConditionals.h` 拿 190 槽 ABI | `board.toml [kernel]` / 官方驱动构建 |
-| `check-device.sh` | 一键全仓离线门禁，**4 阶段**：① `scripts/dagu/macho_gate.py --self-test`；② `dagu-cc.py` 自测（含 `apply-patches` 幂等）；③ `check-modules.py`（board 接线 / `dagu.mk` 模块 / `-force_load` 路径 / `../UniXNU/` 零改动）；④ 自动发现并运行 `package/**/run-host-tests.sh`（**跳过 `package/_NO_USE`**，逐个跑完再汇总，不硬编码套件数） | 人工 / 提交前必跑 |
+| `check-device.sh` | 一键全仓离线门禁，**4 阶段**：① `scripts/dagu/macho_gate.py --self-test`；② `dagu-cc.py` 自测（含 `apply-patches` 幂等）；③ `check-modules.py`（board 接线 / `dagu.mk` 模块 / `-force_load` 路径 / `../UniXNU/` 零改动 / 19/19 模块 `ARCHITECTURE.md` 6 节、行数与自洽门禁）；④ 自动发现并运行 `package/**/run-host-tests.sh`（逐个跑完再汇总，不硬编码套件数） | 人工 / 提交前必跑 |
 
 ### 1.2 内核模块统一 Make 构建层与门禁（5 个，新体系核心）
 
@@ -51,7 +51,7 @@
 | `dagu/dagu-wifi.py` | 编译 `package/drivers/Wifi/` 的 Phase A/B（PCIe + 十路 GCC + QMP PHY + iATU + Apps SMMU/MHI），打包 4 份 QCA6390 固件，并用 `libtool -static` 合并外部 `libDaguAth11kWifi.a` | `package/drivers/Wifi/build.mk` |
 | `dagu/dagu-ufs-disk.py` | **Wave 2 现役存储构建器**：产出 `libUfsDisk.a`（`package/drivers/UfsDisk` 的 hal/engine/iokit/compat + 外部 `IOBlockStorageDevice.o`/`BootLog.o`/`NativeRamBlock.o` 三个对象）。不能用通用 `dagu-cc.py` 规则的原因写在 `package/drivers/UfsDisk/ARCHITECTURE.md` §7：要以 `TARGET_OS_OSX=0` 编 190 槽 iOS ABI、改写注册宏、清 `__DATA,__mod_init_func` 类构造器并 globalize。归档路径供 `CONFIG_XNU_NATIVE_UFS_ARCHIVE={tree}/build/dagu/libUfsDisk.a` | `package/drivers/UfsDisk/build.mk` |
 
-> 已归档：`dagu/dagu-ufs-native.py`（旧三容器 `package/NativeUfs` 构建器）→ `package/_NO_USE/scripts/`；它产出的 `libNativeUfs.a` 只在 `dagu.mk` 注释里保留回退说明。
+> 已退役移除：`dagu/dagu-ufs-native.py`（旧三容器 `NativeUfs` 构建器）已随 D-038（`9823260`）自工作树移除，历史可从 git 取回。
 
 ### 1.4 固件与镜像（3 个 + 1 个测试）
 
@@ -128,8 +128,8 @@
 |---|---|
 | `scripts/package.sh` | **2026-12-17 删除**：旧三容器时代的 `unixnu release` 板级壳；现役镜像由 `build-single-apfs-image.py` 直接产出 |
 | 根模板 `porting.toml`、`unixnu.local.toml.example`、`local.toml.example` | **2026-12-17 删除**：只剩 `unixnu.local.toml` + `unixnu.lock` 两个真源，模板已无人引用 |
-| `scripts/build-owner-systemos-policy.py` | **2026-12-17 归档** → `package/_NO_USE/scripts/`：单容器已无 owner 签名镜像集可校验 |
-| `scripts/dagu/dagu-ufs-native.py` | **2026-12-17 归档** → `package/_NO_USE/scripts/`：由 `dagu-ufs-disk.py`（单 47 GiB APFS）取代；回退三容器时把它取回并改 `dagu.mk`/`dagu_defconfig` 两处 |
+| `scripts/build-owner-systemos-policy.py` | **2026-12-17 归档，2026-12-28 D-038（`9823260`）自工作树移除**（历史见 git）：单容器已无 owner 签名镜像集可校验 |
+| `scripts/dagu/dagu-ufs-native.py` | **2026-12-17 归档，2026-12-28 D-038（`9823260`）自工作树移除**（历史见 git）：由 `dagu-ufs-disk.py`（单 47 GiB APFS）取代 |
 | `_work/tools/build/build-userdata.sh` | **2026-12-17 随 Wave 2 退役**：三容器 userdata 不再生成，`build-all.sh userdata` 打印替代命令 |
 | `_work/tools/build/make-sparse.py` | **2026-12-17 随 Wave 2 退役**：sparse 编码已并入 `build-single-apfs-image.py` |
 | `_work/tools/build/dagu_build.py` | 2026-11-30 删除：旧「Windows 通过 SSH 驱动 Mac 构建」的封装；单机后无对象 |

@@ -1,6 +1,6 @@
 # 仓库落点与改动规范
 
-> 更新：**2026-12-23**（同步 `package/{core,soc,drivers,_NO_USE}` 四层重组、`core/OsProfile`、`soc/Qcom` 18 IP、Wave 2 单 47 GiB APFS 与 `DaguBoardInit` 统一早启）。
+> 更新：**2026-12-28**（同步 `package/{core,soc,drivers}` 四层布局、`core/OsProfile`、`soc/Qcom` 18 IP、Wave 2 单 47 GiB APFS、`DaguBoardInit` 统一早启与 D-038 `9823260` 退役清理）。
 > 回答「要改的东西放哪、什么不能改、怎么提交」。权威来源：本文件 + `../AGENTS.md`（精简入口）。
 
 ## 1. 仓库职责
@@ -8,7 +8,7 @@
 | 路径 | 职责 | 能改吗 |
 |---|---|---|
 | `UniXNU/`（官方） | 构建系统 `scripts/unixnu/`、组件目录 `components.toml`、OS profile、通用 UEFI 包、平台补丁 | ❌ **零修改**；需要改就提上游 PR，不在工作区落改动 |
-| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本、`package/{core,soc,drivers,_NO_USE}`、`_work/`（唯一知识入口） | ✅ 主修改区 |
+| `UniXNU-dagu/`（设备） | `board.toml`、defconfig、DTS、板级补丁、设备脚本（含 `scripts/build/`）、`package/{core,soc,drivers}`、`_work/`（唯一知识入口） | ✅ 主修改区 |
 | `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、固件 DTB、SEC 入口交接 | ✅ 可改 |
 | 仓库外 `refs/` | 参考实现（`sm8250-common`、小米内核、其他机型移植） | ❌ 只读 |
 | `out/`、`../../gen/` | 构建产物 / 归档镜像与密钥备份 | 不入库、不手改；`out/.../tree/build/verified-root-host/keys/` 含**不可重建** owner 密钥 |
@@ -27,8 +27,8 @@
 | **Core 板级真源与编排**（`libBoard.a`） | `package/core/Board/`（5 张真源表 `Dagu{Pin,Bus,Smmu,Pas,Power}Map.h` + `DaguBoardInit` L0–L6 含 `dagu_board_init_run_bsd()` + `DaguBoardCmds`） |
 | **Core OS 适配与 Hook**（`libSysHook.a`） | `package/core/OsProfile/`（挂载/白名单/动态 TC + `PacCompat.h`、`OsIdentity.h`、`DaguHidStage.h`、`profiles/<os-profile>/OsAbiOffsets.h` + `hooks/<os-profile>/*.toml`，由 `scripts/dagu/compose-hooks.py` 单趟编排） |
 | **SoC SM8250 单一主权层**（`libQcom.a`） | `package/soc/Qcom/`（`QcomSocConfig.h` + 18 IP：`adc/`、`apr/`、`clk/`、`dpu/`、`epss/`、`geni/`、`ipc/`、`iris/`、`pcie/`、`pinctrl/`、`rpmh/`、`scm/`、`slpi/`、`smmu/`、`spmi/`、`tsens/`、`ufs/`、`usb/`） |
-| **Drivers 存储（UFS / 单 APFS）** | `package/drivers/UfsDisk/`（`build.mk` + `dagu-cc.py prepare-ufs-abi` → `libUfsDisk.a`；架构见 `package/drivers/UfsDisk/ARCHITECTURE.md`；旧三容器 `NativeUfs` 归档于 `package/_NO_USE/`） |
-| **Drivers GPU（Adreno 650）** | `package/drivers/Adreno650/`（5 块分层目录 + `build.mk` → 单 `libAdreno650.a`；权威在 `package/drivers/Adreno650/{ARCHITECTURE,PLAN}.md`，硬件事实/取证在 `_work/modules/gpu/`） |
+| **Drivers 存储（UFS / 单 APFS）** | `package/drivers/UfsDisk/`（`build.mk` + `dagu-cc.py prepare-ufs-abi` → `libUfsDisk.a`；架构见 `package/drivers/UfsDisk/ARCHITECTURE.md`；旧三容器 `NativeUfs` 已随 D-038 `9823260` 退役移除，历史见 git） |
+| **Drivers GPU（Adreno 650）** | `package/drivers/Adreno650/`（5 块分层目录 + `build.mk` → 单 `libAdreno650.a`；权威在 `package/drivers/Adreno650/ARCHITECTURE.md`，硬件事实/取证在 `_work/modules/gpu/`） |
 | **Drivers 其余外设与媒体（严格 1 模块 = 1 `.a`）** | `package/drivers/{Audio(kernel/+userland/),Backlight,Bluetooth,Buttons,Display,KeyStore,Performance(governor/thermal),Power(platform/battery/charging/rtc),Sensors(hub/sink/simulated),Touch,Usb(libUsb.a),Video(codec/core/services),Wifi}/` |
 | 板级 UEFI 驱动/日志 | `../uefi-dagu/Platforms/Xiaomi/daguPkg/Driver/DaguLogDxe/`、`package/core/Common/bootlog/BootLog.cpp` |
 | 封装 / 取证 / 双系统 / 监控 / Web 诊断 | `_work/tools/{build,forensics,dual_sys,monitor,web-diag}/` |

@@ -1,6 +1,6 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-> 更新：**2026-12-27**
+> 更新：**2026-12-28**
 > 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（`dagu`，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 > 本文件只放**全局现状、子系统状态表、里程碑索引与路由指针**，长正文与细节归各自权威文档。
 
@@ -12,14 +12,15 @@
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ 29dfd0e`（含 `02df537` Wave D-2 Stage 3b 代码收口与 `29dfd0e` 公开 `README.md` 同步；含 `4cae101`..`936653c` 横屏单趟直画/SDE Rotator R3/GPU 前端瘦身与 `bd94919` SMP/SPMI 加固；`../UniXNU/` 零改动，全部未 push） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ 9c9fbb0`（D-038 全阶段收口：`9823260` 公开主仓自洽化 + `521073d` 启动参数小写 `0x` 位掩码与日志解耦 + `9c9fbb0` 19 模块 `ARCHITECTURE.md` 标准化与门禁；`../UniXNU/` 零改动，全部未 push） |
 | **文档仓本地 HEAD** | `_work @ HEAD`（已同步 `29dfd0e` / `02df537` 黄金基线：Wave D-2 Stage 3b 收口、路线图/资产/README 同步，未 push） |
 | **最新真机黄金镜像（已实测）** | `gen/img/boot-waved2-stage3b-pdarch-20261227-2118.img`（`02df537` Wave D-2 Stage 3b 最终收口：双泵直充 + USB-PD 策略/AMS 架构重构 + 实时管脚 VBAT 自愈，`169,926,656 B` / 162.1 MiB，SHA-256 `f62482d8…`） |
+| **最新离线编译待测镜像（D-038 收口）** | `gen/img/boot-d038-refactor-20261228-0419.img`（`UniXNU-dagu @ 9c9fbb0`，含 `9823260` + `521073d` + `9c9fbb0`，`169,926,656 B` / 162.1 MiB，SHA-256 `cbf35996…`，`build-all.sh kernel-boot` + `verify-boot-artifacts` + `check-device.sh` 44/44 PASS，待真机复测） |
 | **上一真机黄金基线** | `gen/img/boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`a111466` Wave D-2 Stage 2b：开机默认 USB-PD + 9V/PPS 升压 + 5 s keep-alive，SHA-256 `305a8c50…`） |
 | **再上一基线（Safari）** | `gen/img/boot-webkit-gpu-mig-clean-20261224-1833.img`（`57716d9` Safari `WebKit.GPU` 持久 A650 VM + 6 项定向沙盒拒绝归零 + `AppleD5500` 574 帧零拷贝，SHA-256 `90fc33ff…`） |
 | **Wave D-1 基线** | `gen/img/boot-waved1-spu-wifiloc-20261223-1257.img`（Wave D-1 6 轴 CoreMotion/磁力计 + Wi-Fi 定位/自动时区，SHA-256 `a518d9be…`） |
-| **Payload / TrustCache / Addon** | `dagu-epss=4` + `dagu-gpu-dcvs=1` + `vsync=120` + `armcpu-edge=1` + `dagu-audio=3` / `audio-fw` / `gpu_addon` / `dagu-diagd` + `dagu-osd` + `dagu-tcrestore` / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
-| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（44/44 suites；charging **8,672** + battery **253** + diagd **542** checks）；`DaguDiag` `CoreTests` **494/494 PASS**；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、强符号 0 重复、0 静态构造器） |
+| **Payload / TrustCache / Addon** | 37 条显式 `board.toml` 参数口径（`dagu-cpu=4` / `dagu-gpu=0xfff` / `dagu-display=0x4` / `dagu-video=0x3d` / `dagu-audio=0x3f3` / `dagu-power=0x7f` / `dagu-sensor=0x67f` / `dagu-usb=0x3` / `dagu-bt=0x5` / `dagu-wifi=0x3` / `vsync=120` / `armcpu-edge=1`） / `audio-fw` / `gpu_addon` / `dagu-diagd` + `dagu-osd` + `dagu-tcrestore` / `data_ramdisk_sha256=null` |
+| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（44/44 suites；`macho_gate` 42/42；`check-modules.py --check-unixnu-clean` **PASS**：19/19 `build.mk`、19/19 模块 `ARCHITECTURE.md` 6 节/行数/自洽门禁、强符号 0 重复、0 静态构造器）；`DaguDiag` `CoreTests` **494/494 PASS** |
 
 ---
 
@@ -27,19 +28,19 @@
 
 | 层级 / 模块 | 代码路径（19 模块 = 19 `.a`） | 状态 | 关键实测 | 权威文档 |
 |---|---|---|---|---|
-| **Core 公共底座 / 观测** | `package/core/Common/`（`debug`/`hwmonitor`/`mmio`/`fs`/`init`/`bootlog`/`types.h`） | ✅ | `HWMonitor` v3 85+ 节点在线、`STATS v=3`；`dagu-diagd` 新增 `/api/app/{install,uninstall,list}` + `dagu-tcrestore` 开机恢复；宿主机 `dagu-install.py` + `DaguDiag` App 实机全通 | `knowledge/soc-architecture-refactor.md`、`../package/core/Common/README.md` |
+| **Core 公共底座 / 观测** | `package/core/Common/`（`debug`/`hwmonitor`/`mmio`/`fs`/`init`/`bootlog`/`types.h`） | ✅ | `HWMonitor` v3 85+ 节点在线、`STATS v=3`；`dagu-diagd` 新增 `/api/app/{install,uninstall,list}` + `dagu-tcrestore` 开机恢复；宿主机 `dagu-install.py` + `DaguDiag` App 实机全通 | `knowledge/soc-architecture-refactor.md`、`../package/core/Common/ARCHITECTURE.md` |
 | **Core 板级真源与编排** | `package/core/Board/`（5 张真源表 + `DaguBoardInit` L0–L6 + `DaguBoardCmds`） | ✅ | `dagu_board_init_run_bsd()` 统一收口 L0–L3 早启（含 L2 动态 TrustCache），XNU 早启补丁 3→1 | `knowledge/soc-architecture-refactor.md` |
 | **Core OS 适配与 Hook** | `package/core/OsProfile/`（产 `libSysHook.a`）+ `scripts/dagu/compose-hooks.py` | ✅ 动态 TC | `mode=manifest` + 零 XNU 补丁动态 TrustCache + `PacCompat.h` / `OsIdentity.h` / `DaguHidStage.h` / `profiles/<os>/OsAbiOffsets.h` | `knowledge/syshook-architecture.md` |
 | **SoC SM8250 单主权** | `package/soc/Qcom/`（`QcomSocConfig.h` + 18 IP：`adc/apr/clk/dpu/epss/geni/ipc/iris/pcie/pinctrl/rpmh/scm/slpi/smmu/spmi/tsens/ufs/usb`） | ✅ | 18 个片内控制器单一硬件主权；`apps_smmu` `gfsr=0x0`、`kept_fw=1`；SPMI 共享锁 `perr=0` | `knowledge/soc-architecture-refactor.md` |
-| **存储 (UFS / 单 APFS)** | `package/drivers/UfsDisk/`（→ `libUfsDisk.a`） | ✅ Wave 2 | 单 47 GiB 动态 APFS 整盘容器（OS+Data 共享空间，无 Data seed）+ 33 预装系统应用叠挂自愈（旧 `NativeUfs` 归档 `package/_NO_USE/`） | `../package/drivers/UfsDisk/ARCHITECTURE.md`、`modules/storage/single-apfs-design.md` |
+| **存储 (UFS / 单 APFS)** | `package/drivers/UfsDisk/`（→ `libUfsDisk.a`） | ✅ Wave 2 | 单 47 GiB 动态 APFS 整盘容器（OS+Data 共享空间，无 Data seed）+ 33 预装系统应用叠挂自愈（旧三容器 `NativeUfs` 已随 D-038 退役移除，历史见 git） | `../package/drivers/UfsDisk/ARCHITECTURE.md`、`modules/storage/single-apfs-design.md` |
 | **显示 & 背光** | `package/drivers/Display/`、`package/drivers/Backlight/` | ✅ | DPU 零拷贝直扫接线 `QcomDpuScanout`（`60/120 Hz`）+ `GainMapVersion`/`dot-pitch`/`canvas-width|height`；原生 `AppleARMBacklight` 双 KTZ8866（17 营销/10 校准表 `2/140/600 nits` + 自动息亮屏） | `modules/display/status.md` |
-| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 横屏直画 100–115 FPS | `dagu-gpu-dcvs=1`（305–670 MHz）、无阻塞 `BoFree`（−97.9%）；方向 A `QuartzCore` `text_fixups` 横屏单趟直画 `1600×2560, rot=0` 实测 **100–115 FPS** 与竖屏持平、`disp.rotstatus jobs=0`；保留 SDE Rotator R3（方案 I）并退役用户态旋转补丁 + 前端瘦身（`4cae101`..`936653c`） | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
+| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 横屏直画 100–115 FPS | `dagu-gpu-dcvs=1`（305–670 MHz）、无阻塞 `BoFree`（−97.9%）；方向 A `QuartzCore` `text_fixups` 横屏单趟直画 `1600×2560, rot=0` 实测 **100–115 FPS** 与竖屏持平、`disp.rotstatus jobs=0`；保留 SDE Rotator R3（方案 I）并退役用户态旋转补丁 + 前端瘦身（`4cae101`..`936653c`） | `../package/drivers/Adreno650/ARCHITECTURE.md` |
 | **Safari / `WebKit.GPU` 渲染** | `../patches/xnu/fixes/dagu-native-sandbox-mig-map.patch`（+ `patches/xnu/series`） | ✅ 2026-12-24 | `NativeSandboxGrantProcess` 扩到 `WebKit.GPU` MIG/trap/syscall 过滤（`57716d9`）：6 项定向沙盒拒绝归零、保持持久 A650 VM（`id=27 asid=68`），`WebKit.GPU` CPU 140.2 s → 7.3 s（19×），GPU `iss=ret=5838` 0 err/hang，`AppleD5500` 574 帧 100% 零拷贝 | `../patches/README.md`、`modules/gpu/` |
 | **CPU 调频 & 温控** | `package/drivers/Performance/`（`governor/` + `thermal/`；`epss/` 已下沉 `soc/Qcom/epss/`） | ✅ Wave 2 | `dagu-epss=4` 50 ms 动态 DVFS + Prime 核读回同步 + 主板 5 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控闭环 + 1500 ms 触摸保底 | `knowledge/dagu-roadmap.md` §M4 |
 | **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ Wave D-2 收口 | 双 BQ27Z561 1S2P（SBS 充正放负 + 可中断 200 ms 快醒）；SMB5 `2500mA` + SW JEITA；PM8150 RTC 2026 年正常；Stage 1–3b 全线验通（`17a867b`/`9cd5dbc`/`02df537`）：默认双 SC8551A 2:1 直充 50/50 均流（热机头端 **59.0 W** / 平板端 **53.0 W**，25°C 冷机 ~44 W）、USB-PD 统一策略权威与 AMS 串行化（410/0 TX、3× C-to-C 零 `HARD_RESET`/零 `cp-no-switch`）、A-to-C 18 W / Mac 15 W 正常及 `power.cp.*` / OSD / `DaguDiag` / `web-diag` 展示闭环 | `modules/charging/status.md` |
 | **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ Wave D-1 | HX83121A 110 Hz（9B 压力宽高 + 四边 `FromEdgeTip`）；PM8150 按键（80 ms 脉宽）；SLPI FastRPC+SEE（Accel/Gyro 25 Hz、Mag 10 Hz）+ 6 轴 CoreMotion/磁力计（`0xFF00` 双顶层 + `ReportInterval` 动态 10/50 Hz）+ ALS 4 s 短突发 | `modules/sensors/design.md` |
 | **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ Halo DSP + ACDB | ADSP ping `6 ms`；4×CS35L41 Halo DSP `0x400a4 v0.43.1`（OTP 98 项 + `dac=0x32` + 4 颗阻抗校准 `set=2` + 热恢复零重载）；高通 AVCS/Q6ADM ACDB 扬声器（`dev=15/0x10010314`）& 2ch 双麦（`dev=15002/0x10010316`）双端 `fb=0`；WCD938x 模拟麦全双工 + CoreAudio HAL 全通 | `modules/audio/design.md`、`s0-facts.md` |
-| **视频 (Video IRIS2)** | `package/drivers/Video/`（`codec/core/services` 单 `.a`；硬件层下沉 `soc/Qcom/iris/`） | ✅ 解编全通 | `AppleD5500` 硬解（`allow-oold` 4B LE `OSData` + `HEVCSupported=true` + 4K60 零拷贝 + 4 档 OPP）+ `VtParavirt` `,ver=3` 硬编全绿 | `../package/drivers/Video/PLAN.md`、`ARCHITECTURE.md` |
+| **视频 (Video IRIS2)** | `package/drivers/Video/`（`codec/core/services` 单 `.a`；硬件层下沉 `soc/Qcom/iris/`） | ✅ 解编全通 | `AppleD5500` 硬解（`allow-oold` 4B LE `OSData` + `HEVCSupported=true` + 4K60 零拷贝 + 4 档 OPP）+ `VtParavirt` `,ver=3` 硬编全绿 | `../package/drivers/Video/ARCHITECTURE.md` |
 | **蓝牙 (QCA6390)** | `package/drivers/Bluetooth/` | ✅ | SE6 SPI 607 + Skywalk `ok=1`、`bluetoothd` 0 丢包、真实蓝牙音箱配对连接通过 | `modules/bluetooth/status.md` |
 | **Wi-Fi (QCA6390)** | `package/drivers/Wifi/` | ✅ Wave D-1 | `ath11k` + DW MSI + `en0` 5 GHz 联网 + 动态硬件信道表 / `IOC 423` / 真实 `SCAN_CACHE_CLEAR`；`locationd` Wi-Fi 定位与自动时区已验通 | `modules/wifi/status.md` |
 | **USB / usbmux** | `package/drivers/Usb/`（→ `libUsb.a`） | ✅ | Apple 复合身份（CDC 串口 + 原生 usbmux），`bad=0 tx_dropped=0 timeouts=0`，`pymobiledevice3` 全通 | `modules/usb/status.md` |
@@ -78,6 +79,7 @@
 
 | 日期 | 里程碑 | 关键提交 / 黄金镜像（`gen/img/`） | 核心成果 |
 |---|---|---|---|
+| **2026-12-28** | **D-038 全阶段收口：公开主仓自洽化 + 启动参数小写 `0x` 位掩码 + 19 模块 `ARCHITECTURE.md` 标准化** | `UniXNU-dagu@9823260`..`9c9fbb0` / `_work@4cf12d5`..`HEAD`<br>`boot-d038-refactor-20261228-0419.img`（`cbf35996…`，离线验通待真机复测） | 6 个正式构建脚本迁入 `scripts/build/`（`_work/tools/build/` 留 3 个转发壳），清理 `package/_NO_USE/` 与冗余 tmp/资产；16 条自研启动参数收口为显式小写 `0x` 位掩码并解耦 `DebugUtil` 日志标签（`521073d`）；19 模块统一为唯一 6 节 `ARCHITECTURE.md`、删除 4 份退役根文档并接入 `check-modules.py` 门禁（`9c9fbb0`）；`build-all.sh kernel-boot` + `verify-boot-artifacts` + `check-device.sh` 44/44 全绿 |
 | **2026-12-27** | **Wave D-2 Stage 3a/3b：双 SC8551A 2:1 直充 + USB-PD 策略/AMS 架构收口** | `UniXNU-dagu@17a867b` / `9cd5dbc` / `02df537`<br>`boot-waved2-stage3b-pdarch-20261227-2118.img`（`f62482d8…`，✅ 已实测） | 开机默认双 SC8551A 2:1 直充（200 ms 节拍、`rampingUp` 禁卸副泵、`BUS_OCP 0xAF`、`4200/4450 mV` 压阶 `100 mV` 下行迟滞、空闲零 I2C）；USB-PD Core FSM 统一 CP-PPS 策略权威（降额 `Source_Capabilities` 保持 PPS）+ 非 PPS 默认 Fixed 9V/2A（保留纯 5V 15W）+ AMS 串行屏障与 1 s 超时恢复；`dagu_dc_cp_vbat_mv()` 实时管脚电压 + `VBUS_ERRORHI/LO` 守卫 + `ENABLE_CP→PRE_TUNE` 自愈 + `DaguBatteryHub` 零延迟唤醒；`power.cp.*` / OSD / `DaguDiag` / `web-diag` 闭环。热机 14% SOC 实测头端 **59.0 W** / 平板端 **53.0 W**（ΔI 11 mA）；`pdarch` 410/0 TX、3× C-to-C 一次拉起零 `HARD_RESET`/零 `cp-no-switch`、25°C 冷机 ~44 W 与 A-to-C 18 W / Mac 15 W 交叉全通；`check-device.sh` 44/44（charging 8,672 + battery 253 + diagd 542 checks）+ `CoreTests` 494/494 PASS |
 | **2026-12-26–27** | **横屏单趟直画 100–115 FPS + SDE Rotator R3 方案 I + GPU 前端瘦身 + SMP/SPMI 加固** | `UniXNU-dagu@bd94919`、`4cae101`..`936653c`（本地提交，未 push） | SMP 启动变量 PoC 刷缓存与 SPMI 共享等待 `IODelay` 加固；SM8250 SDE Rotator R3（`mdss_rotator@aea8800` 460 MHz + UBWC 4.0）完整保留驱动与 `DRO0/1/2` 桥接；方向 A `QuartzCore` `text_fixups` 横屏单趟直画 `1600×2560, rot=0` 实测 **100–115 FPS** 与竖屏持平、`disp.rotstatus jobs=0`；退役用户态 Metal 旋转补丁并瘦身 iOS 17 前端补丁与台账 |
 | **2026-12-24（晚）** | **Wave D-2 Stage 2b：USB-PD 9V/PPS 升压 + 5 s keep-alive + PowerSource 上报** | `UniXNU-dagu@a111466`<br>`boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`305a8c50…`，✅ 已实测） | 开机默认 `dagu-pd=1`（`SAFE_5V`；`dagu-pd=0` 禁用、`dagu-pd-9v=1` 选 9 V）；SMB5 `USBIN_ADAPTER_ALLOW_OVR (0x1344)` 白名单 `{0x01,0x02,0x08}` 与 `CONTINUOUS -> REQUEST -> PS_RDY -> FORCE_9V/FORCE_5V` 精确时序；9 V 只夹输入 `ICL <= 2000 mA`、保留电池 `FCC = 3000 mA`；`DaguBatteryHub -> DaguPowerSource` 发布 `kIOPSFamilyCodeUSBCPD (0xE000400A)` + 真实电压/电流/瓦数。小米 90W C-to-C：6 PDO（含 `PDO#5 PPS 3600-11000mV 6100mA 67.10W`），Fixed 9V/2A 18 W（`allow 0x08 -> 0x02`，`pd-hv icl=2000mA fcc=3000mA`），PPS 8.5V/2A 17 W 持续 22.6 s、`ppsKA=4/0`；总 72/72 SPMI IRQ（0 spurious）、`tx=13/0`、`rx=26`、0 错误；host 7,201 checks PASS（charging 5,771 + battery 253 + spmi 1,177），`check-modules --check-unixnu-clean` PASS |
@@ -110,17 +112,17 @@
 | **整仓四层 SoC 架构规范与单主权边界** | `knowledge/soc-architecture-refactor.md` |
 | **SysHook 架构契约（内核挂载 + 声明式构建编排）** | `knowledge/syshook-architecture.md` |
 | **驱动移植通用流程、类型/日志硬门禁（D-019）** | `knowledge/bringup-playbook.md`、`decisions.md` |
-| **公共底座 / 日志框架 / `HWMonitor` v3** | `../package/core/Common/README.md`、`../package/core/Common/hwmonitor/HWMonitor.h` |
+| **公共底座 / 日志框架 / `HWMonitor` v3** | `../package/core/Common/ARCHITECTURE.md`、`../package/core/Common/hwmonitor/HWMonitor.h` |
 | **存储（Wave 2 单 47 GiB APFS / `UfsDisk`）** | `../package/drivers/UfsDisk/ARCHITECTURE.md`、`modules/storage/single-apfs-design.md` |
 | **板内/Web 硬件测试台 & 实时监控工具** | `tools/web-diag/README.md`、`tools/monitor/dagu-monitor.py`、`tools/forensics/dagu-{trace,cdc}.py` |
 | **构建链封装、脚本目录与补丁目录** | `tools/README.md`、`knowledge/scripts-catalog.md`、`../patches/README.md` |
 | **仓库落点、禁止项、提交规范、构建机制** | `knowledge/repo-placement.md`、`knowledge/project-mechanics.md`、`knowledge/unixnu-official-flow.md` |
 | **硬件事实（地址/拓扑）与资产/启动状态** | `knowledge/hardware.md`、`assets.md`、`modules/bringup/status.md` |
 | **显示子系统状态（零拷贝直扫 / 横屏专题）** | `modules/display/status.md`、`modules/display/notes.md` |
-| **GPU（Adreno 650）计划、架构与硬件取证** | `../package/drivers/Adreno650/PLAN.md`、`../package/drivers/Adreno650/ARCHITECTURE.md`、`modules/gpu/` |
-| **视频（IRIS2 / `AppleD5500` / `VtParavirt`）计划、架构与规格** | `../package/drivers/Video/PLAN.md`、`../package/drivers/Video/ARCHITECTURE.md`、`modules/video/` |
+| **GPU（Adreno 650）计划、架构与硬件取证** | `../package/drivers/Adreno650/ARCHITECTURE.md`、`modules/gpu/` |
+| **视频（IRIS2 / `AppleD5500` / `VtParavirt`）计划、架构与规格** | `../package/drivers/Video/ARCHITECTURE.md`、`modules/video/` |
 | **音频 / 传感器 / 充电 / USB / 蓝牙 / Wi-Fi 状态与设计** | `modules/audio/{design,s0-facts}.md`、`modules/sensors/design.md`、`modules/charging/status.md`、`modules/usb/status.md`、`modules/bluetooth/status.md`、`modules/wifi/status.md` |
-| **重大方向决策历史（D-001..D-037）** | `decisions.md` |
+| **重大方向决策历史（D-001..D-038）** | `decisions.md` |
 
 ---
 
@@ -143,14 +145,14 @@
 | `modules/storage/single-apfs-design.md` | living | 单 47 GiB APFS 容器与预装应用叠挂规范 |
 | `modules/bringup/status.md`、`notes.md` | living / 追加 | 真机启动状态与备忘 |
 | `modules/display/status.md`、`notes.md` | living / 追加 | 显示子系统状态、零拷贝直扫与横屏专题 |
-| `modules/gpu/hardware/*`、`evidence/*`、`known-facts.md`、`gpu-audit-master.md`、`irq-design.md` | living / 追加 | GPU 硬件事实、取证与审计底账（进度/架构权威在 `../package/drivers/Adreno650/{PLAN,ARCHITECTURE}.md`） |
+| `modules/gpu/hardware/*`、`evidence/*`、`known-facts.md`、`gpu-audit-master.md`、`irq-design.md` | living / 追加 | GPU 硬件事实、取证与审计底账（架构权威在 `../package/drivers/Adreno650/ARCHITECTURE.md`） |
 | `modules/sensors/design.md`、`hardware/p0-facts.md` | living | 传感器 Hub 设计与 P0 硬件/ABI 事实 |
 | `modules/audio/design.md`、`s0-facts.md` | living | 音频拓扑、S0 实证与分阶段路线 |
 | `modules/usb/status.md` | living | USB 复合描述符、usbmux 因果链、`usb.*` 命令与验收 |
 | `modules/charging/status.md` | living | SMB5 提流策略、SW JEITA、Wave D-2 快充/USB-PD 与 `chg.*` 验收 |
 | `modules/bluetooth/status.md`、`phase-{b,c}-design.md`、`phase-c2-plan.md` | living | QCA6390 蓝牙全栈设计与实机验收 |
 | `modules/wifi/status.md`、`phase-{b,c}-design.md`、`settings-interface-audit.md` | living | QCA6390 Wi-Fi（PCIe/SMMU/MHI/ath11k/en0）设计与验收 |
-| `modules/video/design.md`、`m2-apple-d5500-spec.md`、`m2-iosurface-bind-table.md`、`m4-iosurface-nv12-spec.md`、`m5-iris2-encode-spec.md`、`m51-vtparavirt-ver3-spec.md` | living / 定稿 | IRIS2 / `AppleD5500` / `IOSurface` / `VtParavirt` `,ver=3` 硬件与协议权威规格（进度/架构权威在 `../package/drivers/Video/{PLAN,ARCHITECTURE}.md`） |
+| `modules/video/design.md`、`m2-apple-d5500-spec.md`、`m2-iosurface-bind-table.md`、`m4-iosurface-nv12-spec.md`、`m5-iris2-encode-spec.md`、`m51-vtparavirt-ver3-spec.md` | living / 定稿 | IRIS2 / `AppleD5500` / `IOSurface` / `VtParavirt` `,ver=3` 硬件与协议权威规格（架构权威在 `../package/drivers/Video/ARCHITECTURE.md`） |
 
 ---
 
@@ -162,7 +164,7 @@ _work/                         # 独立 git 仓（远端 UniXNU-dagu-docs）；�
 ├── decisions.md               # 重大方向决策（只追加）
 ├── assets.md                  # 资产清单
 ├── knowledge/                 # 跨模块通用知识（架构、路线、构建、脚本、硬件）
-├── modules/<模块>/            # 按模块归口（代码仓已有 PLAN/ARCHITECTURE 时不重复建）
+├── modules/<模块>/            # 按模块归口（代码仓已有 ARCHITECTURE.md 时不重复建）
 ├── tools/                     # 跨模块工具：build / forensics / dual_sys / monitor / web-diag
 ├── third-party/               # 第三方只读参考（含 LLM-Docs 上游镜像）
 └── tmp/                       # 临时产出兜底（.gitignore 忽略，阶段结案清空）

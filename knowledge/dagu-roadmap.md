@@ -21,7 +21,7 @@
 | **KeyStore & PMGR 垫片** | `AppleKeyStoreState`、`package/KeyStore/`、`package/Power/PlatformPower.cpp` | `aks=1` 解决 `liveactivitiesd` 崩溃；`ApplePMGRNub` 垫片解锁 AMFI | ✅ 稳定可用 |
 | **USB Phase 1（CDC 控制台）** | `package/drivers/Usb/`（`dagu-usb=1`） | USB CDC-ACM `/dev/cu.usbmodemDAGUDBG011`：实时 `msgbufp` 日志、GSC1 截屏、`reboot fastboot` | ✅ 日常主调试通道（`legacy` 身份保留，可随时回退） |
 | **USB Phase 2（原生 usbmux 设备链路，M3）** | `package/drivers/Usb/`（`dagu-usb-id=apple`；`DaguUsbMux`/`DaguUsbHostMarker`）、`scripts/dagu/dagu-lockdown-pairtrust.py`、`patches/xnu/*` | 同一 DWC3 控制器上 3 接口 IAD 复合：CDC 控制 0 + CDC 数据 1 + vendor 2（`0x05AC/0x8600`）；vendor bulk 对（dep6/dep7）运 `AppleUSBDeviceMux` 帧，proto 6 真 TCP 段桥接到内核 socket `127.0.0.1:62078` → lockdownd；补丁 `ask_user_to_trust` + `/usr/libexec` union-mount + TC `constraintCategory=7`；**TCP `seq`/`ack` 为 32 位 RFC 793**（mux v2 帧头 `txSeq`/`rxSeq` 仍 16 位） | ✅ **L1 达成并收口（2026-12-09，`v50` 真机）**：识别/配对/`syslog live`/`afc`（256 KiB / 1 MiB 逐字节一致）/`crash ls`（407 条）全通，host 单测 2,230 checks；主机 `idevice*` 因 `PairRecordPath` 不兼容不可用（改用 `pymobiledevice3`） |
-| **Adreno 650 GPU / Metal** | `package/drivers/Adreno650/`（详情见 [`PLAN.md`](../../package/drivers/Adreno650/PLAN.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端；**`A650BoArena` `other_busy=1` 并发缺陷已根治**（`Entry::pending_iova` + 跨连接重叠检查 + `ReentrantSmmu` 回归锁单测）；**中断为真 GIC SPI 300 / INTID 332**（`armcpu_spi_attach` + ISR `0x201` 读 / `0x37` 应答 + fence `thread_block` 真睡眠，`dagu-gpu-irq=0` 可回退轮询）；**`dagu-gpu-async=1` 异步提交**（入环即返、显示端 `FenceProgress()`、cache/BO-drain 护栏） | ✅ **A6 达成**（`fl55` 全彩桌面）；`v12g`/`v12h` 长跑 `other_busy=1`/`map refused` 归零；**GPU M6 真中断 ✅ `v56b`（`fde98c4`）**：`gpu_fence == count == wakes` 1:1:1（峰值 `805/805/805`）、`sleeps=1982`、`errs=0 hangs=0`；**M5-1 异步 `Submit` ✅ `v58`（`3cde262`）**：`gpu_fence == count == wakes == iss == ret`（`314/427/594`）、阻塞等待 `76` vs 同步 `766`（约 10×↓）、零撕裂零故障 |
+| **Adreno 650 GPU / Metal** | `package/drivers/Adreno650/`（详情见 [`ARCHITECTURE.md`](../../package/drivers/Adreno650/ARCHITECTURE.md)） | GMU 冷启动 + CP 自检 + SMMU + ZAP(PAS 13) + 8 槽多客户端 + sRGB/XR10 前端；**`A650BoArena` `other_busy=1` 并发缺陷已根治**（`Entry::pending_iova` + 跨连接重叠检查 + `ReentrantSmmu` 回归锁单测）；**中断为真 GIC SPI 300 / INTID 332**（`armcpu_spi_attach` + ISR `0x201` 读 / `0x37` 应答 + fence `thread_block` 真睡眠，`dagu-gpu-irq=0` 可回退轮询）；**`dagu-gpu-async=1` 异步提交**（入环即返、显示端 `FenceProgress()`、cache/BO-drain 护栏） | ✅ **A6 达成**（`fl55` 全彩桌面）；`v12g`/`v12h` 长跑 `other_busy=1`/`map refused` 归零；**GPU M6 真中断 ✅ `v56b`（`fde98c4`）**：`gpu_fence == count == wakes` 1:1:1（峰值 `805/805/805`）、`sleeps=1982`、`errs=0 hangs=0`；**M5-1 异步 `Submit` ✅ `v58`（`3cde262`）**：`gpu_fence == count == wakes == iss == ret`（`314/427/594`）、阻塞等待 `76` vs 同步 `766`（约 10×↓）、零撕裂零故障 |
 | **可观测性与基础闭环（M0）** | `package/core/Common/debug/`、`package/Monitor/`、`package/drivers/Power/`、`~/tools/lhs-tools/usb/` | `DebugUtil v2` + `DebugTrace` 16 KiB 无锁计时环；`DaguMonitorSnapshot` 160 B + Mac 看板 + `DaguHud` 板载悬浮窗；`PE_halt_restart` PSCI 关机/重启闭环 | ✅ **已达成**（v10 真机验收全项 PASSED；遗留：长按电源键无响应、滑动关机卡灰屏） |
 | **Sensors Hub P0（M1）** | `package/drivers/Sensors/`（`hub/` + `dagu/` + `qcom/`，`scripts/dagu/dagu-sensors.py` → `libDaguSensors.a`） | `dagu-sensors=15`：霍尔 GPIO 110/121（NORTH，`pull=3`）→ `IOPMrootDomain` Clamshell + `DaguBacklight`；双 TI BQ27Z561（SE0 `0x980000` / SE13 `0xa94000`，1S2P 合成）→ PM8150B SID 2 `qpnp-smb5` → `IOPMPowerSource`；**合成 Motion HID** 3 台独立 `IOHIDDevice`（`SPU`/`Built-In`/Report ID 5 `0xff0c`） | ✅ **P0-1/P0-2/P0-3（v11b）+ P0-4 `p`/`ud` 旋转（v12h）已实机验收**；90°/270° 横屏 2026-12-10 定因（用户态 Metal rotation 拒绝）→ 延后专题 |
 | **充电提流（M5）** | `package/Power/charging/`（`DaguCharging.{h,cpp}` + `DaguChargingCore.h` 决策引擎）、`package/_Qcom/DaguSpmiV5.h`（SPMI PMIC arbiter v5，全树唯一一份）、`scripts/dagu/dagu-charging.py` → `libDaguCharging.a`、`chg.*` 控制台 | PM8150B **SMB5**：AP EE0 拥有 CHGR/DCDC/USBIN/TYPEC 四外设（`own=0/0/0/0`）；**只写** `0x1340` USBIN_CMD_IL / `0x1342` ICL_OVERRIDE / `0x1370` ICL_CFG / `0x1061` FCC_CFG（50 mA/LSB）；**绝不写** FV `0x1070` / ITerm `0x1067`/`0x1068` / Ship `0x1240`；ICL/FCC 双轨 **3000 mA 硬夹**；因 `jeita=0x00` 自带 **SW JEITA**（1 s 巡检，`≥42°C` 降流 `≤1000 mA`、`≥48°C` 停充、恢复窗 `3..45°C` 迟滞） | ✅ **Step 1/2 已真机验收（`v59`/`v60`，2026-12-10）**：`icl 500→2500/2500/2500/2500 mA`、`fcc 2000→2500 mA`、`ovr 0x00→0x01`、电池 `+596 mA`（掉电）→ **`−1305 mA`（净充入）**、`26.6°C`/`zone=normal`、`w=5 r=0 e=0`；host 329+4669+93 checks |
@@ -89,7 +89,7 @@ flowchart LR
 **✅ 已完成**
 1. **全机硬件模块点亮大纲已落盘**：即本文（`knowledge/dagu-roadmap.md`）+ [`bringup-playbook.md`](bringup-playbook.md)。
 2. **监控基础设施 Step 1**：已通过归档编译 / 符号 / 烟雾测试（见上 §M0-2 Step 1）。
-3. **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**（详见 [`../../package/core/Common/README.md`](../../package/core/Common/README.md)）：
+3. **`DebugUtil v2` + `pe_kprintf` 治本联动 + 全仓迁移与日志瘦身**（详见 [`../../package/core/Common/ARCHITECTURE.md`](../../package/core/Common/ARCHITECTURE.md)）：
    - 4 文件结构：`DebugTags.def`（模块/子模块唯一真源）、`DebugUtil.h`、`DebugUtil.cpp`、`DebugConsole.cpp`；
    - **5 行 `eff[MODULE_MAX][LVL_COUNT]` 默认全 0**（全静默，不存在“全局默认级别”），每模块 64 子模块强类型绑定，子模块枚举**去 `SUB_` 前缀**；
    - 删 `LOG_BOOT` / `LOG_FATAL` / 旧版 `LOG_S_*`，只留无条件 `LOG_ALWAYS`；
@@ -227,7 +227,7 @@ flowchart LR
 
 ### M4：Display & GPU 进阶优化（M4-A1 ✅ `v51`、M4-A2 ✅ `v52`、M4-B ✅ `v54`、M4-A3 ✅ `v55b`、M4-C ✅ `v56b`、M5-1 ✅ `v58`；含 GPU M5–M7 性能项）
 
-> GPU 详细缺陷表与里程碑见 [`package/Adreno650/PLAN.md`](../../package/drivers/Adreno650/PLAN.md)；Display 历史遗留项见 [`modules/display/status.md`](../modules/display/status.md)。
+> GPU 详细缺陷表与里程碑见 [`package/drivers/Adreno650/ARCHITECTURE.md`](../../package/drivers/Adreno650/ARCHITECTURE.md)；Display 历史遗留项见 [`modules/display/status.md`](../modules/display/status.md)。
 
 **目标**：从「能出桌面」迈向「流畅、低延迟、长跑不崩」，所有优化必须以 M0 观测数据为依据，不做盲目改写。
 
@@ -283,7 +283,7 @@ flowchart LR
 
 1. **先取证、再探针、后全量**：严禁在未完成 S0 硬件/固件取证前盲写大段驱动代码；高风险子系统（如 M1 SLPI、M2 ADSP、M5 QCA6390）必须先做最小止损探针，不通即停手复盘。
 2. **事实只认本板，保留兜底通道**：地址、GPIO、固件名一律以 `dagu` 本板 stock FDT 与 Android 运行期导出为准；注意小米平板 5 Pro 12.4 **有**硬件 UART，只是未拆机引出所以默认不启用，任何新模块改动都不得破坏 USB CDC-ACM 主通道与 BootLog 持久窗口两条观测退路（同时留意 `board.toml` 的 `kernel_args` 1000 字节上限）。
-3. **单变量推进与文档同步**：真机验证每次只变一个关键变量；每个子模块达成里程碑后，按「唯一事实源」原则同步回写对应模块的 `design.md`/`PLAN.md` 与本文阶段状态。
+3. **单变量推进与文档同步**：真机验证每次只变一个关键变量；每个子模块达成里程碑后，按「唯一事实源」原则同步回写对应模块的 `design.md`/`ARCHITECTURE.md` 与本文阶段状态。
 
 ---
 

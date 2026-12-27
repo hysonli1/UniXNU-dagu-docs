@@ -3,7 +3,7 @@
 更新：2026-12-10（**M4-A3 `v55b` 120 Hz 零拷贝显示实机验收全绿**：`vsync=120`、`INTF1 per=0x11dd92=427×2742` 硬扫铁证、`disp_hz=120`/`disp_cp=0`/`log.screen=0`；焦点切至 M4-C GPU M6 真中断。M4-A2 `v52` 零拷贝直扫、M4-B `v54` EPSS 调频回归同版通过；面板原生 120 Hz 勘正与 M4-A3 计划已由实测收口）；**2026-12-17 路径同步**：代码已按四层 `package/{core,soc,drivers}` 布局迁移（`package/drivers/Display/`、`package/drivers/Usb/`、`package/drivers/Adreno650/`、`package/drivers/UfsDisk/`），旧 `package/NativeUfs-dagu/` 归档 `package/_NO_USE/NativeUfs/`；M4-C GPU M6 真中断后续已由 `v56b` 验收（见 GPU 文档），本文焦点列表随之更新
 阶段：**M4 Display 主线收口** —— M4-A1 ✅（`v51`）、M4-A2 ✅（`v52`）、M4-A3 ✅（`v55b`，120 Hz 零拷贝）；M4-B ✅（`v54`，CPU 侧，不属本模块）。**下一步焦点原为 M4-C GPU M6 真中断（GIC SPI 300 / INTID 332），已于 `v56b` 真机验收通过**。90°/270° 横屏为独立专题，已定因、延后。
 范围：IOMobileGraphicsFamily 的板级适配（`NativeLegacyDisplay`）、GOP 扫描输出、swap 提交/拷贝/transfer/retire、DPU 零拷贝直扫与显示侧 stage 1、`IOMobileFramebufferUserClient` 的 default-surface 查询。
-不含：GPU（A650/AGX/GMU）本身（见 [`modules/gpu/`](../gpu/)、[`PLAN.md`](../../../package/drivers/Adreno650/PLAN.md)）；EPSS CPU 调频属 M4-B（`v54` 已验收，代码在 `package/drivers/Performance/epss/DaguEpss*`），不在本模块。
+不含：GPU（A650/AGX/GMU）本身（见 [`modules/gpu/`](../gpu/)、[`ARCHITECTURE.md`](../../../package/drivers/Adreno650/ARCHITECTURE.md)）；EPSS CPU 调频属 M4-B（`v54` 已验收，代码在 `package/drivers/Performance/epss/DaguEpss*`），不在本模块。
 
 ## 状态一句话
 

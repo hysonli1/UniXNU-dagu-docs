@@ -1,8 +1,7 @@
 # 视频解码（`package/drivers/Video/`）—— 硬件与取证底账（living）
 
 > **这不是第二份 PLAN / ARCHITECTURE**。
-> 进度与计划只写 [`../../../package/drivers/Video/PLAN.md`](../../../package/drivers/Video/PLAN.md)，
-> 架构、ABI 契约、数据通路只写 [`../../../package/drivers/Video/ARCHITECTURE.md`](../../../package/drivers/Video/ARCHITECTURE.md)。
+> 现行架构、ABI 契约、数据通路与模块现状统一写 [`../../../package/drivers/Video/ARCHITECTURE.md`](../../../package/drivers/Video/ARCHITECTURE.md)。
 > 本文件只放**硬件事实与取证路径**：寄存器号、地址、行号出处、"这个数是从哪儿抄来的"。
 > 判据口径：每条事实必须能指到一个**可复核的源头**（原厂 DT 行号 / 原厂驱动 `file:line` /
 > 本仓 `file:line`）。没有出处的数**不许出现在这里**。
@@ -250,8 +249,7 @@ UserClient 为 `AppleD5500UserClient`。**无 `AppleAVD` / `AppleVXD` / `Paravir
 
 ## 6. 交叉引用
 
-- 计划 / 里程碑 / 判据 / 风险：[`../../../package/drivers/Video/PLAN.md`](../../../package/drivers/Video/PLAN.md)
-- 架构 / ABI / 数据通路 / 目录分层：[`../../../package/drivers/Video/ARCHITECTURE.md`](../../../package/drivers/Video/ARCHITECTURE.md)
+- 现行架构 / ABI / 数据通路 / 排障：[`../../../package/drivers/Video/ARCHITECTURE.md`](../../../package/drivers/Video/ARCHITECTURE.md)
 - ABI 头：[`../../../package/drivers/Video/include/AppleD5500Abi.h`](../../../package/drivers/Video/include/AppleD5500Abi.h)
 - 设备树：[`../../../dts/dagu.dts`](../../../dts/dagu.dts)（`:54` carveout、`:119` `&{/soc}`、`:131` videocc、`:156` vidc、`:182` venus）
 - 显示侧证据方法：[`../display/notes.md`](../display/notes.md)

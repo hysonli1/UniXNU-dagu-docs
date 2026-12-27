@@ -43,7 +43,7 @@
    - 芯片无关底座 → `package/core/Common/`；板级真源表与编排 → `package/core/Board/`；OS Hook 底座 → `package/core/SysHook/`；
    - 高通 SoC 共享硬件 → `package/soc/Qcom/{clk,pinctrl,geni,spmi,rpmh,scm,ipc,smmu}/`（**共享硬件的唯一写者**，模块严禁自行实现）；
    - 器件协议/状态机/IOKit 胶水 → `package/drivers/<Module>/`（单个顶层目录，不按芯片平铺）；
-   - 构建接入 = 该目录下一份 `build.mk`，在 `scripts/dagu/dagu.mk` 显式 `include`（注释即禁用）；设计底账落 `_work/modules/<模块>/design.md`（若代码目录已有 `ARCHITECTURE.md`/`PLAN.md` 则以此为唯一事实源）。
+   - 构建接入 = 该目录下一份 `build.mk`，在 `scripts/dagu/dagu.mk` 显式 `include`（注释即禁用）；设计底账落 `_work/modules/<模块>/design.md`（若代码目录已有 `ARCHITECTURE.md` 则以此为唯一事实源，19 个活跃模块不再保留模块根级规划文档）。
 2. **解耦范式**：
    - **传感器/外设 Hub 范式**（`package/drivers/Sensors/{hub,qcom,dagu,simulated}/`）：`hub/` 为唯一 IOKit 上报面，`qcom/` 与 `dagu/` 为纯 C/C++ 无 IOKit 采集层，换芯片不影响上报层；
    - **重型子系统分层范式**（`package/drivers/Adreno650/`）：按职能分层 + 唯一入口 + 依赖注入，禁止全局单例；
@@ -125,7 +125,7 @@
 
 1. **验收阶梯**：`L0 host 单测` → `L1 构建与产物校验` → `L2 ABI/符号自证` → `L3 真机核心判据` → `L4 长跑稳定性`。
 2. **文档回写（唯一事实源原则）**：
-   - 架构/进度回写代码目录 `ARCHITECTURE.md`/`PLAN.md` 或 `_work/modules/<m>/status.md`（禁止两处并存）；
+   - 架构/进度回写代码目录 `ARCHITECTURE.md` 或 `_work/modules/<m>/status.md`（禁止两处并存）；
    - 硬件/ABI 回写 `_work/modules/<m>/hardware/`；跨模块知识回写 `_work/knowledge/`；决策回写 `_work/decisions.md`；
    - 新增/删除 `.md` 同步更新 `_work/index.md` 文件地图。
 3. **提交与清理收工门**：

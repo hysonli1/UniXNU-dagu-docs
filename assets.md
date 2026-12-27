@@ -1,6 +1,6 @@
 # 资产：仓库 / 工具 / 外部输入
 
-更新：**2026-12-27**
+更新：**2026-12-28**
 原则：二进制与专有大文件**不进 git**（`AGENTS.md` §6）；这里只登记「名字 + 大小 + 路径 +（能算的）sha256」。
 
 ## 1. 本机工作仓库（`/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/`）
@@ -8,7 +8,7 @@
 | 仓库 | 角色 | 远端 | 能否改 |
 |---|---|---|---|
 | `UniXNU/` | 官方框架：构建系统、组件目录、OS profile、patch series | `UniXNU/UniXNU` | ❌ 零修改（上游 PR 才行） |
-| `UniXNU-dagu/` | dagu 设备仓库：`board.toml`、defconfig、DTS、22 条补丁、脚本、`package/{core,soc,drivers,_NO_USE}` | `git@github.com:hysonli1/UniXNU-dagu.git` | ✅ 主修改区 |
+| `UniXNU-dagu/` | dagu 设备仓库：`board.toml`、defconfig、DTS、22 条补丁、脚本（含 `scripts/build/`）、`package/{core,soc,drivers}` | `git@github.com:hysonli1/UniXNU-dagu.git` | ✅ 主修改区 |
 | `UniXNU-dagu/_work/` | 独立文档与工具仓库（全局看板、决策、知识、模块底账、构建/取证/Web 诊断工具） | `UniXNU-dagu-docs` | ✅ 独立提交 |
 | `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、DTB | `hysonli1/UniXNU-uefi-dagu` | ✅ 可改 |
 
@@ -45,15 +45,16 @@
 
 > 旧三容器资产 `.cache/firmware/data-21H461.dbr` 随 Wave 2 单 47 GiB APFS 容器（`data_ramdisk_sha256=null`）已退役，不再需要随 `boot.img` 打包。
 
-### 3.1 最新真机黄金镜像与构建产物（2026-12-17）
+### 3.1 最新真机黄金镜像与构建产物（2026-12-28）
 
 | 产物 | 大小 | SHA-256 |
 |---|---|---|
-| `../../gen/img/boot-staged-apps-selfheal-20261217-0845.img`（**现行黄金镜像**） | 169,926,656 B | `761b8dff1ca5a5b5334180b5b01e50273eaee35781b481380e9b2eb1316bcbfd` |
-| `out/.../kernel/kernel.macho` | — | `149d16a0e3c9f8b87dcd32875116b56f297208116f857487299402f825bb82af` |
-| `out/.../payload/payload.img`（无 Data seed） | 167,772,160 B | `29ada5cd0555a3b9f524259c40227794f45b3ca7c7aa57ad786dd3c62c63e40a` |
-| `build/hooks/ipados-17.7.11-21H461-addon.bin`（29 项含 `hooks.manifest`） | 25,090,584 B | `b7559317a0b6f6e7ad75de768893ca3f1630a4858cb01c934c77f9ee289491b8` |
-| `build/hooks/owner-trust.bundle`（经 `compose-hooks` + `build-dagu-owner-trust.py`） | — | `bcfceb960b8586d83ec54743e0750fbe71cd7c150b54cac1db38a69e25f15606` |
+| `../../gen/img/boot-waved2-stage3b-pdarch-20261227-2118.img`（**现行真机黄金镜像，已实测**，`02df537`） | 169,926,656 B | `f62482d866cf69a5021314cdbda62ea39b70ececbf557bb5b6c8598436a8edac` |
+| `../../gen/img/boot-d038-refactor-20261228-0419.img`（**最新 D-038 收口待测镜像，离线验通待真机复测**，`9c9fbb0`） | 169,926,656 B | `cbf35996ab015f6365a95623c6fd76cf83f48ac8f86863daebbcabfb978195c3` |
+| `out/.../kernel/kernel.macho`（D-038 配套构建） | 138,924,032 B | `260259d663f3882ad819dd296b95147efce5b7c33cf97565d8d3f8e26e73c6e1` |
+| `out/.../payload/payload.img`（D-038 配套构建，无 Data seed） | 167,772,160 B | `7ea97f683a6af7c0f5446c3d2e2f8eb60f4d370029ec73ba3d5ea5e924d159bb` |
+| `build/hooks/ipados-17.7.11-21H461-addon.bin`（D-038 配套构建） | 25,544,568 B | `47ac3193f66a214fec865f81a93f0fceb11ddaeed9cec7cc74d29be92b7cb74e` |
+| `build/hooks/owner-trust.bundle`（D-038 配套构建） | 62,444 B | `0360df660c7f803109ae45ee9c95c4bf3e6fd387f47deb5197382392e8b7de25` |
 
 - `../../gen/`、`UniXNU-dagu/build/`、`UniXNU-dagu/out/` 均不入库；待测/归档镜像**一律**落盘到工作区顶层 `/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/gen/img/`，严禁放进 `UniXNU-dagu/gen/img/`。
 - 单 47 GiB APFS 整盘镜像由 `sudo python3 scripts/dagu/build-single-apfs-image.py --skip-setup` 直接生成到 `../../gen/img/unixnu-single-apfs-47g-*.{raw,sparse.img,json}`。
@@ -62,8 +63,8 @@
 
 详细清单见 [`knowledge/scripts-catalog.md`](knowledge/scripts-catalog.md) 与 [`tools/README.md`](tools/README.md)：
 
-- **设备仓 `scripts/`**：根 2 个（`build-arm-driver.py`、`check-device.sh`）+ `scripts/dagu/` 16 个（GNU Make 核心 + `macho_gate.py` + 4 个特异内核脚本 + 固件/单容器镜像/SysHook 编排/门禁）+ `scripts/dagu/userland/` 7 个手工用户态/GPU 脚本 + `scripts/dagu/tests/test_single_apfs_builder.py`。
-- **`_work/tools/`**：`build/`（6 个现役构建封装）、`forensics/`（`dagu-trace.py`、`dagu-cdc.py`、`abi-scripts/`、`bootlog-tools/`、`data-store/`、`fdt_inventory.py`）、`dual_sys/`、`monitor/`、`web-diag/`。
+- **设备仓 `scripts/`**：根 2 个（`build-arm-driver.py`、`check-device.sh`）+ `scripts/build/` 6 个正式构建脚本（`build-all.sh`、`build-boot.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`verify-boot-artifacts.py`）+ `scripts/dagu/`（GNU Make 核心 + `macho_gate.py` + 4 个特异内核脚本 + 固件/单容器镜像/SysHook 编排/门禁）+ `scripts/dagu/userland/` 7 个手工用户态/GPU 脚本 + `scripts/dagu/tests/test_single_apfs_builder.py`。
+- **`_work/tools/`**：`build/`（仅保留 3 个 `.sh` 转发壳）、`forensics/`（`dagu-trace.py`、`dagu-cdc.py`、`abi-scripts/`、`bootlog-tools/`、`data-store/`、`fdt_inventory.py`）、`dual_sys/`、`monitor/`、`web-diag/`、`dagu-diag-app/`、`dagu-install/`。
 
 ## 5. 主机工具链与桌面伴侣工具
 
