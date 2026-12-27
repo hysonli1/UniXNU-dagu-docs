@@ -520,9 +520,33 @@ public final class TelemetryStore: ObservableObject {
         firstNumber(["power.charging.fcc_ma", "charging.fcc_ma"])
     }
 
+    /// Direct-charge pump active count (`0` off, `1` single-pump, `2` dual-pump).
+    public func cpActivePumps() -> Int {
+        Int(number("power.cp.active") ?? 0)
+    }
+
+    public func cpVbusMV() -> Double? {
+        number("power.cp.vbus_mv")
+    }
+
+    public func cpIbusMA() -> Double? {
+        number("power.cp.ibus_ma")
+    }
+
+    /// Live USB direct-charge input power in W (`VBUS * IBUS`) when CP is switching.
+    public func cpInputWatts() -> Double? {
+        guard cpActivePumps() > 0, let mw = number("power.cp.input_mw"), mw > 0 else { return nil }
+        return mw / 1000.0
+    }
+
     public func batteryStateText() -> String {
+        let pumps = cpActivePumps()
+        if pumps >= 2 { return "快充中（双泵）" }
+        if pumps == 1 { return "快充中（单泵）" }
         if let state = system.batteryState { return state }
+        if let chg = number("power.pmic.charging"), chg > 0 { return "充电中" }
         if let soc = batteryPercent(), soc >= 100 { return "已充满" }
+        if let cur = batteryCurrentMA(), cur < -50 { return "放电中" }
         return "—"
     }
 

@@ -1019,15 +1019,15 @@ func runAll() async throws {
         OsdMetricRow(tag: "CPU", value: "2400MHz · 44°C", level: .normal),
         OsdMetricRow(tag: "GPU", value: "600MHz · 60°C", level: .normal),
         OsdMetricRow(tag: "VPU", value: "400MHz · 49°C", level: .normal),
-        OsdMetricRow(tag: "PWR", value: "80% · 4.0W", level: .normal),
+        OsdMetricRow(tag: "PWR", value: "80% · +4.0W", level: .normal),
         OsdMetricRow(tag: "MEM", value: "3.2 / 6.0 GiB", level: .normal),
     ])
     checkEqual("compact legacy lines", compactSummary.lines, [
         "FPS 120 fps · 8.3ms", "CPU 2400MHz · 44°C", "GPU 600MHz · 60°C",
-        "VPU 400MHz · 49°C", "PWR 80% · 4.0W", "MEM 3.2 / 6.0 GiB",
+        "VPU 400MHz · 49°C", "PWR 80% · +4.0W", "MEM 3.2 / 6.0 GiB",
     ])
     checkEqual("compact notification line", compactSummary.notificationText,
-               "FPS 120 fps · 8.3ms · CPU 2400MHz · 44°C · GPU 600MHz · 60°C · VPU 400MHz · 49°C · PWR 80% · 4.0W · MEM 3.2 / 6.0 GiB")
+               "FPS 120 fps · 8.3ms · CPU 2400MHz · 44°C · GPU 600MHz · 60°C · VPU 400MHz · 49°C · PWR 80% · +4.0W · MEM 3.2 / 6.0 GiB")
     checkEqual("compact normal color", compactSummary.colorLevel, .normal)
     checkEqual("summary placeholder row", OsdSummary.placeholder.rows,
                [OsdMetricRow(tag: "OSD", value: "--", level: .normal)])
@@ -1045,7 +1045,7 @@ func runAll() async throws {
         OsdMetricRow(tag: "FPS", value: "120 fps · 8.3ms", level: .normal),
         OsdMetricRow(tag: "GPU", value: "600MHz · 60°C", level: .normal),
         OsdMetricRow(tag: "VPU", value: "400MHz · 49°C", level: .normal),
-        OsdMetricRow(tag: "PWR", value: "80% · 4.0W", level: .normal),
+        OsdMetricRow(tag: "PWR", value: "80% · +4.0W", level: .normal),
         OsdMetricRow(tag: "MEM", value: "3.2 / 6.0 GiB", level: .normal),
     ])
     checkEqual("standard CPU row 0 compat value",
@@ -1067,7 +1067,7 @@ func runAll() async throws {
         OsdMetricRow(tag: "CPU", value: "2400MHz", level: .normal),
         OsdMetricRow(tag: "GPU", value: "600MHz", level: .normal),
         OsdMetricRow(tag: "VPU", value: "400MHz", level: .normal),
-        OsdMetricRow(tag: "PWR", value: "4.0W", level: .normal),
+        OsdMetricRow(tag: "PWR", value: "+4.0W", level: .normal),
         OsdMetricRow(tag: "MEM", value: "3.2G", level: .normal),
     ])
 
@@ -1196,8 +1196,21 @@ func runAll() async throws {
         snapshot: NodeSnapshot(values: ["power.battery.soc": "80",
                                         "power.battery.voltage_mv": "4000",
                                         "power.battery.current_ma": "-1000"]))
-    checkEqual("PWR watts use |mV*mA|/1e6",
-               negativeCurrent.rows.first(where: { $0.tag == "PWR" })?.value, "80% · 4.0W")
+    checkEqual("PWR negative current keeps discharge minus sign",
+               negativeCurrent.rows.first(where: { $0.tag == "PWR" })?.value, "80% · -4.0W")
+    let cpSnap = NodeSnapshot(values: ["power.battery.soc": "73",
+                                       "power.battery.voltage_mv": "4419",
+                                       "power.battery.current_ma": "3655",
+                                       "power.cp.active": "2",
+                                       "power.cp.input_mw": "28000"])
+    let cpCompact = OsdSummaryFormatter.formatLines(config: OsdConfig(preset: .compact),
+                                                    snapshot: cpSnap)
+    checkEqual("PWR compact shows net charge + CP input",
+               cpCompact.rows.first(where: { $0.tag == "PWR" })?.value, "73% · +16.2W (28W)")
+    let cpStandard = OsdSummaryFormatter.formatLines(config: OsdConfig(preset: .standard),
+                                                     snapshot: cpSnap)
+    checkEqual("PWR standard shows net charge + IN W",
+               cpStandard.rows.first(where: { $0.tag == "PWR" })?.value, "73% · +16.2W · IN 28.0W")
 
     let panelHz = OsdSummaryFormatter.formatLines(
         config: OsdConfig(preset: .compact),
@@ -1423,7 +1436,7 @@ func runAll() async throws {
                                                               snapshot: notifSnapshot,
                                                               systemMetrics: osdMetrics)
     checkEqual("standard notification uses CPU peak", notifSummary.notificationText,
-               "FPS 120 fps · 8.3ms · CPU 3187MHz · 48°C · GPU 600MHz · 60°C · VPU 400MHz · 49°C · PWR 80% · 4.0W · MEM 3.2 / 6.0 GiB")
+               "FPS 120 fps · 8.3ms · CPU 3187MHz · 48°C · GPU 600MHz · 60°C · VPU 400MHz · 49°C · PWR 80% · +4.0W · MEM 3.2 / 6.0 GiB")
     checkEqual("standard notification equals compact single-line",
                notifSummary.notificationText, notifCompactSummary.notificationText)
     check("standard notification never lists core cells",

@@ -234,6 +234,10 @@ struct OverviewView: View {
             guard let voltage = voltage, let current = current else { return nil }
             return voltage * current / 1_000_000
         }()
+        let cpInputW = store.cpInputWatts()
+        let cpPumps = store.cpActivePumps()
+        let cpVbus = store.cpVbusMV()
+        let cpIbus = store.cpIbusMA()
         let barColor = percent.map { $0 <= 15 ? DiagColor.bad : DiagColor.ok } ?? .secondary
         return SectionCard("电池", systemImage: "battery.100") {
             HStack(spacing: 5) {
@@ -263,8 +267,13 @@ struct OverviewView: View {
                 Spacer(minLength: 0)
             }
             MetricRow(label: "电压", value: Fmt.withUnit(voltage, "mV"), source: hardwareBadge)
-            MetricRow(label: "电流", value: Fmt.withUnit(current, "mA"), source: hardwareBadge)
-            MetricRow(label: "功率", value: Fmt.withUnit(power, "W", decimals: 2), source: hardwareBadge)
+            MetricRow(label: "电流", value: signedCurrentText(current), source: hardwareBadge)
+            MetricRow(label: "电池净功率", value: signedPowerText(power), source: hardwareBadge)
+            if let cpW = cpInputW {
+                MetricRow(label: "直充输入",
+                          value: cpInputText(watts: cpW, vbusMv: cpVbus, ibusMa: cpIbus, pumps: cpPumps),
+                          source: hardwareBadge)
+            }
             MetricRow(label: "温度", value: celsius(store.batteryTemperature()), source: hardwareBadge)
             MetricRow(label: "输入限流", value: Fmt.withUnit(store.chargingICLMA(), "mA"), source: hardwareBadge)
             MetricRow(label: "快充限流", value: Fmt.withUnit(store.chargingFCCMA(), "mA"), source: hardwareBadge)
@@ -273,5 +282,28 @@ struct OverviewView: View {
 
     private func celsius(_ value: Double?) -> String {
         Fmt.withUnit(value, "°C", decimals: 1)
+    }
+
+    private func signedCurrentText(_ value: Double?) -> String {
+        guard let v = value, v.isFinite else { return "—" }
+        let rounded = Int(v.rounded())
+        if rounded > 5 { return "+\(rounded) mA（充电）" }
+        if rounded < -5 { return "\(rounded) mA（放电）" }
+        return "0 mA"
+    }
+
+    private func signedPowerText(_ value: Double?) -> String {
+        guard let v = value, v.isFinite else { return "—" }
+        if abs(v) < 0.05 { return "0.00 W" }
+        if v > 0 { return String(format: "+%.2f W（充入）", v) }
+        return String(format: "-%.2f W（耗电）", abs(v))
+    }
+
+    private func cpInputText(watts: Double, vbusMv: Double?, ibusMa: Double?, pumps: Int) -> String {
+        let mode = pumps >= 2 ? "双泵" : "单泵"
+        if let v = vbusMv, let i = ibusMa, v > 0, i > 0 {
+            return String(format: "%.1f W（%.2fV · %.2fA · %@）", watts, v / 1000.0, i / 1000.0, mode)
+        }
+        return String(format: "%.1f W（%@）", watts, mode)
     }
 }

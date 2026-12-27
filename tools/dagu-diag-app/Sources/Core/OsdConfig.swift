@@ -849,11 +849,32 @@ public enum OsdSummaryFormatter {
         OsdMetricRow(tag: "PWR", value: powerValue(values, preset: config.preset), level: .normal)
     }
 
+    private static func signedWattsText(_ watts: Double) -> String {
+        if abs(watts) < 0.05 { return "0.0W" }
+        let prefix = watts > 0 ? "+" : "-"
+        return "\(prefix)\(format(abs(watts), decimals: 1))W"
+    }
+
     private static func powerValue(_ values: Values, preset: OsdPreset) -> String {
         let soc = values.soc.map { "\(format($0, decimals: 0))%" }
-        let watts = values.powerWatts.map { "\(format($0, decimals: 1))W" }
-        if preset == .minimal { return watts ?? soc ?? "--" }
-        return join([soc, watts], dotSeparator)
+        let watts = values.powerWatts.map { signedWattsText($0) }
+        let cpIn: String? = values.cpInputWatts.map {
+            preset == .standard ? "IN \(format($0, decimals: 1))W" : "IN \(format($0, decimals: 0))W"
+        }
+        if preset == .minimal { return watts ?? cpIn ?? soc ?? "--" }
+        var parts: [String] = []
+        if let soc = soc { parts.append(soc) }
+        if let watts = watts {
+            if let cpW = values.cpInputWatts, preset != .standard {
+                parts.append("\(watts) (\(format(cpW, decimals: 0))W)")
+            } else {
+                parts.append(watts)
+            }
+        }
+        if let cpIn = cpIn, preset == .standard || watts == nil {
+            parts.append(cpIn)
+        }
+        return join(parts, dotSeparator)
     }
 
     private static func memoryRow(_ values: Values, config: OsdConfig) -> OsdMetricRow {
@@ -961,6 +982,7 @@ public enum OsdSummaryFormatter {
         let vpuTempC: Double?
         let soc: Double?
         let powerWatts: Double?
+        let cpInputWatts: Double?
         let memUsedGiB: Double?
         let memTotalGiB: Double?
 
@@ -1020,11 +1042,17 @@ public enum OsdSummaryFormatter {
                 ?? snapshot.number("power.current_ma")
                 ?? snapshot.number("battery.current_ma")
             if let voltage = voltage, let current = current {
-                powerWatts = abs(voltage * current) / 1_000_000
+                powerWatts = (voltage * current) / 1_000_000
             } else if let nodeWatts = snapshot.number("power.watts") {
                 powerWatts = nodeWatts
             } else {
                 powerWatts = metrics.powerWatts
+            }
+            if let cpActive = snapshot.number("power.cp.active"), cpActive > 0,
+               let cpMw = snapshot.number("power.cp.input_mw"), cpMw > 0 {
+                cpInputWatts = cpMw / 1000.0
+            } else {
+                cpInputWatts = nil
             }
 
             // MEM — used/total GiB, matching the system-side OSD:

@@ -548,15 +548,28 @@
     if (!has) return;
     var chg = p.charging || {};
     var pmic = p.pmic || {};
-    var isChg = pmic.charging === 1 || pmic.charging === true;
-    var hasUsb = pmic.usbin === 1 || pmic.usbin === true;
-    var tag = isChg ? 'CHG' : (hasUsb ? (b.soc != null && b.soc >= 100 ? 'FULL' : 'USB') : 'BAT');
+    var cp = p.cp || {};
+    var cpActive = cp.active != null ? Number(cp.active) : 0;
+    var isChg = cpActive > 0 || pmic.charging === 1 || pmic.charging === true;
+    var hasUsb = cpActive > 0 || pmic.usbin === 1 || pmic.usbin === true;
+    var tag = cpActive >= 2 ? 'CP×2' : (cpActive === 1 ? 'CP×1' :
+      (isChg ? 'CHG' : (hasUsb ? (b.soc != null && b.soc >= 100 ? 'FULL' : 'USB') : 'BAT')));
     var tagCls = (isChg || hasUsb) ? 'on' : 'off';
     var parts = [];
     if (b.voltage_mv != null) parts.push((b.voltage_mv / 1000).toFixed(2) + ' V');
-    if (b.current_ma != null) parts.push(b.current_ma + ' mA');
+    if (b.current_ma != null) {
+      var ma = Number(b.current_ma);
+      parts.push((ma > 0 ? '+' : '') + ma + ' mA');
+    }
+    if (b.voltage_mv != null && b.current_ma != null) {
+      var w = (Number(b.voltage_mv) * Number(b.current_ma)) / 1000000;
+      parts.push((w >= 0.05 ? '+' : (w <= -0.05 ? '-' : '')) + Math.abs(w).toFixed(1) + ' W');
+    }
+    if (cpActive > 0 && cp.input_mw != null && Number(cp.input_mw) > 0) {
+      parts.push('IN ' + (Number(cp.input_mw) / 1000).toFixed(1) + ' W');
+    }
     if (b.temp_c != null) parts.push(Number(b.temp_c).toFixed(1) + ' °C');
-    if (chg.icl_ma != null) parts.push('ICL ' + chg.icl_ma + ' mA');
+    if (chg.icl_ma != null && cpActive === 0) parts.push('ICL ' + chg.icl_ma + ' mA');
     cell('bat', b.soc == null ? '--' : b.soc, '%',
       parts.length ? parts.join(' · ') : '--',
       b.soc == null ? 0 : b.soc, tag, tagCls);

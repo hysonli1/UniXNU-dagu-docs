@@ -1,6 +1,6 @@
 # UniXNU-dagu 工作记录（`_work`）
 
-> 更新：**2026-12-23**
+> 更新：**2026-12-27**
 > 项目：用 UniXNU（XNU 内核移植）把 iPadOS 17.7.11（21H461）跑到小米平板 5 Pro 12.4（`dagu`，SM8250-AC，8+128）；与 Android 双系统（`boot_a`/`boot_b`，`unixnu` 分区 48 GiB）。
 > 本文件只放**全局现状、子系统状态表、里程碑索引与路由指针**，长正文与细节归各自权威文档。
 
@@ -8,20 +8,22 @@
 
 ## 0. 当前现状与最新黄金基线
 
-**当前状态（2026-12-23 ✅ Wave D-1 SPU 6 轴 CoreMotion/磁力计 + Wi-Fi 定位实机验通，进入 Wave D-2）**：在 Waves A–C 系统原生接口对齐与四层架构收口（`b01b897`）的基础上，Wave D-1（`bcd7f58`，`boot-waved1-spu-wifiloc-20261223-1257.img`）已在真机一次验通 **SPU 6 轴 CoreMotion / 磁力计**（`DaguDiag` Sensors 出数，SLPI 25/10 Hz 零错）与 **Wi-Fi 定位 / 自动时区**（`en0` 动态信道表 + `IOC 423` + 真实 `SCAN_CACHE_CLEAR`）。当前正收尾 `IOHIDFamily` `ReportInterval=8000` 息屏空闲回落并推进 **Wave D-2 Stage 1**（`DaguPowerSource` 完整属性审计 + QUPv3 wrap2 `0x52010` + `QcomSpmiV5` 外设 IRQ + 双 SC8551A / `0x217` 只读探针）。
+**当前状态（2026-12-27 ✅ 黄金基线 `02df537`；Wave D-2 Stage 1–3b 双电荷泵直充 + USB-PD 架构收口全线真机验通并本地提交）**：在 Waves A–C 四层架构收口（`b01b897`）、Wave D-1（`bcd7f58` + `b38e252`）、Safari `WebKit.GPU` 修复（`57716d9`）、SMP/SPMI 加固（`bd94919`）及横屏单趟直画 100–115 FPS / SDE Rotator R3 方案 I / Metal 前端瘦身（`4cae101`..`936653c`）的基础上，**Wave D-2 Stage 1–3b 已全部真机验通并本地提交**（`3ebce7e` / `512d6ed` → `e4862ea` → `a111466` → `17a867b` → `9cd5dbc` → **`02df537`**）：开机默认双 SC8551A 2:1 直充（逃生口 `dagu-cp=0`/`dagu-cp-dual=0`）、USB-PD Core FSM 统一 CP-PPS 策略权威与 AMS 串行化/防卡死恢复、非 PPS PD 默认 Fixed 9V/2A（纯 5V 主机保留 15W）、SC8551A 实时管脚 `masterVbatMv` 窗口守卫 + `ENABLE_CP→PRE_TUNE` 自愈、`DaguBatteryHub` 可中断快醒、`BUS_OCP 0xAF` 掩码、`4200/4450 mV` 压阶 `100 mV` 下行迟滞，以及 `power.cp.*` / `dagu-osd` / `DaguDiag` / `web-diag` 有符号净功率与直充输入功率闭环。热机 14% SOC 实测头端 **59.0 W** / 平板端 **53.0 W** / 电池净充 **+42.4 W（10.11 A）**；最终 `pdarch` 镜像 410/0 PD TX、3× C-to-C 一次拉起零 `HARD_RESET`/零 `cp-no-switch`、交叉 A-to-C 18 W / Mac 15 W 全通。下一焦点为 **Wave D-3**（USB OTG/DP、相机；键盘/笔暂缓）及 GPU 后续评估（`air2nir` 对比 `metal2vulkan`、可选移除 `writecombine.patch`）。
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ bcd7f58`（Wave D-1 已验通，含 `b01b897` 四层收口；`../UniXNU/` 零改动） |
-| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 Wave D-1 验通与 Wave D-2 Stage 1 启动） |
-| **最新真机黄金镜像（已实测）** | `gen/img/boot-waved1-spu-wifiloc-20261223-1257.img`（Wave D-1 6 轴 CoreMotion/磁力计 + Wi-Fi 定位/自动时区 + `b01b897` 四层收尾全通，SHA-256 `a518d9be...`） |
-| **上一真机黄金基线** | `gen/img/boot-audio-halo-acdb-20261221-0018.img`（`169,926,656 B`，SHA-256 `ce9c2989b14d0a5f758fa8cdb267dcc66fa52fdc998f831b166f0077fef02975`） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ 02df537`（Wave D-2 Stage 3b 全线验通收口；含 `4cae101`..`936653c` 横屏单趟直画/SDE Rotator R3/GPU 前端瘦身与 `bd94919` SMP/SPMI 加固；`../UniXNU/` 零改动，全部未 push） |
+| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 `02df537` 黄金基线：Wave D-2 Stage 3b 收口与 `DaguDiag`/`web-diag` 功率展示同步，未 push） |
+| **最新真机黄金镜像（已实测）** | `gen/img/boot-waved2-stage3b-pdarch-20261227-2118.img`（`02df537` Wave D-2 Stage 3b 最终收口：双泵直充 + USB-PD 策略/AMS 架构重构 + 实时管脚 VBAT 自愈，`169,926,656 B` / 162.1 MiB，SHA-256 `f62482d8…`） |
+| **上一真机黄金基线** | `gen/img/boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`a111466` Wave D-2 Stage 2b：开机默认 USB-PD + 9V/PPS 升压 + 5 s keep-alive，SHA-256 `305a8c50…`） |
+| **再上一基线（Safari）** | `gen/img/boot-webkit-gpu-mig-clean-20261224-1833.img`（`57716d9` Safari `WebKit.GPU` 持久 A650 VM + 6 项定向沙盒拒绝归零 + `AppleD5500` 574 帧零拷贝，SHA-256 `90fc33ff…`） |
+| **Wave D-1 基线** | `gen/img/boot-waved1-spu-wifiloc-20261223-1257.img`（Wave D-1 6 轴 CoreMotion/磁力计 + Wi-Fi 定位/自动时区，SHA-256 `a518d9be…`） |
 | **Payload / TrustCache / Addon** | `dagu-epss=4` + `dagu-gpu-dcvs=1` + `vsync=120` + `armcpu-edge=1` + `dagu-audio=3` / `audio-fw` / `gpu_addon` / `dagu-diagd` + `dagu-osd` + `dagu-tcrestore` / `data_ramdisk_sha256=null` / `dagu-sensors=1663` |
-| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（44/44 suites）；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、强符号 0 重复、0 静态构造器） |
+| **离线全仓门禁** | `bash scripts/check-device.sh` **PASS**（44/44 suites；charging **8,672** + battery **253** + diagd **542** checks）；`DaguDiag` `CoreTests` **494/494 PASS**；`check-modules.py --check-unixnu-clean` **PASS**（19/19 `build.mk`、强符号 0 重复、0 静态构造器） |
 
 ---
 
-## 1. 全机子系统现状一览（`2026-12-23` 核验）
+## 1. 全机子系统现状一览（`2026-12-27` 核验）
 
 | 层级 / 模块 | 代码路径（19 模块 = 19 `.a`） | 状态 | 关键实测 | 权威文档 |
 |---|---|---|---|---|
@@ -31,9 +33,10 @@
 | **SoC SM8250 单主权** | `package/soc/Qcom/`（`QcomSocConfig.h` + 18 IP：`adc/apr/clk/dpu/epss/geni/ipc/iris/pcie/pinctrl/rpmh/scm/slpi/smmu/spmi/tsens/ufs/usb`） | ✅ | 18 个片内控制器单一硬件主权；`apps_smmu` `gfsr=0x0`、`kept_fw=1`；SPMI 共享锁 `perr=0` | `knowledge/soc-architecture-refactor.md` |
 | **存储 (UFS / 单 APFS)** | `package/drivers/UfsDisk/`（→ `libUfsDisk.a`） | ✅ Wave 2 | 单 47 GiB 动态 APFS 整盘容器（OS+Data 共享空间，无 Data seed）+ 33 预装系统应用叠挂自愈（旧 `NativeUfs` 归档 `package/_NO_USE/`） | `../package/drivers/UfsDisk/ARCHITECTURE.md`、`modules/storage/single-apfs-design.md` |
 | **显示 & 背光** | `package/drivers/Display/`、`package/drivers/Backlight/` | ✅ | DPU 零拷贝直扫接线 `QcomDpuScanout`（`60/120 Hz`）+ `GainMapVersion`/`dot-pitch`/`canvas-width|height`；原生 `AppleARMBacklight` 双 KTZ8866（17 营销/10 校准表 `2/140/600 nits` + 自动息亮屏） | `modules/display/status.md` |
-| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 120 Hz Wave 3 | `dagu-gpu-dcvs=1`（305–670 MHz HFI msg 30，165 次切频 0 错）、无阻塞 `BoFree`（−97.9%，嵌套 `FenceWait` 0/25）、3D 图形横屏旋转 + 4 槽强引用影子池；Wave 3 实测竖屏 `Retire` p50 `8.35 ms`（**86.6% ≤9 ms**、`Swap→Retire` p50 `2.17 ms`、GPU 0 帧 >8.33 ms），横屏 `75+ FPS`、`23,748` fences / 0 错 | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
+| **GPU (Adreno 650)** | `package/drivers/Adreno650/`（5 块目录 + `shaders/`，单 `.a`） | ✅ 横屏直画 100–115 FPS | `dagu-gpu-dcvs=1`（305–670 MHz）、无阻塞 `BoFree`（−97.9%）；方向 A `QuartzCore` `text_fixups` 横屏单趟直画 `1600×2560, rot=0` 实测 **100–115 FPS** 与竖屏持平、`disp.rotstatus jobs=0`；保留 SDE Rotator R3（方案 I）并退役用户态旋转补丁 + 前端瘦身（`4cae101`..`936653c`） | `../package/drivers/Adreno650/PLAN.md`、`ARCHITECTURE.md` |
+| **Safari / `WebKit.GPU` 渲染** | `../patches/xnu/fixes/dagu-native-sandbox-mig-map.patch`（+ `patches/xnu/series`） | ✅ 2026-12-24 | `NativeSandboxGrantProcess` 扩到 `WebKit.GPU` MIG/trap/syscall 过滤（`57716d9`）：6 项定向沙盒拒绝归零、保持持久 A650 VM（`id=27 asid=68`），`WebKit.GPU` CPU 140.2 s → 7.3 s（19×），GPU `iss=ret=5838` 0 err/hang，`AppleD5500` 574 帧 100% 零拷贝 | `../patches/README.md`、`modules/gpu/` |
 | **CPU 调频 & 温控** | `package/drivers/Performance/`（`governor/` + `thermal/`；`epss/` 已下沉 `soc/Qcom/epss/`） | ✅ Wave 2 | `dagu-epss=4` 50 ms 动态 DVFS + Prime 核读回同步 + 主板 5 NTC `VIRTUAL-SENSOR` + TSENS 硬顶温控闭环 + 1500 ms 触摸保底 | `knowledge/dagu-roadmap.md` §M4 |
-| **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ | 双 BQ27Z561 1S2P；SMB5 `2500mA` + SW JEITA `errs=0`；PM8150 RTC 2026 年正常 | `modules/charging/status.md` |
+| **电源 / 充电 / RTC** | `package/drivers/Power/`（`platform/battery/charging/rtc`） | ✅ Wave D-2 收口 | 双 BQ27Z561 1S2P（SBS 充正放负 + 可中断 200 ms 快醒）；SMB5 `2500mA` + SW JEITA；PM8150 RTC 2026 年正常；Stage 1–3b 全线验通（`17a867b`/`9cd5dbc`/`02df537`）：默认双 SC8551A 2:1 直充 50/50 均流（热机头端 **59.0 W** / 平板端 **53.0 W**，25°C 冷机 ~44 W）、USB-PD 统一策略权威与 AMS 串行化（410/0 TX、3× C-to-C 零 `HARD_RESET`/零 `cp-no-switch`）、A-to-C 18 W / Mac 15 W 正常及 `power.cp.*` / OSD / `DaguDiag` / `web-diag` 展示闭环 | `modules/charging/status.md` |
 | **触摸 / 按键 / 传感器** | `package/drivers/{Touch,Buttons,Sensors,KeyStore}/` | ✅ Wave D-1 | HX83121A 110 Hz（9B 压力宽高 + 四边 `FromEdgeTip`）；PM8150 按键（80 ms 脉宽）；SLPI FastRPC+SEE（Accel/Gyro 25 Hz、Mag 10 Hz）+ 6 轴 CoreMotion/磁力计（`0xFF00` 双顶层 + `ReportInterval` 动态 10/50 Hz）+ ALS 4 s 短突发 | `modules/sensors/design.md` |
 | **音频 (Audio)** | `package/drivers/Audio/`（`kernel/` + 纯用户态 `userland/`） | ✅ Halo DSP + ACDB | ADSP ping `6 ms`；4×CS35L41 Halo DSP `0x400a4 v0.43.1`（OTP 98 项 + `dac=0x32` + 4 颗阻抗校准 `set=2` + 热恢复零重载）；高通 AVCS/Q6ADM ACDB 扬声器（`dev=15/0x10010314`）& 2ch 双麦（`dev=15002/0x10010316`）双端 `fb=0`；WCD938x 模拟麦全双工 + CoreAudio HAL 全通 | `modules/audio/design.md`、`s0-facts.md` |
 | **视频 (Video IRIS2)** | `package/drivers/Video/`（`codec/core/services` 单 `.a`；硬件层下沉 `soc/Qcom/iris/`） | ✅ 解编全通 | `AppleD5500` 硬解（`allow-oold` 4B LE `OSData` + `HEVCSupported=true` + 4K60 零拷贝 + 4 档 OPP）+ `VtParavirt` `,ver=3` 硬编全绿 | `../package/drivers/Video/PLAN.md`、`ARCHITECTURE.md` |
@@ -50,7 +53,7 @@
 | 优先级 / 类别 | 专题 / 外围器件 | 板载硬件（实机 `fdt.dts` & Android `i2c` 实证） | 状态 | 备注 |
 |---|---|---|---|---|
 | **Wave D-1 · 系统能力** | **Wi-Fi 定位 + SPU 6 轴 CoreMotion & 指南针** | 复用现有 `en0`（QCA6390）+ SLPI LSM6DSO/AK0991x | ✅ 已验通 | `bcd7f58` 真机确认 6 轴 CoreMotion/磁力计与 Wi-Fi 定位/自动时区全通；同步收尾 `ReportInterval=8000` 空闲回落 |
-| **Wave D-2 · 电源快充** | **67W 双电荷泵快充 & USB-PD** | 双南芯 `SC8551A`（`bq2597x-master/slave`，wrap2 SE15/16 `0x66`）+ `pm8150b_pdphy`（PPID `0x217`） | 🚧 Stage 1 | Stage 1：`DaguPowerSource` 完整属性审计 + QUPv3 wrap2 `0x52010` + `QcomSpmiV5` 外设 IRQ + 只读硬件探针 |
+| **Wave D-2 · 电源快充** | **67W 双电荷泵快充 & USB-PD** | 双南芯 `SC8551A`（`bq2597x-master/slave`，wrap2 SE15/16 `0x66`）+ `pm8150b_pdphy`（PPID `0x217`） | ✅ 已验通 | Stage 1–3b 全线本地收口（`3ebce7e`/`512d6ed`/`e4862ea`/`a111466`/`17a867b`/`9cd5dbc`/`02df537`）：双泵默认开启、50/50 均流（热机头端 59 W / 平板端 53 W，25°C 冷机 ~44 W）、USB-PD Core FSM 统一策略与 AMS 串行化（410/0 TX、零 `HARD_RESET`/零 `cp-no-switch`）、交叉 A-to-C 18 W / Mac 15 W 与 `power.cp.*` 遥测闭环；物理口径：PDO#5 `67.1 W` 为头端/市电标称，1S2P 2:1 平板端极限 ~53–54 W |
 | **Wave D-3 · 电源/接口** | **USB Host (OTG) & DP 外接显示** | DWC3 Host + `mi,ps5169`（SE17 `0x28`）+ `sde_dp_aux`（`i2c-11`）+ `fsa4480`（SE15 `0x42`） | ⬜ 未开始 | 当前 USB 仅 Device 侧（CDC + usbmux）；外接 U 盘/键鼠与 Type-C DP 输出 |
 | **配件 / 交互** | **磁吸键盘（Pogo-Pin）** | `nanosic,803`（SE2 `0x4c`，GPIO 83/141/46/127/155） | ⬜ 暂缓（无实物） | 无固件依赖，有实体键盘套即可立项 |
 | **配件 / 交互** | **主动触控笔 + 侧边无线充笔** | Himax `HX83121A` 笔模式 + `idt,p9418`（SE8 `0x3b`） | ⬜ 暂缓（无实物） | WEST 霍尔吸附检测（GPIO 136/138）已有，需实体笔测试 |
@@ -75,6 +78,13 @@
 
 | 日期 | 里程碑 | 关键提交 / 黄金镜像（`gen/img/`） | 核心成果 |
 |---|---|---|---|
+| **2026-12-27** | **Wave D-2 Stage 3a/3b：双 SC8551A 2:1 直充 + USB-PD 策略/AMS 架构收口** | `UniXNU-dagu@17a867b` / `9cd5dbc` / `02df537`<br>`boot-waved2-stage3b-pdarch-20261227-2118.img`（`f62482d8…`，✅ 已实测） | 开机默认双 SC8551A 2:1 直充（200 ms 节拍、`rampingUp` 禁卸副泵、`BUS_OCP 0xAF`、`4200/4450 mV` 压阶 `100 mV` 下行迟滞、空闲零 I2C）；USB-PD Core FSM 统一 CP-PPS 策略权威（降额 `Source_Capabilities` 保持 PPS）+ 非 PPS 默认 Fixed 9V/2A（保留纯 5V 15W）+ AMS 串行屏障与 1 s 超时恢复；`dagu_dc_cp_vbat_mv()` 实时管脚电压 + `VBUS_ERRORHI/LO` 守卫 + `ENABLE_CP→PRE_TUNE` 自愈 + `DaguBatteryHub` 零延迟唤醒；`power.cp.*` / OSD / `DaguDiag` / `web-diag` 闭环。热机 14% SOC 实测头端 **59.0 W** / 平板端 **53.0 W**（ΔI 11 mA）；`pdarch` 410/0 TX、3× C-to-C 一次拉起零 `HARD_RESET`/零 `cp-no-switch`、25°C 冷机 ~44 W 与 A-to-C 18 W / Mac 15 W 交叉全通；`check-device.sh` 44/44（charging 8,672 + battery 253 + diagd 542 checks）+ `CoreTests` 494/494 PASS |
+| **2026-12-26–27** | **横屏单趟直画 100–115 FPS + SDE Rotator R3 方案 I + GPU 前端瘦身 + SMP/SPMI 加固** | `UniXNU-dagu@bd94919`、`4cae101`..`936653c`（本地提交，未 push） | SMP 启动变量 PoC 刷缓存与 SPMI 共享等待 `IODelay` 加固；SM8250 SDE Rotator R3（`mdss_rotator@aea8800` 460 MHz + UBWC 4.0）完整保留驱动与 `DRO0/1/2` 桥接；方向 A `QuartzCore` `text_fixups` 横屏单趟直画 `1600×2560, rot=0` 实测 **100–115 FPS** 与竖屏持平、`disp.rotstatus jobs=0`；退役用户态 Metal 旋转补丁并瘦身 iOS 17 前端补丁与台账 |
+| **2026-12-24（晚）** | **Wave D-2 Stage 2b：USB-PD 9V/PPS 升压 + 5 s keep-alive + PowerSource 上报** | `UniXNU-dagu@a111466`<br>`boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`305a8c50…`，✅ 已实测） | 开机默认 `dagu-pd=1`（`SAFE_5V`；`dagu-pd=0` 禁用、`dagu-pd-9v=1` 选 9 V）；SMB5 `USBIN_ADAPTER_ALLOW_OVR (0x1344)` 白名单 `{0x01,0x02,0x08}` 与 `CONTINUOUS -> REQUEST -> PS_RDY -> FORCE_9V/FORCE_5V` 精确时序；9 V 只夹输入 `ICL <= 2000 mA`、保留电池 `FCC = 3000 mA`；`DaguBatteryHub -> DaguPowerSource` 发布 `kIOPSFamilyCodeUSBCPD (0xE000400A)` + 真实电压/电流/瓦数。小米 90W C-to-C：6 PDO（含 `PDO#5 PPS 3600-11000mV 6100mA 67.10W`），Fixed 9V/2A 18 W（`allow 0x08 -> 0x02`，`pd-hv icl=2000mA fcc=3000mA`），PPS 8.5V/2A 17 W 持续 22.6 s、`ppsKA=4/0`；总 72/72 SPMI IRQ（0 spurious）、`tx=13/0`、`rx=26`、0 错误；host 7,201 checks PASS（charging 5,771 + battery 253 + spmi 1,177），`check-modules --check-unixnu-clean` PASS |
+| **2026-12-24（晚）** | **Wave D-2 Stage 2a：TYPEC/PDPHY 中断 + 事件驱动 USB-PD 3.0 Sink** | `UniXNU-dagu@e4862ea`<br>`boot-waved2-stage2a-typec-irq-20261224-2002.img`（`90e6d899…`，✅ 已实测） | `qcomSpmiV5WriteBytes()` + `DaguUsbPdCore.h` / `DaguUsbPd.cpp`：TYPEC `0x215` attach/detach IRQ + PDPHY `0x217` IRQ + Hard Reset 全量 reopen + `ldoa2` RPMh vote；小米 90W C-to-C（6 PDO）、小米 120W A-to-C（Hard Reset 恢复 + 4 PDO）、Host PC USB-C（1 PDO，控制台不中断）；57/57 SPMI IRQ、0 spurious、0 错误 |
+| **2026-12-24** | **Safari `WebKit.GPU` 沙盒 MIG/trap/syscall 修复** | `UniXNU-dagu@57716d9`<br>`boot-webkit-gpu-mig-clean-20261224-1833.img`（`90fc33ff…`，✅ 已实测） | `NativeSandboxGrantProcess` 扩到 `WebKit.GPU` 的 MIG/trap/syscall 过滤（`dagu-native-sandbox-mig-map.patch`）：严格放行 `IOConnectMapMemory64/UnmapMemory64`（`msgh_id 2863/2864`）与受限 self introspection（`mach_vm_region_recurse`、`thread_info`、`thread_self_trap`、`sigaltstack`）；`WebKit.GPU` 保持持久 A650 VM（`id=27 asid=68`），6 项定向沙盒拒绝（`syscall-mig 118/119/255/318`、`syscall-mach 27`、`syscall-unix 53`）= 0，CPU 140.2 s → 7.3 s（19×），GPU `iss=ret=5838` 0 err/hang，`AppleD5500` 574 帧 100% 零拷贝（均值 1.61 ms） |
+| **2026-12-24** | **Wave D-2 Stage 1 完成（电源状态栏 + 快充只读探针）** | `UniXNU-dagu@3ebce7e`..`512d6ed` | `DaguPowerSource` OSBoolean/PD contract 完整属性（迟发布、单次发布、有效电量保真）；QUPv3 wrap2 `0x52010` clk + `QcomSpmiV5` 外设 IRQ / slot 锁 + PDPHY `irqApid` 加固；双 SC8551A / `0x217` 只读探针 + `chg.fastprobe`（只读、控制台触发）；用户 2026-12-24 真机确认状态栏电量百分比随充电自动刷新（10% → 35%+），Stage 1a 遗留 UI 检查关闭 |
+| **2026-12-23** | **Wave D-1：SPU 6 轴 CoreMotion/磁力计 + Wi-Fi 定位/自动时区** | `UniXNU-dagu@bcd7f58` + `b38e252`<br>`boot-waved1-spu-wifiloc-20261223-1257.img`（`a518d9be…`，✅ 已实测） | SLPI 25/10 Hz 6 轴 CoreMotion/磁力计（`DaguDiag` Sensors 出数、零错）+ `en0` 动态信道表 / `IOC 423` / 真实 `SCAN_CACHE_CLEAR` 的 Wi-Fi 定位与自动时区；`IOHIDFamily` `ReportInterval=8000` 息屏空闲回落 |
 | **2026-12-21** | **音频 Phase F：4×CS35L41 Halo DSP 功放保护/OTP 解包 + 高通 ACDB 扬声器 & 2ch 双麦校准闭环** | `UniXNU-dagu@33af9d1`..`1a7b6d4`<br>`boot-audio-halo-acdb-20261221-0018.img`（`ce9c2989…`，✅ 已实测） | 离线打包 `cs35l41-fw.bin` + `acdb-fw.bin`；4×CS35L41 补齐 `cs35l41_otp_unpack()`（98 项 `osc=0x88/ldoa=0x40a6`）、Rev B2 errata、去 `HALO_CORE_SOFT_RESET` 脉冲、清 `PLL_FORCE_EN`（`0x510`）与启核前 `ASP_RX1_EN`，4 颗全达 `halo=2 / fs=48000 / dac=0x32 / cal_set=2 / fb=0`；高通 ACDB 经 `AVCS_CMD_REGISTER_TOPOLOGIES (0x12923)` + `SET_PP_PARAMS_V6` 实装扬声器 `dev=15/0x10010314` 与 2ch 双麦 `dev=15002/0x10010316`，CoreAudio 实播 ~83.5 s + 双麦实录 ~17.4 s 零回退 |
 | **2026-12-18（晚）** | **GPU & 屏幕 120 Hz 帧率优化 Wave 1** | `UniXNU-dagu@22753bc`..`1861227`<br>`boot-fps-w1-20261218-2221.img`（`2af03877…`，✅ 已实测） | 拆掉四大手刹：`boot_log_step` 门控去每 ioctl 2× UFS 同步刷盘 + 无锁 `recordMethod`；iOS 17 `AdrenoMetal` 关冗余 16 MiB×2 `sys_dcache_flush`；EPSS 新增 8 核 busy% 采样/`cpu.load`；`board.toml` 开 `armcpu-edge=1` 解锁大核调度 + 恢复 `vsync=120`。实测 `Swap→Retire` p50 `9.17→4.00 ms`、`Retire` p50 `8.38 ms`、`Swap ≤ 9 ms` `30.7%→69.9%`（均 `106.9 FPS`/峰值 `114.4 FPS`），8 核大核吃满负载、0 故障 |
 | **2026-12-18（下午）** | **Display D1 + GPU 90°/270° 横屏旋转（含 `CABackdropLayer` 修复）+ 四层重构 + Sensors 降频** | `UniXNU-dagu@09e6f44`..`1e45e51` / `_work@b09d912`<br>`boot-sensors-throttle-20261218-1706.img`（`b8a385d3…`，✅ 已实测）<br>`boot-landscape-backdrop-fix-20261218-1519.img`（`2f88f052…`，✅ 已实测） | ① Common/Qcom/Audio/HID/Sensors 四层重构（空闲唤醒降 ~90%、SLPI 15 s watchdog、`DaguHidStage.h`）；② Display D1（`DaguDisplayMode` 单一真源 + stride 诊断）；③ `AdrenoMetal` bridge 逻辑影子纹理（`NativeMetalRotation.rs` + `rotate_convert.ll` + Apple 20/20 oracle）与 `PlaneBinding::physical_texture()` 修复横屏小组件四角与时钟/Dock 毛玻璃错位（实机全绿）；④ `1e45e51` Sensors 降频 + HID 静置死区门控实机验收通过（`polls=10/s`、`temp=每3s`、`als=每10s`、静置 HID `~59→4.89 份/s`、`drop=0 err=0`） |
@@ -137,7 +147,7 @@
 | `modules/sensors/design.md`、`hardware/p0-facts.md` | living | 传感器 Hub 设计与 P0 硬件/ABI 事实 |
 | `modules/audio/design.md`、`s0-facts.md` | living | 音频拓扑、S0 实证与分阶段路线 |
 | `modules/usb/status.md` | living | USB 复合描述符、usbmux 因果链、`usb.*` 命令与验收 |
-| `modules/charging/status.md` | living | SMB5 提流策略、SW JEITA 与 `chg.*` 验收 |
+| `modules/charging/status.md` | living | SMB5 提流策略、SW JEITA、Wave D-2 快充/USB-PD 与 `chg.*` 验收 |
 | `modules/bluetooth/status.md`、`phase-{b,c}-design.md`、`phase-c2-plan.md` | living | QCA6390 蓝牙全栈设计与实机验收 |
 | `modules/wifi/status.md`、`phase-{b,c}-design.md`、`settings-interface-audit.md` | living | QCA6390 Wi-Fi（PCIe/SMMU/MHI/ath11k/en0）设计与验收 |
 | `modules/video/design.md`、`m2-apple-d5500-spec.md`、`m2-iosurface-bind-table.md`、`m4-iosurface-nv12-spec.md`、`m5-iris2-encode-spec.md`、`m51-vtparavirt-ver3-spec.md` | living / 定稿 | IRIS2 / `AppleD5500` / `IOSurface` / `VtParavirt` `,ver=3` 硬件与协议权威规格（进度/架构权威在 `../package/drivers/Video/{PLAN,ARCHITECTURE}.md`） |

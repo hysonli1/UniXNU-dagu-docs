@@ -198,12 +198,19 @@
         icl_ma: numOf(map['power.charging.icl_ma']),
         fcc_ma: numOf(map['power.charging.fcc_ma']),
         active: numOf(map['power.charging.active'])
+      },
+      cp: {
+        active: numOf(map['power.cp.active']),
+        vbus_mv: numOf(map['power.cp.vbus_mv']),
+        ibus_ma: numOf(map['power.cp.ibus_ma']),
+        input_mw: numOf(map['power.cp.input_mw'])
       }
     };
     if (!anyVal(power.battery.soc, power.battery.voltage_mv, power.battery.current_ma,
       power.battery.temp_c, power.battery.fcc_mah, power.battery.rm_mah,
       power.pmic.usbin, power.pmic.charging,
-      power.charging.icl_ma, power.charging.fcc_ma, power.charging.active)) power = null;
+      power.charging.icl_ma, power.charging.fcc_ma, power.charging.active,
+      power.cp.active, power.cp.input_mw)) power = null;
 
     /* ---- sensor：霍尔 / 运动 / Hub 有效值 / TSENS 片上温感 / PMIC ADC5 热敏 ----
      * 全部 22 个节点同属 group "sensor"：BASIC 2 个（hall.lid / hall.tablet），
