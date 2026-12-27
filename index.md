@@ -15,7 +15,7 @@
 | **代码仓本地 HEAD** | `UniXNU-dagu @ 9c9fbb0`（D-038 全阶段收口：`9823260` 公开主仓自洽化 + `521073d` 启动参数小写 `0x` 位掩码与日志解耦 + `9c9fbb0` 19 模块 `ARCHITECTURE.md` 标准化与门禁；`../UniXNU/` 零改动，全部未 push） |
 | **文档仓本地 HEAD** | `_work @ HEAD`（已同步 `29dfd0e` / `02df537` 黄金基线：Wave D-2 Stage 3b 收口、路线图/资产/README 同步，未 push） |
 | **最新真机黄金镜像（已实测）** | `gen/img/boot-waved2-stage3b-pdarch-20261227-2118.img`（`02df537` Wave D-2 Stage 3b 最终收口：双泵直充 + USB-PD 策略/AMS 架构重构 + 实时管脚 VBAT 自愈，`169,926,656 B` / 162.1 MiB，SHA-256 `f62482d8…`） |
-| **最新离线编译待测镜像（D-038 收口）** | `gen/img/boot-d038-refactor-20261228-0419.img`（`UniXNU-dagu @ 9c9fbb0`，含 `9823260` + `521073d` + `9c9fbb0`，`169,926,656 B` / 162.1 MiB，SHA-256 `cbf35996…`，`build-all.sh kernel-boot` + `verify-boot-artifacts` + `check-device.sh` 44/44 PASS，待真机复测） |
+| **最新 D-038 收口镜像（已实机点亮）** | `gen/img/boot-d038-refactor-20261228-0419.img`（`UniXNU-dagu @ 9c9fbb0`，含 `9823260` + `521073d` + `9c9fbb0`，`169,926,656 B` / 162.1 MiB，SHA-256 `cbf35996…`，2026-12-28 04:33 已实机点亮只读自检全绿：`usb-20261228-043327.log`，RTC `build-epoch=04:18:41`、8 核、16 DebugUtil 标签、`SysHook 6/6`、`Apps SMMU gfsr=0`、全子系统在线、`klog_lost=0`；接 Mac 5V 未测 C-to-C 快充，仅 140 s 见 1 条 BT `uartSendFrameTimed` 告警且 `bluetoothd` 未崩） |
 | **上一真机黄金基线** | `gen/img/boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`a111466` Wave D-2 Stage 2b：开机默认 USB-PD + 9V/PPS 升压 + 5 s keep-alive，SHA-256 `305a8c50…`） |
 | **再上一基线（Safari）** | `gen/img/boot-webkit-gpu-mig-clean-20261224-1833.img`（`57716d9` Safari `WebKit.GPU` 持久 A650 VM + 6 项定向沙盒拒绝归零 + `AppleD5500` 574 帧零拷贝，SHA-256 `90fc33ff…`） |
 | **Wave D-1 基线** | `gen/img/boot-waved1-spu-wifiloc-20261223-1257.img`（Wave D-1 6 轴 CoreMotion/磁力计 + Wi-Fi 定位/自动时区，SHA-256 `a518d9be…`） |
@@ -67,11 +67,12 @@
 
 ### 2.2 已有模块的已知尾项与顺延观察（不阻塞）
 
-1. **远端推送**：所有本地提交均需经用户显式同意后推送至 `origin/main`（`UniXNU-dagu` 与 `_work` 独立仓库）。
-2. **电源/休眠（深睡遗留）**：自动息屏、电源键亮熄屏与原生 `AppleARMBacklight` 已闭环；长按物理电源键、设置页滑动关机与整机深睡（S2R）待后续评估。
-3. **显示与输入细节**：软键盘 `.?123` 宽度与自签 IPA 黑边适配；横屏 DPU 旋转/UBWC 减拷贝观察。
-4. **Sensors/亮度微调**：后置光感 `BU27030` 如需参与自动亮度可按 `0xFF00/0x08` 接入 `CBRearALSModule`；`sm8250_lsm6dso_0.json` `min_odr=20`（26 Hz）省电批处理观察。
-5. **视频与多媒体观察项**：WebCodecs `latencyMode:'realtime'`（`ftvc`）与超长循环回放 `videocodecd` 内存增长观察。
+1. **明日待处理 · 充电长时直充 R1/R2/R3**：详见 [`modules/charging/status.md`](modules/charging/status.md) §0.4（原始日志 `gen/bootlog/usb-20261227-233636.log`、`charging-extract-usb-20261227-231819.txt`）：R1 动态降额 `Source_Capabilities` 下 9/9 次 `pps-lost → Fixed 9V → HARD_RESET` 循环；R2 26 min 末段 `TUNE` VBUS 过冲 `10256 mV` 触发 `VBUS_ERRORHI + slave-hard-fault` 锁 `FAULT_LATCHED`（考虑补 `deadHi` 守卫并将故障拍 `REG0A/0B/0D/10/11` 升为 `INFO/WARN`）；R3 `Tskin 41.0°C` 无迟滞抖动评估。
+2. **远端推送**：所有本地提交均需经用户显式同意后推送至 `origin/main`（`UniXNU-dagu` ahead 3：`9823260`/`521073d`/`9c9fbb0`；`_work` ahead 3：`4cf12d5`/`e592ec9` + 本次充电取证记录提交）。
+3. **电源/休眠（深睡遗留）**：自动息屏、电源键亮熄屏与原生 `AppleARMBacklight` 已闭环；长按物理电源键、设置页滑动关机与整机深睡（S2R）待后续评估。
+4. **显示与输入细节**：软键盘 `.?123` 宽度与自签 IPA 黑边适配；横屏 DPU 旋转/UBWC 减拷贝观察。
+5. **Sensors/亮度微调**：后置光感 `BU27030` 如需参与自动亮度可按 `0xFF00/0x08` 接入 `CBRearALSModule`；`sm8250_lsm6dso_0.json` `min_odr=20`（26 Hz）省电批处理观察。
+6. **视频与多媒体观察项**：WebCodecs `latencyMode:'realtime'`（`ftvc`）与超长循环回放 `videocodecd` 内存增长观察。
 
 ---
 
@@ -79,7 +80,7 @@
 
 | 日期 | 里程碑 | 关键提交 / 黄金镜像（`gen/img/`） | 核心成果 |
 |---|---|---|---|
-| **2026-12-28** | **D-038 全阶段收口：公开主仓自洽化 + 启动参数小写 `0x` 位掩码 + 19 模块 `ARCHITECTURE.md` 标准化** | `UniXNU-dagu@9823260`..`9c9fbb0` / `_work@4cf12d5`..`HEAD`<br>`boot-d038-refactor-20261228-0419.img`（`cbf35996…`，离线验通待真机复测） | 6 个正式构建脚本迁入 `scripts/build/`（`_work/tools/build/` 留 3 个转发壳），清理 `package/_NO_USE/` 与冗余 tmp/资产；16 条自研启动参数收口为显式小写 `0x` 位掩码并解耦 `DebugUtil` 日志标签（`521073d`）；19 模块统一为唯一 6 节 `ARCHITECTURE.md`、删除 4 份退役根文档并接入 `check-modules.py` 门禁（`9c9fbb0`）；`build-all.sh kernel-boot` + `verify-boot-artifacts` + `check-device.sh` 44/44 全绿 |
+| **2026-12-28** | **D-038 全阶段收口：公开主仓自洽化 + 启动参数小写 `0x` 位掩码 + 19 模块 `ARCHITECTURE.md` 标准化** | `UniXNU-dagu@9823260`..`9c9fbb0` / `_work@4cf12d5`..`HEAD`<br>`boot-d038-refactor-20261228-0419.img`（`cbf35996…`，✅ 04:33 实机点亮只读自检全绿） | 6 个正式构建脚本迁入 `scripts/build/`（`_work/tools/build/` 留 3 个转发壳），清理 `package/_NO_USE/` 与冗余 tmp/资产；16 条自研启动参数收口为显式小写 `0x` 位掩码并解耦 `DebugUtil` 日志标签（`521073d`）；19 模块统一为唯一 6 节 `ARCHITECTURE.md`、删除 4 份退役根文档并接入 `check-modules.py` 门禁（`9c9fbb0`）；`build-all.sh kernel-boot` + `verify-boot-artifacts` + `check-device.sh` 44/44 全绿；2026-12-28 04:33 真机点亮自检全绿（`usb-20261228-043327.log`，接 Mac 5V 未测 C-to-C 快充，140 s 见 1 条 BT `uartSendFrameTimed` 告警且 `bluetoothd` 未崩） |
 | **2026-12-27** | **Wave D-2 Stage 3a/3b：双 SC8551A 2:1 直充 + USB-PD 策略/AMS 架构收口** | `UniXNU-dagu@17a867b` / `9cd5dbc` / `02df537`<br>`boot-waved2-stage3b-pdarch-20261227-2118.img`（`f62482d8…`，✅ 已实测） | 开机默认双 SC8551A 2:1 直充（200 ms 节拍、`rampingUp` 禁卸副泵、`BUS_OCP 0xAF`、`4200/4450 mV` 压阶 `100 mV` 下行迟滞、空闲零 I2C）；USB-PD Core FSM 统一 CP-PPS 策略权威（降额 `Source_Capabilities` 保持 PPS）+ 非 PPS 默认 Fixed 9V/2A（保留纯 5V 15W）+ AMS 串行屏障与 1 s 超时恢复；`dagu_dc_cp_vbat_mv()` 实时管脚电压 + `VBUS_ERRORHI/LO` 守卫 + `ENABLE_CP→PRE_TUNE` 自愈 + `DaguBatteryHub` 零延迟唤醒；`power.cp.*` / OSD / `DaguDiag` / `web-diag` 闭环。热机 14% SOC 实测头端 **59.0 W** / 平板端 **53.0 W**（ΔI 11 mA）；`pdarch` 410/0 TX、3× C-to-C 一次拉起零 `HARD_RESET`/零 `cp-no-switch`、25°C 冷机 ~44 W 与 A-to-C 18 W / Mac 15 W 交叉全通；`check-device.sh` 44/44（charging 8,672 + battery 253 + diagd 542 checks）+ `CoreTests` 494/494 PASS |
 | **2026-12-26–27** | **横屏单趟直画 100–115 FPS + SDE Rotator R3 方案 I + GPU 前端瘦身 + SMP/SPMI 加固** | `UniXNU-dagu@bd94919`、`4cae101`..`936653c`（本地提交，未 push） | SMP 启动变量 PoC 刷缓存与 SPMI 共享等待 `IODelay` 加固；SM8250 SDE Rotator R3（`mdss_rotator@aea8800` 460 MHz + UBWC 4.0）完整保留驱动与 `DRO0/1/2` 桥接；方向 A `QuartzCore` `text_fixups` 横屏单趟直画 `1600×2560, rot=0` 实测 **100–115 FPS** 与竖屏持平、`disp.rotstatus jobs=0`；退役用户态 Metal 旋转补丁并瘦身 iOS 17 前端补丁与台账 |
 | **2026-12-24（晚）** | **Wave D-2 Stage 2b：USB-PD 9V/PPS 升压 + 5 s keep-alive + PowerSource 上报** | `UniXNU-dagu@a111466`<br>`boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`305a8c50…`，✅ 已实测） | 开机默认 `dagu-pd=1`（`SAFE_5V`；`dagu-pd=0` 禁用、`dagu-pd-9v=1` 选 9 V）；SMB5 `USBIN_ADAPTER_ALLOW_OVR (0x1344)` 白名单 `{0x01,0x02,0x08}` 与 `CONTINUOUS -> REQUEST -> PS_RDY -> FORCE_9V/FORCE_5V` 精确时序；9 V 只夹输入 `ICL <= 2000 mA`、保留电池 `FCC = 3000 mA`；`DaguBatteryHub -> DaguPowerSource` 发布 `kIOPSFamilyCodeUSBCPD (0xE000400A)` + 真实电压/电流/瓦数。小米 90W C-to-C：6 PDO（含 `PDO#5 PPS 3600-11000mV 6100mA 67.10W`），Fixed 9V/2A 18 W（`allow 0x08 -> 0x02`，`pd-hv icl=2000mA fcc=3000mA`），PPS 8.5V/2A 17 W 持续 22.6 s、`ppsKA=4/0`；总 72/72 SPMI IRQ（0 spurious）、`tx=13/0`、`rx=26`、0 错误；host 7,201 checks PASS（charging 5,771 + battery 253 + spmi 1,177），`check-modules --check-unixnu-clean` PASS |

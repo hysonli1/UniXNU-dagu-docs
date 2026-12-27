@@ -1,6 +1,6 @@
 # `dagu` 充电子系统状态（PM8150B SMB5 安全提流 + 软件 JEITA · Wave D-2 快充/USB-PD）
 
-> **当前（2026-12-27 ✅ Wave D-2 全线验通收口）**：Stage 1（`3ebce7e` / `512d6ed`）→ Stage 2a（`e4862ea`）→ Stage 2b（`a111466`）→ Stage 3a（`17a867b`）→ Stage 3b（`9cd5dbc` → `02df537`）全部真机验通并本地提交——事件驱动 USB-PD 3.0 Sink/AMS 串行化、非 PPS 默认 Fixed 9V/2A（纯 5V 主机保留 15W）、双 SC8551A 2:1 直充 50/50 均流（默认开启，热机头端 **59.0 W** / 平板端 **53.0 W** / 电池净充 **+42.4 W**；25°C 冷机按原厂阶梯表稳跑 ~44 W）、动态降额保持 PPS 零 `HARD_RESET`、实时管脚 `masterVbatMv` 窗口守卫 + `ENABLE_CP→PRE_TUNE` 自愈、`DaguBatteryHub` 零延迟唤醒与 `power.cp.*` / OSD / `DaguDiag` / `web-diag` 有符号净功率及输入功率展示闭环完成。
+> **当前（2026-12-28 · Wave D-2 主线已收口，新增 R1/R2/R3 长跑取证待处理）**：Stage 1（`3ebce7e` / `512d6ed`）→ Stage 2a（`e4862ea`）→ Stage 2b（`a111466`）→ Stage 3a（`17a867b`）→ Stage 3b（`9cd5dbc` → `02df537`）全部真机验通并本地提交——事件驱动 USB-PD 3.0 Sink/AMS 串行化、非 PPS 默认 Fixed 9V/2A（纯 5V 主机保留 15W）、双 SC8551A 2:1 直充 50/50 均流（默认开启，热机头端 **59.0 W** / 平板端 **53.0 W** / 电池净充 **+42.4 W**；25°C 冷机按原厂阶梯表稳跑 ~44 W）、实时管脚 `masterVbatMv` 窗口守卫 + `ENABLE_CP→PRE_TUNE` 自愈、`DaguBatteryHub` 零延迟唤醒与 `power.cp.*` / OSD / `DaguDiag` / `web-diag` 有符号净功率及输入功率展示闭环完成。**2026-12-27 晚长时实机充电只读取证（`usb-20261227-233636.log`）新发现 R1/R2 两项长跑直充缺陷及 R3 温控抖动观察，已登记于 `§0.4` 待次日确认修复方案（充电代码暂未改动）**。
 
 > 状态：**M5 充电 Step 1（`v59` 只读摸底）+ Step 2（`v60` 提流）均已真机验收（2026-12-10）**——Mac USB-C 口从「广告 3.0 A、实跑 500 mA」提到 `icl=2500/2500/2500/2500 mA` + `fcc=2500 mA`，电池由**持续掉电**翻转为**净充入 `−1305 mA`**。
 > **唯一事实源**：代码 `package/drivers/Power/charging/`（`DaguCharging.{h,cpp}` / `DaguChargingCore.h`、`DaguUsbPd.{h,cpp}` / `DaguUsbPdCore.h`、`DaguSc8551.{h,cpp}` / `DaguSc8551Core.h`、`DaguDirectChg.{h,cpp}` / `DaguDirectChgCore.h`、`DaguFastChgProbe.{h,cpp}` / `DaguFastChgProbeCore.h`）、`package/drivers/Power/battery/`（`DaguBatteryHub.*` + `fuel/DaguFuelGauge*` + `source/DaguPowerSource.*`）、公共层 `package/soc/Qcom/spmi/QcomSpmiV5.h`（SPMI PMIC arbiter v5，全树唯一一份）、构建 `package/drivers/Power/build.mk` + `scripts/dagu/module.mk`、控制台 `chg.*`（含 `chg.fastprobe`、`chg.pd`、`chg.cp`）、遥测 `power.cp.*`（`active`/`vbus_mv`/`ibus_ma`/`input_mw`）。本文只记录**策略与红线、验收证据、后续优化**，不重复寄存器细节与代码注释。
@@ -54,6 +54,26 @@
   * `boot-waved2-stage3b-polish-20261227-2047.img`（`usb-20261227-205934.log`）：验通小米 A-to-C `Fixed 9V/2A (18W)`、Mac `5V/3A (15W)` 与热重插零 `BUS_OCP` 报错，并抓出动态降额 `HARD_RESET` 与滞后 `VBAT` `cp-no-switch`。
   * **`boot-waved2-stage3b-pdarch-20261227-2118.img`**（SHA-256 `f62482d866cf69a5021314cdbda62ea39b70ececbf557bb5b6c8598436a8edac`，`usb-20261227-213720.log`）：**全通验收**——410 笔 PD TX 零失败/零超时/零拒包/零 AMS 超时；3 次 C-to-C 90W PPS 全部一次拉起零 `HARD_RESET`/零 `cp-no-switch`（ΔI 3–39 mA；25°C 冷机内阻升高在 8.2 A 触 `4200 mV` 按原厂 `jeita-step-cfg-dagu.dtsi` 降 `4950 mA` 稳跑 ~44 W 平板端 / 47.5 W 头端）；交叉插拔 A-to-C 18 W 与 Mac 15 W 正常。
 - **物理功率口径澄清**：`PDO#5 11 V × 6.1 A = 67.1 W` 是充电头铭牌及 220V 市电端标称；1S2P + 2:1 电荷泵把平板口 `VBUS` 物理钳在 `2×VBAT + I·R_cp ≈ 8.85–8.95 V`（`<4200 mV` 满流段），因此平板端 `VBUS×IBUS` 物理极值约 **53–54 W**（头端 ~**59–60 W**、市电端 ~**65–66 W**）。
+
+### 0.4 2026-12-27 晚长时实机充电只读取证与待处理项（R1/R2/R3，待次日处理）
+
+- **取证产物与现场复查**（未改充电代码、未执行写命令）：
+  * 主日志：`gen/bootlog/usb-20261227-233636.log`（`1,048,577 B` / `7,176` 行，uptime `1187–7699 s`）；首抓切片：`gen/bootlog/charging-extract-usb-20261227-231819.txt`（`184,579 B` / `928` 行，首抓原件在 ~23:30 被外部删除，充电行已按原行号留存）。
+  * 23:18–23:59 接 Mac 5V/3A 复查无残留硬件故障：`flt=0`、`wdt=0`、`txFail=0`、`txTmo=0`、`rej=0`、`amsTmo=0`、`spurious=0`、`fuelErr=0`、`pmicErr=0`，两颗 SC8551A `id=0x51` 应答正常（`chg.fastprobe` 仅见 5V 空闲期正常的 `0A=0x20 VBUS_ERRORLO`）。
+- **R1（高优先 · 22:14–22:15 复现 9/9 次 / 75 s · 动态降额 caps 致 `HARD_RESET` 循环）**：
+  * 现象与链条：双泵起振拉流（`IBUS=1867 mA`，`L941`）后源端发降额 `Source_Capabilities`（`L943`：PDO#3 `15V/1800mA`、PDO#4 `20V/1350mA`、PDO#5 PPS `6100→4850 mA / 53.35 W`、PDO#6 `90→72 W`，`L948`）→ `cp: tune -> exit (why=pps-lost)`（`L950`）→ sink 回 **Fixed 9V/2A**（`allow=0x02` → `contract READY: Fixed pdo#2 9000mV 2000mA`，`L955–956`）→ 源端发 `HARD_RESET`（`L958`，共 9 次 `#10..#27`，对应 9 次降额 `L948/1140/1198/1291/1439/1691/1811/1870/2007`）→ 断链自动重插循环。全程无 `Source_Capabilities dropped CP-PPS` WARN、无 `AMS timeout`。
+  * 涉及代码：`DaguUsbPdCore.h:1004-1030,1060-1097,1225-1249`、`DaguUsbPd.cpp:917-1030,1226-1288,1925-1963`、`DaguDirectChg.cpp`。
+  * 未确认：降额拍 `gPd.fsm.cpPpsActive` 的真实值及为何未生效；源端为何从 21:35 不降额变为 22:14 拉流即降额。
+  * 验收判据：CP 拉流后收到降额 caps 时应出现 `contract READY: PPS pdo#5 …4850mA`，无 `allow=0x02` / `Fixed pdo#2 9000mV` / `HARD_RESET`；`chg.pd` 的 `hr=` 不增、`cpPps=1(xxxxmV/4850mA)`、`IBAT > 4 A`。
+- **R2（高优先 · 23:14 26 min 直充末段 · `TUNE` VBUS 过冲致 `slave-hard-fault` 锁 `FAULT_LATCHED`）**：
+  * 现象与链条：`cap` 从 `7400 mA` 回升 `9800 mA`（`L5260→L5271`）后 `4.17 s` 内（`6365.02→6369.19 s`）`TUNE` 抬压 `req 9780→10080 mV / 4950 mA`，实测 `VBUS` 由 `9131` 冲至 **`10256 mV`**（超 `deadHi = 2×cpVbat+900 = 9150 mV` 约 `1.1 V`；`PRE_TUNE`/`ENABLE_CP` 有 `deadHi` 守卫，而 `TUNE` 仅在 `vbusErrHi` 时 `−20 mV/拍`，`DaguDirectChgCore.h:1232-1256`）→ master `VBUS_ERRORHI` + `slave-hard-fault`（`L5274–5281`）→ `dagu_sc8551_emergency_stop_all()` 锁 `FAULT_LATCHED`。拔线自动清锁，重插（`L5318–5352`）可正常起振。
+  * 涉及代码：`DaguDirectChgCore.h:686-696,733-751,1062-1108,1232-1256`、`DaguSc8551Core.h:463-490`、`DaguSc8551.cpp:715-825`、`DaguDirectChg.cpp:174-190`。
+  * 未确认：故障拍具体锁存位（候选 `REG0A CONV_OCP_FLAG/SS_TIMEOUT_FLAG` 或 `REG10/11 BUS_OCP`；`DaguSc8551.cpp:779` 遥测默认仅 `LOG_DEBUG` 未落盘，且 `0x11/0x0E` 读即清）。
+  * 次日修复选项：① 为 `TUNE` 补 `deadHi` / `vbusErrHi` 主动降压守卫；② 将硬故障拍 SC8551A 故障寄存器（`REG0A/0B/0D/10/11`）升级为 `LOG_INFO`/`LOG_WARN` 打印。
+- **R3（低优先 · 非故障、设计内温控抖动）**：`Tskin` 在 `40.9–41.0°C` 无迟滞触发 5 次 `slave-shed` / 5 次 `reengage`（`L4337–L5135`，`5489–6268 s` 持续 13 min 在 ~22 W ↔ ~31 W 间切换；`DaguDirectChgCore.h:134-136,1173-1212`），次日评估是否增加迟滞。
+- **已排除**：热关断（峰值 `Tdie 52.0°C` / `Tbatt 36.2°C` / `Tskin 41.8°C` / `Tconn 34.3°C` / `Tpmic 60.2°C`，均远低于阈值）、看门狗（`wdt=0`、`0B=0x42`）、`BAT_OVP`/`BUS_OVP`/`BUS_OCP`（故障前单泵最大 `~2.53 A`）、SPMI/PD IRQ 故障（`txFail=0, txTmo=0, rej=0, amsTmo=0, spurious=0`）。
+- **次日复现抓日志命令**：D-038（`521073d+`）镜像使用 `log.level power d 0x18`（仅 `PD|CP`）或 `log.level power d 0x3f`（全部 power 子通道；旧 `02df537` 镜像为 `log.level core power d`），捕获故障拍 `sc8551:` 寄存器与 `usbpd:` 降额重钳位日志。
+
 
 ---
 
@@ -114,7 +134,7 @@ Step 1 由 `package/drivers/Power/battery/pmic/DaguPmicPower.*`（原 `package/S
 
 | 项 | 值 |
 |---|---|
-| 引导参数 | `dagu-chg`：缺省/`1` = 允许写四个白名单寄存器；`0` = 只读 probe（照常打一整轮决策，便于不写就量一次启动） |
+| 引导参数 | D-038（`521073d`）起已收口为单条显式小写十六进制位掩码 `dagu-power=0x7f`（缺省 `0` 关闭/静默，替代旧 `dagu-chg`/`dagu-pd`/`dagu-cp`/`dagu-cp-dual`，详见 `package/drivers/Power/ARCHITECTURE.md`） |
 | 节拍 | `dagu_charging_tick()` 由板级 10 ms 心跳驱动，每 `100` tick（1 s）跑一轮；不自己开定时器 |
 | 控制台 | `chg.status`（端口档位/温区/上次决策/已编程寄存器/计数器）、`chg.limit <mA>`（双轨临时上限，0 = 清除，夹到 3000 mA 且不超端口行）、`chg.en <0/1>`（立刻挂起/恢复输入）、`chg.apply`（无视寄存器现状整轮重下）、`chg.help` |
 | 依赖方向 | 温度经 `dagu_sensor_get_battery_temp_dc()` **弱导入**（无 Sensors 也能链接，缺读数走保守行）；`chg.*` 由 `package/drivers/Usb` 弱导入 |
@@ -152,3 +172,4 @@ sh package/drivers/Sensors/tests/run-host-tests.sh
 | Wave D-2 Stage 3a / 3b 镜像与日志 | `UniXNU-dagu@17a867b` / `9cd5dbc` / **`02df537`**；`gen/img/boot-waved2-stage3b-rampfix-20261227-1758.img`、`boot-waved2-stage3b-polish-20261227-2047.img`、`boot-waved2-stage3b-pdarch-20261227-2118.img`（`f62482d8…`）；`gen/bootlog/usb-20261225-010126.log`、`usb-20261227-{202234,205934,213720}.log` |
 | Stage 2a–3b 策略、白名单与架构 | `package/drivers/Power/charging/{DaguUsbPdCore.h,DaguDirectChgCore.h,DaguSc8551Core.h,DaguChargingCore.h}`、`package/drivers/Power/battery/DaguBatteryHub.cpp` |
 | Stage 3b 最终门禁 | `scripts/check-device.sh` **44/44 PASS**（charging **8,672** + battery **253** + diagd **542** checks）；`DaguDiag` `CoreTests` **494/494 PASS**；`check-modules.py --check-unixnu-clean` PASS |
+| 2026-12-27 晚长时充电取证（R1/R2/R3） | `gen/bootlog/usb-20261227-233636.log`、`gen/bootlog/charging-extract-usb-20261227-231819.txt`、`§0.4`（待次日处理，充电代码暂未改） |

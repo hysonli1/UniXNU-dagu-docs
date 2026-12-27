@@ -50,7 +50,7 @@
 | 产物 | 大小 | SHA-256 |
 |---|---|---|
 | `../../gen/img/boot-waved2-stage3b-pdarch-20261227-2118.img`（**现行真机黄金镜像，已实测**，`02df537`） | 169,926,656 B | `f62482d866cf69a5021314cdbda62ea39b70ececbf557bb5b6c8598436a8edac` |
-| `../../gen/img/boot-d038-refactor-20261228-0419.img`（**最新 D-038 收口待测镜像，离线验通待真机复测**，`9c9fbb0`） | 169,926,656 B | `cbf35996ab015f6365a95623c6fd76cf83f48ac8f86863daebbcabfb978195c3` |
+| `../../gen/img/boot-d038-refactor-20261228-0419.img`（**最新 D-038 收口镜像，2026-12-28 04:33 已实机点亮只读自检全绿**，`usb-20261228-043327.log`，Mac 5V 未测 C-to-C 快充，`9c9fbb0`） | 169,926,656 B | `cbf35996ab015f6365a95623c6fd76cf83f48ac8f86863daebbcabfb978195c3` |
 | `out/.../kernel/kernel.macho`（D-038 配套构建） | 138,924,032 B | `260259d663f3882ad819dd296b95147efce5b7c33cf97565d8d3f8e26e73c6e1` |
 | `out/.../payload/payload.img`（D-038 配套构建，无 Data seed） | 167,772,160 B | `7ea97f683a6af7c0f5446c3d2e2f8eb60f4d370029ec73ba3d5ea5e924d159bb` |
 | `build/hooks/ipados-17.7.11-21H461-addon.bin`（D-038 配套构建） | 25,544,568 B | `47ac3193f66a214fec865f81a93f0fceb11ddaeed9cec7cc74d29be92b7cb74e` |
