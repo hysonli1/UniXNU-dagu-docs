@@ -1,6 +1,6 @@
 # 资产：仓库 / 工具 / 外部输入
 
-更新：**2026-12-17**
+更新：**2026-12-27**
 原则：二进制与专有大文件**不进 git**（`AGENTS.md` §6）；这里只登记「名字 + 大小 + 路径 +（能算的）sha256」。
 
 ## 1. 本机工作仓库（`/Users/lihaisong/Desktop/work/unixnu/unixnu-dagu/`）
@@ -8,9 +8,9 @@
 | 仓库 | 角色 | 远端 | 能否改 |
 |---|---|---|---|
 | `UniXNU/` | 官方框架：构建系统、组件目录、OS profile、patch series | `UniXNU/UniXNU` | ❌ 零修改（上游 PR 才行） |
-| `UniXNU-dagu/` | dagu 设备仓库：`board.toml`、defconfig、DTS、18 条补丁、脚本、`package/{core,soc,drivers,_NO_USE}` | `git@github.com:lihaisong1/UniXNU-dagu.git` | ✅ 主修改区 |
+| `UniXNU-dagu/` | dagu 设备仓库：`board.toml`、defconfig、DTS、22 条补丁、脚本、`package/{core,soc,drivers,_NO_USE}` | `git@github.com:hysonli1/UniXNU-dagu.git` | ✅ 主修改区 |
 | `UniXNU-dagu/_work/` | 独立文档与工具仓库（全局看板、决策、知识、模块底账、构建/取证/Web 诊断工具） | `UniXNU-dagu-docs` | ✅ 独立提交 |
-| `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、DTB | `lihaisong1/UniXNU-uefi-dagu` | ✅ 可改 |
+| `uefi-dagu/` | Mu-Silicium 固件：`Platforms/Xiaomi/daguPkg/`、BootShim、DTB | `hysonli1/UniXNU-uefi-dagu` | ✅ 可改 |
 
 > 推送原则：未经用户明确许可**不 push**（D-006）。
 

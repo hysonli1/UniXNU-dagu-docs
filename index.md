@@ -12,8 +12,8 @@
 
 | 基线项 | 当前真值 |
 |---|---|
-| **代码仓本地 HEAD** | `UniXNU-dagu @ 02df537`（Wave D-2 Stage 3b 全线验通收口；含 `4cae101`..`936653c` 横屏单趟直画/SDE Rotator R3/GPU 前端瘦身与 `bd94919` SMP/SPMI 加固；`../UniXNU/` 零改动，全部未 push） |
-| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 `02df537` 黄金基线：Wave D-2 Stage 3b 收口与 `DaguDiag`/`web-diag` 功率展示同步，未 push） |
+| **代码仓本地 HEAD** | `UniXNU-dagu @ 29dfd0e`（含 `02df537` Wave D-2 Stage 3b 代码收口与 `29dfd0e` 公开 `README.md` 同步；含 `4cae101`..`936653c` 横屏单趟直画/SDE Rotator R3/GPU 前端瘦身与 `bd94919` SMP/SPMI 加固；`../UniXNU/` 零改动，全部未 push） |
+| **文档仓本地 HEAD** | `_work @ HEAD`（已同步 `29dfd0e` / `02df537` 黄金基线：Wave D-2 Stage 3b 收口、路线图/资产/README 同步，未 push） |
 | **最新真机黄金镜像（已实测）** | `gen/img/boot-waved2-stage3b-pdarch-20261227-2118.img`（`02df537` Wave D-2 Stage 3b 最终收口：双泵直充 + USB-PD 策略/AMS 架构重构 + 实时管脚 VBAT 自愈，`169,926,656 B` / 162.1 MiB，SHA-256 `f62482d8…`） |
 | **上一真机黄金基线** | `gen/img/boot-waved2-stage2b-usbpd-elevate-20261224-2039.img`（`a111466` Wave D-2 Stage 2b：开机默认 USB-PD + 9V/PPS 升压 + 5 s keep-alive，SHA-256 `305a8c50…`） |
 | **再上一基线（Safari）** | `gen/img/boot-webkit-gpu-mig-clean-20261224-1833.img`（`57716d9` Safari `WebKit.GPU` 持久 A650 VM + 6 项定向沙盒拒绝归零 + `AppleD5500` 574 帧零拷贝，SHA-256 `90fc33ff…`） |
