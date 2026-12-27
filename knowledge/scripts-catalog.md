@@ -13,7 +13,7 @@
 | 设备仓 `scripts/dagu/userland/`（**7 个**） | 手工触发的用户态/GPU/音频/信任/蓝牙/Wi-Fi/诊断编译脚本，**不被 `dagu.mk` 自动调用**。详见 §1.7 |
 | 设备仓 `scripts/dagu/tests/`（**1 个**） | `test_single_apfs_builder.py`：单容器镜像构建器端到端测试（`hdiutil` 挂到 `/tmp` 下的显式 mountpoint，手工跑） |
 | 设备仓 `package/{core,soc,drivers}/*/build.mk`（**19 个**） | 严格「1 个模块目录 = 1 个 `.a`」（`core` 3 + `soc` 1 + `drivers` 15），由 `scripts/dagu/dagu.mk` 显式 `include`（注释该行即禁用） |
-| `_work/tools/build/`（**6 个现役**） | `build-all.sh`（新增 `hooks` 子步骤）、`build-boot.sh`（自动加载 `build/hooks/hooks-build.env`）、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`verify-boot-artifacts.py`。详见 §2 |
+| 设备仓 `scripts/build/`（**6 个现役**，2026-12-27 自 `_work/tools/build/` 迁入） | `build-all.sh`（新增 `hooks` 子步骤）、`build-boot.sh`（自动加载 `build/hooks/hooks-build.env`）、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`verify-boot-artifacts.py`。详见 §2 |
 | `_work/tools/{forensics,monitor,web-diag,dual_sys}/` | 性能取证（`dagu-trace.py`/`dagu-cdc.py`）、串口监控、Web 测试台与双系统工具 |
 
 **2026-12-17 归档/清理**（都能从 git 历史取回；`package/_NO_USE/` 不参与构建）：
@@ -90,7 +90,7 @@
 
 > 这 7 个脚本**不进 `dagu.mk`**：用户态产物由 OsProfile / SysHook manifest（`package/core/OsProfile/hooks/<profile>/*.toml`）声明挂载，改完后跑 `build-all.sh hooks` 重新编排，再 `build-boot.sh` 重打 payload/bootimg。
 
-## 2. 构建辅助入口（`_work/tools/build/`，6 个现役；人工跑，或互相调用）
+## 2. 构建辅助入口（主仓 `scripts/build/`，6 个现役；`_work/tools/build/*.sh` 仅留转发壳）
 
 | 文件 | 作用 | 备注 |
 |---|---|---|

@@ -1,20 +1,19 @@
 # `_work/tools` —— 客制化构建封装与工具
 
 > 设备仓 `scripts/` 与 `scripts/dagu/`（GNU Make `dagu.mk` + 19 个 `package/{core,soc,drivers}/*/build.mk`，详见 `knowledge/scripts-catalog.md`）存放随代码提交的构建/打包/门禁脚本。
-> 人用的封装、取证、设备操作工具放这里（`_work` 独立仓），入口统一是 `tools/build/build-all.sh`。
+> 人用的取证、设备操作、诊断工具放这里（`_work` 独立仓）；正式构建入口已迁至主仓 `scripts/build/build-all.sh`，`tools/build/*.sh` 仅保留转发壳。
 
 ## 1. 工具清单与用法
 
-### 1.1 `build/` —— 构建封装（最常用）
+### 1.1 `build/` —— 兼容转发壳（正式脚本已迁至主仓 `scripts/build/`）
 
-| 脚本 | 用途 | 用法示例 |
-|---|---|---|
-| `build-all.sh` | **总入口**：按改动选择目标/预设，末尾自动 verify；含 `hooks` 步骤（SysHook 编排）与 `--dry-run` | `build-all.sh plan`；`build-all.sh boot`；`build-all.sh hooks-boot`；`build-all.sh kernel-boot`；`build-all.sh image`；首次树 `build-all.sh hooks all`；`build-all.sh --dry-run` 只打印每步命令 |
-| `build-boot.sh` | kernel→可刷 boot.img：**自动加载** `build/hooks/hooks-build.env`（`NO_HOOKS=1` 关）并据此生成 `build/hooks/owner-trust.bundle`、注入 `--gpu-addon`、Data seed、`[ui] scale=4`，跑 verify；不编内核 | `bash _work/tools/build/build-boot.sh`（默认就用上次 compose 的 hooks）；`NO_HOOKS=1 bash …` 出裸 payload；`EXTRA_KERNEL_ARGS="data-reset=1"` 一次性首装镜像；`--help` 看全部开关 |
-| `defconfig-dagu.sh` | 唯一受支持的 `.config` 刷新入口（改 defconfig/fragments 后必须跑） | `defconfig-dagu.sh` |
-| `config-freshness.py` | 守卫：`.config` 输入变了就拒绝编译（由 defconfig/build-all 调用） | 一般不用手动跑 |
-| `inject-menu-ui.py` | 往 payload 的 `unixnu.toml` 写 `[ui]`（裸 `unixnu build payload` 不写） | 由 `build-boot.sh` 调用 |
-| `verify-boot-artifacts.py` | 打包门禁：trust cache、`[ui]=4`、kernel/payload/boot 哈希 | 由 build-all/build-boot 末尾调用 |
+6 个正式构建脚本（`build-all.sh`、`build-boot.sh`、`defconfig-dagu.sh`、`config-freshness.py`、`inject-menu-ui.py`、`verify-boot-artifacts.py`）已迁入公开主仓 `UniXNU-dagu/scripts/build/`，使主仓不依赖 `_work/` 也能独立编译与验包。本目录仅保留 3 个薄转发壳：
+
+| 脚本 | 行为 |
+|---|---|
+| `build-all.sh` | 提示已迁移并 `exec scripts/build/build-all.sh "$@"` |
+| `build-boot.sh` | 提示已迁移并 `exec scripts/build/build-boot.sh "$@"` |
+| `defconfig-dagu.sh` | 提示已迁移并 `exec scripts/build/defconfig-dagu.sh "$@"` |
 
 > SysHook 编排器本身在设备仓 `scripts/dagu/compose-hooks.py`（`build-all.sh hooks` 只是薄封装）：把 `package/core/SysHook/hooks/<os-profile>/*.toml` 一次编成 `build/hooks/{<profile>-addon.bin, hooks-trust.json, hooks-build.env}`，`build-boot.sh` 自动消费最后那个文件。
 > 2026-12-17 起 `build-userdata.sh` / `make-sparse.py` 已下沉到设备仓 `scripts/dagu/build-single-apfs-image.py`（Wave 2 单 47 GiB APFS 整盘镜像自带 raw + sparse 编码与自检），本目录不再保留；`build-all.sh userdata` 会打印完整替代命令并非 0 退出。
@@ -109,7 +108,7 @@ python3 _work/tools/forensics/dagu-cdc.py sym 0xfffffff00700e514 0x100004a20
 
 ## 2. 改动 → 编译/打包组合（核心）
 
-入口：`_work/tools/build/build-all.sh <target...>`，多目标按依赖顺序执行。
+入口：主仓 `scripts/build/build-all.sh <target...>`（`_work/tools/build/build-all.sh` 仅作转发），多目标按依赖顺序执行。
 
 | 改动位置 | 该跑什么 | 说明 |
 |---|---|---|
@@ -141,4 +140,4 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://ghproxy.net/https://gith
 - 2026-11-30：`forensics/tests/`（旧 Data 卷冒烟测试）删除；`dump-data-store.py`/`rebuild-data-image.py` **保留**，已移到 `forensics/data-store/`，仍是 `modules/display/notes.md` §4 的现役 Data 卷取证路线。
 - 2026-12-06：删除 `forensics/bootlog-tools/hosted/`（默认路径已坏且跟踪了 `last-run.log`）与 `gpu-user/`（陈旧 ABI 二进制/dSYM），需要时查 `_work` 仓 git 历史。
 - 2026-12-17：`build/` 对齐 Wave 2 单 47 GiB APFS 容器 —— `git rm build/build-userdata.sh build/make-sparse.py`（历史在 `_work` git 里），`build-all.sh` 新增 `hooks` 步骤与 `--dry-run`，`build-boot.sh` 自动加载 `build/hooks/hooks-build.env`（`NO_HOOKS=1` 关）。
-- 路径：`build/*.sh` 的 `SCRIPT_DIR` = `_work/tools/build`，设备仓由 `$SCRIPT_DIR/../../..` 推得；同级脚本用 `$SCRIPT_DIR` 互相调用。
+- 2026-12-27：6 个正式构建脚本迁入主仓 `scripts/build/`（`DEV_ROOT`/`ROOT` 改为 `$SCRIPT_DIR/../..`），`_work/tools/build/` 仅保留 3 个 `.sh` 转发壳并移除已退役的 `tools/dagulab-app/`。

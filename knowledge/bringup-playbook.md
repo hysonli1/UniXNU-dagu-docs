@@ -87,10 +87,10 @@
 1. **模块构建契约（`package/<layer>/<Module>/build.mk`）**：由 `scripts/dagu/dagu.mk` 显式 `include`，`scripts/dagu/module.mk` + `scripts/dagu/dagu-cc.py` 负责编译、`DEPS` 自动补编、`.d` 增量与 Mach-O 门禁；复用 `build/xnu/ios-obj/.../IOPlatformExpert.cpo.json` 编译记录，通过 `UNIXNU_DEVICE` 解析仓库路径，产出 `lib<Module>.a` 与 `build-report.json`。仅 4 类特异脚本仍留在 `scripts/dagu/`（`dagu-gop-display.py` / `dagu-media-video.py` / `dagu-ufs-disk.py` / `dagu-wifi.py`），挂各自 `build.mk` 下。
 2. **三处接入**：
    - `board.toml` `[kernel] archives`（**整体替换，不是追加**，arch 层 8 项须重列）；embedded 组件同步登记 `[kernel.embedded_components]`；
-   - `configs/dagu_defconfig` `CONFIG_XNU_EXTRA_LD_ARCHIVES`（改完必跑 `_work/tools/build/defconfig-dagu.sh` 刷新 `.config`）；
+   - `configs/dagu_defconfig` `CONFIG_XNU_EXTRA_LD_ARCHIVES`（改完必跑 `scripts/build/defconfig-dagu.sh` 刷新 `.config`）；
    - `board.toml` `kernel_args`（**硬上限 1000 字节**，关键开关放最前）。
 3. **编译期自证**：vtable 槽数/抽象槽/实例大小校验、`original-bindings.S` 符号守恒、late 对象与普通对象 import 集合一致。
-4. **构建与产物门禁**：统一通过 `_work/tools/build/build-all.sh <target>`（内核/驱动用 `kernel-boot`，纯 ADT/args 用 `boot`，UEFI 用 `uefi-boot`），必须通过 `_work/tools/build/verify-boot-artifacts.py`（trust cache / `[ui] scale=4` / `kernel_args` / 三产物 SHA-256）。
+4. **构建与产物门禁**：统一通过 `scripts/build/build-all.sh <target>`（内核/驱动用 `kernel-boot`，纯 ADT/args 用 `boot`，UEFI 用 `uefi-boot`），必须通过 `scripts/build/verify-boot-artifacts.py`（trust cache / `[ui] scale=4` / `kernel_args` / 三产物 SHA-256）。
 
 **交付物**：`build.mk` + 配置接线 + `build-report.json` + 归档镜像路径与 SHA-256。
 **门禁**：① 退出码 0 且 `verify-boot-artifacts: OK`；② 目标字符串/符号在 `kernel.macho` 中实证命中且零未定义符号；③ `../UniXNU` 构建前后 `--ignore-submodules=dirty` 均为空；④ `scripts/dagu/macho_gate.py --self-test` 与 `scripts/dagu/check-modules.py` 全绿（强符号零重复）。

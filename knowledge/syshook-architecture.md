@@ -112,7 +112,7 @@ lockdown	-	/private/var/ngpu/lockdown	/usr/libexec	/usr/libexec/amfid	/usr/libex
 
 ### 5.3 `build-boot.sh` 自动加载
 
-`_work/tools/build/build-boot.sh` 在调用方未显式设 `HOOKS_ENV`/`HOOKS_TRUST_MANIFEST`/`GPU_ADDON` 且 `NO_HOOKS != 1` 时，**自动加载 `build/hooks/hooks-build.env`**。优先级：显式入参 > 自动加载 > `NO_HOOKS=1`（裸 payload）。彻底告别人工拼写 CDHash 与 `:7` 后缀。
+`scripts/build/build-boot.sh` 在调用方未显式设 `HOOKS_ENV`/`HOOKS_TRUST_MANIFEST`/`GPU_ADDON` 且 `NO_HOOKS != 1` 时，**自动加载 `build/hooks/hooks-build.env`**。优先级：显式入参 > 自动加载 > `NO_HOOKS=1`（裸 payload）。彻底告别人工拼写 CDHash 与 `:7` 后缀。
 
 ### 5.4 用户态脚本职责分离（`scripts/dagu/userland/`）
 

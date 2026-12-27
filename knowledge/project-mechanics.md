@@ -38,7 +38,7 @@
 1. **`out/` 里有不可重建的东西**：`out/.../tree/build/verified-root-host/keys/` 含**不可重建的 owner 密钥**——清 `out/` 之前必须先备份到 `../../gen/key/`，否则整条 owner-trust 链只能重头申请。
 2. **干净树首次建内核要跑两遍**：先 Pass1、再 Pass2。第一遍只为给 `scripts/dagu/dagu-gop-display.py` 提供一个 candidate `kernel.macho`（它要从上一版产物取符号/哈希基线），第二遍才是可刷的镜像；只跑一遍会卡在显示归档校验。
 3. **`.DS_Store` 会毁掉 feed**：`out/feeds/corecrypto-*` 里出现 `.DS_Store` 会触发 `The crypto reference must stay immutable` 而中止构建。处理：`find out/feeds -name .DS_Store -delete`（Finder 逛过 `out/` 就会产生）。
-4. **这些环境变量已内置，不要手设**：`SSL_CERT_FILE` / `CLANG_BIN` / `UNIXNU_PROBE_CAVE_BASE` / `XNU_VERIFIED_ROOT_ARCHIVE` 均已由 `_work/tools/build/build-all.sh` 导出默认值；手动覆盖反而容易指向错误版本（`NO_HOOKS=1` 与 `CLANG_BIN` 是少数有意义的显式开关）。
+4. **这些环境变量已内置，不要手设**：`SSL_CERT_FILE` / `CLANG_BIN` / `UNIXNU_PROBE_CAVE_BASE` / `XNU_VERIFIED_ROOT_ARCHIVE` 均已由 `scripts/build/build-all.sh` 导出默认值；手动覆盖反而容易指向错误版本（`NO_HOOKS=1` 与 `CLANG_BIN` 是少数有意义的显式开关）。
 
 ## 验证最小集（改代码后按类型挑）
 
